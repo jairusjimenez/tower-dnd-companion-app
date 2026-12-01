@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   CHEST_TIERS,
   FLOOR_THEMES,
+  TERRAIN_EFFECT_META,
   VALID_TERRAIN_TYPES,
   buildChestLootPreview,
   getArenaCellPx,
@@ -151,13 +152,17 @@ export function BeatMapModal() {
         return;
       }
       const me = session.characterId ? state.characters?.[session.characterId] : null;
-      const res = await sendAction<{ chestLootSummary?: ChestLootSummary }>('story_action', {
+      const res = await sendAction<{
+        chestLootSummary?: ChestLootSummary;
+        chestChallengeRequired?: { beatId: string; chestId: string };
+        mimicAmbush?: unknown;
+      }>('story_action', {
         subAction: 'open_beat_chest',
         beatId: beat.id,
         chestId: clickedChest.id,
         characterId: session.characterId || null,
       });
-      if (!res?.chestLootSummary) {
+      if (res && !res.chestLootSummary && !res.chestChallengeRequired && !res.mimicAmbush) {
         setChestReveal(buildChestLootPreview(clickedChest, beat.floor || 1, me || null));
       }
       return;
@@ -334,10 +339,11 @@ export function BeatMapModal() {
                 <button
                   key={t}
                   type="button"
+                  title={TERRAIN_EFFECT_META[t].shortHint}
                   className={`btn btn-xs btn-outline ${tool === t ? 'active' : ''}`}
                   onClick={() => setTool(t)}
                 >
-                  {t.charAt(0).toUpperCase() + t.slice(1)}
+                  {TERRAIN_EFFECT_META[t].label}
                 </button>
               ))}
             </div>

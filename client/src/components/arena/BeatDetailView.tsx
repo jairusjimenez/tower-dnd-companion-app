@@ -19,6 +19,7 @@ import { useVtt } from '../../context/VttContext';
 import { findClosestNpcInteractCell } from '../../utils/npcInteraction';
 import { TokenIconSvg } from '../common/TokenIconSvg';
 import { BeatArenaCanvas, useBeatPlayerCellAction } from './BeatArenaCanvas';
+import { DmCombatHud } from './DmCombatHud';
 import { PlayerCombatHud } from './PlayerCombatHud';
 import { BeatPromptsPanel } from './beat/BeatPromptsPanel';
 import { BeatEditDrawer } from './beat/BeatEditDrawer';
@@ -283,13 +284,17 @@ export function BeatDetailView() {
         setChestReveal(buildChestLootPreview(clickedChest, beat.floor || 1, null, 'DM', state.chestCatalog));
         return;
       }
-      const res = await sendAction<{ chestLootSummary?: ChestLootSummary }>('story_action', {
+      const res = await sendAction<{
+        chestLootSummary?: ChestLootSummary;
+        chestChallengeRequired?: { beatId: string; chestId: string };
+        mimicAmbush?: unknown;
+      }>('story_action', {
         subAction: 'open_beat_chest',
         beatId: beat.id,
         chestId: clickedChest.id,
         characterId: session.characterId || null,
       });
-      if (!res?.chestLootSummary) {
+      if (res && !res.chestLootSummary && !res.chestChallengeRequired && !res.mimicAmbush) {
         setChestReveal(buildChestLootPreview(clickedChest, beat.floor || 1, me || null));
       }
       return;
@@ -328,7 +333,7 @@ export function BeatDetailView() {
             if (atkRes?.targetsHit && atkRes.targetsHit.length > 1) {
               pushLocalToast({
                 title: 'AREA ATTACK!',
-                message: `${liveMon.name}'s ${formatMonsterAttackArea(monArea, monMod)} caught ${atkRes.targetsHit.length} climbers!`,
+                message: `${liveMon.name}'s ${formatMonsterAttackArea(monArea, monMod)} caught ${atkRes.targetsHit.length} Adventurers!`,
                 category: 'combat',
               });
             }
@@ -666,6 +671,53 @@ export function BeatDetailView() {
     );
   }
 
+  if (isDm && isCombatBeat) {
+    return (
+      <DmCombatHud
+        beat={beat}
+        state={state}
+        arena={arena}
+        chars={chars}
+        arenaMons={arenaMons}
+        arenaMonsterIds={arenaMonsterIds}
+        npcTokens={npcTokens}
+        combat={combat}
+        activeCombatant={activeCombatant}
+        relevantCombatants={relevantCombatants}
+        hasTurnOrder={hasTurnOrder}
+        activeTurnMonsterId={activeTurnMonsterId}
+        isWaitingForMonsterTurn={isWaitingForMonsterTurn}
+        unspawnedEncounterCount={unspawnedEncounterCount}
+        hasDuplicateArenaMonsters={hasDuplicateArenaMonsters}
+        currentRound={currentRound}
+        maxRounds={maxRounds}
+        isFinalRounds={isFinalRounds}
+        effectiveMode={effectiveMode}
+        setBeatActionMode={setBeatActionMode}
+        selectedTokenId={selectedTokenId}
+        setSelectedTokenId={setSelectedTokenId}
+        aimCell={aimCell}
+        setAimCell={setAimCell}
+        dmAreaOverrideByMonster={dmAreaOverrideByMonster}
+        setDmAreaOverrideByMonster={setDmAreaOverrideByMonster}
+        dmModOverrideByMonster={dmModOverrideByMonster}
+        setDmModOverrideByMonster={setDmModOverrideByMonster}
+        dmHealBuffChoice={dmHealBuffChoice}
+        setDmHealBuffChoice={setDmHealBuffChoice}
+        buildChoicePayload={buildChoicePayload}
+        attackTargetByMonster={attackTargetByMonster}
+        selectedMonsterSkillId={selectedMonsterSkillId}
+        setSelectedMonsterSkillId={setSelectedMonsterSkillId}
+        mapHint={mapHint}
+        setMapHint={setMapHint}
+        latestStatus={latestStatus}
+        onCellClick={handleArenaClick}
+        onClose={() => setActiveBeatDetailId(null)}
+        onOpenMapEditor={() => setActiveBeatMapId(beat.id)}
+      />
+    );
+  }
+
   return (
     <section id="beat-detail-view" className="view active app-shell">
       <header className="topbar">
@@ -705,7 +757,7 @@ export function BeatDetailView() {
                 id="btn-beat-detail-rest-spot"
                 className="btn btn-sm btn-outline"
                 disabled={isPartyInCombat(state)}
-                title={isPartyInCombat(state) ? 'Available after combat (no active monsters)' : 'Grant a Sanctuary Rest Spot (+50% HP & MP to all climbers)'}
+                title={isPartyInCombat(state) ? 'Available after combat (no active monsters)' : 'Grant a Sanctuary Rest Spot (+50% HP & MP to all Adventurers)'}
                 onClick={() => sendAction('story_action', { subAction: 'grant_rest_spot', beatId: beat.id })}
               >
                 Rest Spot (50% HP/MP)

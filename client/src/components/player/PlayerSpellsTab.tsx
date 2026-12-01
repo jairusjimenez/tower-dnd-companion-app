@@ -1,12 +1,10 @@
 import React, { useState } from 'react';
 import {
-  PLAYER_ATTACK_AREAS,
+  ITEM_TIER_META,
   SPELL_ELEMENTS,
-  UNIT_EFFECT_KINDS,
-  UNIT_EFFECT_META,
-  formatMonsterAttackArea,
-  formatSpellScalingHint,
+  computeStatModifier,
   formatUnitEffectSpec,
+  getFavorTier,
   getMaxSpellsForLevel,
   getNextSpellSlotLevel,
   getSpellCategory,
@@ -14,44 +12,34 @@ import {
   normalizeSpellElement,
   scaleSpellForLevel,
   validateStarterSpellSlot,
-  type AttackArea,
   type Character,
-  type UnitEffectKind,
+  type Spell,
 } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
+import { SegmentedBar } from '../common/SegmentedBar';
+import { SpellSigilSvg, getSpellElementTheme } from '../common/SpellIcons';
+import {
+  SpellInspectorModal,
+  type InspectedSpellItem,
+  type SpellResonanceReveal,
+} from '../modals/SpellInspectorModal';
 
-const DICE_TIERS = [
-  { val: '1d4+1', dice: 1, sides: 4, minFloor: 1 },
-  { val: '1d6+2', dice: 1, sides: 6, minFloor: 1 },
-  { val: '1d8+2', dice: 1, sides: 8, minFloor: 1 },
-  { val: '2d6+2', dice: 2, sides: 6, minFloor: 1 },
-  { val: '2d8+2', dice: 2, sides: 8, minFloor: 1 },
-  { val: '2d10+4', dice: 2, sides: 10, minFloor: 3 },
-  { val: '3d8+4', dice: 3, sides: 8, minFloor: 3 },
-  { val: '3d10+6', dice: 3, sides: 10, minFloor: 5 },
-  { val: '3d12+6', dice: 3, sides: 12, minFloor: 5 },
-  { val: '4d12+8', dice: 4, sides: 12, minFloor: 7 },
-  { val: '6d12+12', dice: 6, sides: 12, minFloor: 11 },
-  { val: '8d12+16', dice: 8, sides: 12, minFloor: 15 },
+const INSPIRATION_PROMPTS = [
+  'A blazing phoenix slash in a cone that burns enemies',
+  'Dark shadow reaction barrier when a monster attacks me',
+  'Healing rain of light that mends allies with regen',
 ];
-
-const SHOW_PATRON_DEITY_PANEL = false;
 
 export function PlayerSpellsTab({ ch }: { ch: Character }) {
   const { state, sendAction, pushLocalToast } = useVtt();
-  const [spName, setSpName] = useState('');
-  const [spElement, setSpElement] = useState('Fire');
-  const [spActionType, setSpActionType] = useState<'Action' | 'Reaction'>('Action');
-  const [spDmg, setSpDmg] = useState('1d8+2');
-  const [spRange, setSpRange] = useState(4);
-  const [spMp, setSpMp] = useState(3);
-  const [spExpl, setSpExpl] = useState('');
-  const [spAttackArea, setSpAttackArea] = useState<AttackArea>('single');
-  const [spAreaMod, setSpAreaMod] = useState(0);
-  const [spHealFormula, setSpHealFormula] = useState('');
-  const [spEffectKind, setSpEffectKind] = useState<UnitEffectKind | ''>('');
-  const [spEffectPotency, setSpEffectPotency] = useState(3);
-  const [spEffectDuration, setSpEffectDuration] = useState(2);
+  const [subTab, setSubTab] = useState<'my' | 'grimoire' | 'craft'>('my');
+  const [grimoireEl, setGrimoireEl] = useState<string>('All');
+  const [inspected, setInspected] = useState<InspectedSpellItem | null>(null);
+  const [miracleTargetId, setMiracleTargetId] = useState<string>('');
+
+  const [promptText, setPromptText] = useState('');
+  const [preferredEl, setPreferredEl] = useState<string>('Auto');
+  const [manifesting, setManifesting] = useState(false);
 
   if (!state) return null;
 
@@ -64,51 +52,63 @@ export function PlayerSpellsTab({ ch }: { ch: Character }) {
   const damageCount = (ch.spells || []).filter((s) => getSpellCategory(s) === 'damage').length;
   const utilityCount = (ch.spells || []).filter((s) => getSpellCategory(s) === 'utility').length;
   const capSuffix = maxSpells >= 10 ? 'MAX 10' : `NEXT LV ${nextSpellLevel}`;
+  const openSlotsCount = Math.max(0, maxSpells - spellCount);
+
+  const mpCur = Math.max(0, Number(ch.mp || 0));
+  const mpMax = Math.max(1, Number(ch.maxMp || 1));
+  const mpPct = Math.min(100, Math.round((mpCur / mpMax) * 100));
+
+  const intVal = Number(ch.stats?.INT ?? 10);
+  const luckVal = Number(ch.stats?.LUCK ?? 10);
+  const intMod = computeStatModifier(intVal);
+  const luckMod = computeStatModifier(luckVal);
+  const stonesOwned = Number(ch.currency?.manaStones ?? 0);
+  const craftCost = Number(ch.customSpellsCrafted || 0) === 0 ? 0 : 1;
 
   const craftFloor = Math.max(1, Number(ch.currentFloor || state.map?.currentFloor || 1));
   const craftLimits = getSpellCraftLimits(craftFloor);
 
-  const handleCraftSubmit = async (ev: React.FormEvent) => {
+  const handleManifestSubmit = async (ev: React.FormEvent) => {
     ev.preventDefault();
-    await sendAction('spell_action', {
-      characterId: ch.id,
-      subAction: 'learn_custom',
-      spell: {
-        name: spName.trim(),
-        element: spElement,
-        actionType: spActionType,
-        damageDice: spDmg,
-        rangeSpaces: spRange,
-        mpCost: spMp,
-        attackArea: spAttackArea,
-        attackAreaModifier: spAreaMod,
-        ...(spHealFormula.trim() ? { healFormula: spHealFormula.trim() } : {}),
-        ...(spEffectKind
-          ? {
-              effectSpec: {
-                kind: spEffectKind,
-                potency: Math.max(1, spEffectPotency),
-                duration: Math.max(1, spEffectDuration),
-                target: UNIT_EFFECT_META[spEffectKind].defaultTarget,
-              },
-            }
-          : {}),
-        explanation: spExpl.trim(),
-      },
-    });
-    setSpName('');
-    setSpExpl('');
-    setSpAttackArea('single');
-    setSpAreaMod(0);
-    setSpHealFormula('');
-    setSpEffectKind('');
+    if (promptText.trim().length < 4 || manifesting) return;
+    setManifesting(true);
+    try {
+      const res = await sendAction<{
+        ok?: boolean;
+        spell?: Spell;
+        resonance?: SpellResonanceReveal;
+      }>('spell_action', {
+        characterId: ch.id,
+        subAction: 'manifest_from_prompt',
+        prompt: promptText.trim(),
+        preferredElement: preferredEl,
+      });
+      if (res?.ok && res.spell) {
+        setPromptText('');
+        setSubTab('my');
+        setInspected({
+          source: 'known',
+          rawSpell: res.spell,
+          scaledSpell: scaleSpellForLevel(res.spell, ch.level),
+          known: true,
+          resonanceBanner: res.resonance || null,
+        });
+      }
+    } finally {
+      setManifesting(false);
+    }
   };
 
+  const grimoireFiltered = (state.grimoire || []).filter((rawSp) => {
+    if (grimoireEl === 'All') return true;
+    return normalizeSpellElement(rawSp.element || rawSp.damageType) === grimoireEl;
+  });
+
   return (
-    <div className={SHOW_PATRON_DEITY_PANEL ? 'two-col' : 'stack'}>
+    <div className="two-col">
       <div className="panel card-glow-purple">
         <div className="panel-header">
-          <h3>Spells</h3>
+          <h3>Arcane Grimoire</h3>
           <span id="p-spell-slots-badge" className="tag tag-purple">
             {maxSpells === 2
               ? `DMG ${damageCount}/1 • UTIL ${utilityCount}/1`
@@ -116,326 +116,539 @@ export function PlayerSpellsTab({ ch }: { ch: Character }) {
           </span>
         </div>
 
-        <div id="p-my-spells" className="list-stack">
-          {(ch.spells || []).map((rawSp) => {
-            const sp = scaleSpellForLevel(rawSp, ch.level);
-            const scaleHint = formatSpellScalingHint(rawSp);
-            const elName = normalizeSpellElement(sp.element || sp.damageType);
-            const isReaction = sp.actionType === 'Reaction';
-            const cat = getSpellCategory(sp);
-            const hasDiceDmg = Boolean(sp.damageDice && sp.damageDice.trim() !== '0');
-            const isEnemyTargeted = !isReaction && (hasDiceDmg || sp.effectSpec?.target === 'enemy');
-            const statChip = hasDiceDmg
-              ? `${sp.damageDice} • ${sp.rangeSpaces} Sp • ${sp.mpCost} MP`
-              : `${sp.healFormula ? `Heal ${sp.healFormula}` : sp.effectSpec ? formatUnitEffectSpec(sp.effectSpec) : 'Utility'} • ${sp.rangeSpaces} Sp • ${sp.mpCost} MP`;
-            return (
-              <div key={sp.id} className="item-card">
-                <div className="item-card-top">
-                  <strong>
-                    {sp.name} <span className={`tag tag-el-${elName.toLowerCase()}`}>{elName}</span>
-                    <span className={`tag ${cat === 'utility' ? 'tag-green' : 'tag-crimson'}`}>
-                      {cat === 'utility' ? 'Utility' : 'Damage'}
-                    </span>
-                    {isReaction && <span className="tag tag-purple">Reaction</span>}
-                    {scaleHint && <span className="tag tag-gold" title={scaleHint}>Lv-Scaled</span>}
-                    {sp.healFormula && <span className="tag tag-green">Heal {sp.healFormula}</span>}
-                    {sp.effectSpec && (
-                      <span className={`tag ${UNIT_EFFECT_META[sp.effectSpec.kind]?.category === 'buff' ? 'tag-green' : 'tag-crimson'}`}>
-                        {formatUnitEffectSpec(sp.effectSpec)}
-                      </span>
-                    )}
-                  </strong>
-                  <span className="tag tag-cyan">{statChip}</span>
-                </div>
-                <details className="small muted">
-                  <summary>
-                    Details ({elName}
-                    {isReaction ? ' • Reaction (When Monster Attacks You)' : ''} • {sp.areaText || `${sp.rangeSpaces} Spaces`})
-                  </summary>
-                  <div className="mt-xs">{sp.explanation}</div>
-                </details>
-                <div className="btn-row">
-                  <button
-                    type="button"
-                    className={`btn btn-xs ${isSessionLocked || isEnemyTargeted || (isReaction && !pendingReaction) ? 'btn-outline' : 'btn-crimson'}`}
-                    disabled={isSessionLocked || isEnemyTargeted || (isReaction && !pendingReaction)}
-                    title={
-                      isSessionLocked
-                        ? 'Cannot cast spells while the session is paused/locked'
-                        : isEnemyTargeted
-                          ? 'Cast enemy-targeted spells from the Combat Arena map'
-                          : isReaction && !pendingReaction
-                            ? 'Reaction spells are only used when a monster attacks you'
-                            : undefined
-                    }
-                    onClick={async () => {
-                      if (isReaction && pendingReaction) {
-                        const res = await sendAction<{ summary?: string }>('resolve_reaction', {
-                          reactionId: pendingReaction.id,
-                          choice: 'spell',
-                          spellId: sp.id,
-                        });
-                        if (res?.summary) {
-                          pushLocalToast({ title: 'REACTION SPELL CAST!', message: res.summary, category: 'combat' });
-                        }
-                        return;
-                      }
-                      const res = await sendAction<{ summary?: string }>('spell_action', {
-                        characterId: ch.id,
-                        subAction: 'cast',
-                        spellId: sp.id,
-                      });
-                      if (res?.summary) {
-                        pushLocalToast({ title: 'SPELL CAST!', message: res.summary, category: 'combat' });
-                      }
-                    }}
-                  >
-                    {isSessionLocked ? 'Session Locked' : isReaction ? 'Reaction Cast' : isEnemyTargeted ? 'Cast in Arena' : 'Cast'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-outline readonly-allow"
-                    onClick={() => sendAction('spell_action', { characterId: ch.id, subAction: 'forget', spellId: sp.id })}
-                  >
-                    Remove
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        <details className="sub-details mt-sm">
-          <summary>Tower Grimoire</summary>
-          <div id="p-grimoire-list" className="list-stack mt-sm">
-            {(state.grimoire || []).map((rawSp) => {
-              const sp = scaleSpellForLevel(rawSp, ch.level);
-              const scaleHint = formatSpellScalingHint(rawSp);
-              const known = (ch.spells || []).some((s) => s.id === sp.id);
-              const elName = normalizeSpellElement(sp.element || sp.damageType);
-              const isReaction = sp.actionType === 'Reaction';
-              const cat = getSpellCategory(sp);
-              const slotErr = known ? null : validateStarterSpellSlot(ch, sp);
-              const hasDiceDmg = Boolean(sp.damageDice && sp.damageDice.trim() !== '0');
-              const statSummary = hasDiceDmg
-                ? `${sp.damageDice} • Range: ${sp.rangeSpaces} Spaces • ${sp.mpCost} MP`
-                : `${sp.healFormula ? `Heal ${sp.healFormula}` : sp.effectSpec ? formatUnitEffectSpec(sp.effectSpec) : 'Utility'} • Range: ${sp.rangeSpaces} Spaces • ${sp.mpCost} MP`;
-              const disabledLabel = known
-                ? 'Known'
-                : atSpellCap
-                  ? maxSpells >= 10
-                    ? 'Max 10 Reached'
-                    : `Slot Full (Lv ${nextSpellLevel})`
-                  : slotErr
-                    ? cat === 'damage'
-                      ? 'Damage Slot Full'
-                      : 'Utility Slot Full'
-                    : 'Learn Spell';
+        {/* ARCANE HEADER: LIVE MANA BAR + SPELL SLOT ORBS */}
+        <div className="rpg-arcane-header">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem' }}>
+            <strong style={{ color: '#bae6fd' }}>Mana Pool</strong>
+            <span style={{ fontWeight: 800, color: '#e0f2fe' }}>
+              {mpCur} / {mpMax} MP
+            </span>
+          </div>
+          <SegmentedBar
+            pct={mpPct}
+            maxValue={mpMax}
+            kind="mp"
+            trackClassName="progress pstatus-progress"
+            fillKind="mp"
+          />
+          <div className="rpg-slot-orbs">
+            {(ch.spells || []).map((s) => {
+              const t = getSpellElementTheme(s.element || s.damageType);
               return (
-                <div key={sp.id} className="item-card">
-                  <div className="item-card-top">
-                    <strong>
-                      {sp.name} <span className={`tag tag-el-${elName.toLowerCase()}`}>{elName}</span>
-                      <span className={`tag ${cat === 'utility' ? 'tag-green' : 'tag-crimson'}`}>
-                        {cat === 'utility' ? 'Utility' : 'Damage'}
-                      </span>
-                      {isReaction && <span className="tag tag-purple">Reaction</span>}
-                      {scaleHint && <span className="tag tag-gold" title={scaleHint}>Lv-Scaled</span>}
-                    </strong>
-                    <span className="small">{statSummary}</span>
-                  </div>
-                  <div className="muted small">
-                    {sp.explanation}
-                    {scaleHint ? <div style={{ color: '#fbbf24', marginTop: '3px' }}>{scaleHint}</div> : null}
-                  </div>
-                  <div className="btn-row">
-                    <button
-                      type="button"
-                      className={`btn btn-xs ${known || Boolean(slotErr) ? 'btn-outline' : 'btn-cyan'} readonly-allow`}
-                      disabled={known || Boolean(slotErr)}
-                      onClick={() =>
-                        sendAction('spell_action', {
-                          characterId: ch.id,
-                          subAction: 'learn_from_grimoire',
-                          spellId: sp.id,
-                        })
-                      }
-                    >
-                      {disabledLabel}
-                    </button>
-                  </div>
-                </div>
+                <span key={s.id} className="rpg-slot-orb filled" style={{ borderColor: t.color }}>
+                  <span style={{ color: t.color }}>✦</span> {s.name}
+                </span>
+              );
+            })}
+            {Array.from({ length: openSlotsCount }).map((_, idx) => {
+              const label =
+                maxSpells === 2
+                  ? damageCount === 0
+                    ? 'Open Damage Slot'
+                    : 'Open Utility Slot'
+                  : 'Open Spell Slot';
+              return (
+                <button
+                  key={`open-orb-${idx}`}
+                  type="button"
+                  className="rpg-slot-orb open readonly-allow"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => setSubTab('grimoire')}
+                >
+                  ○ {label}
+                </button>
               );
             })}
           </div>
-        </details>
+        </div>
 
-        <details className="sub-details mt-sm">
-          <summary>+ Craft Custom Spell</summary>
-          <form id="p-craft-spell-form" className="stack-form mt-sm" onSubmit={handleCraftSubmit}>
-            <label>
-              <span>Spell Name</span>
-              <input id="sp-name" type="text" placeholder="Spell Name" required value={spName} onChange={(e) => setSpName(e.target.value)} />
-            </label>
-            <div className="grid-2">
-              <label>
-                <span>Element</span>
-                <select id="sp-element" value={spElement} onChange={(e) => setSpElement(e.target.value)}>
-                  {SPELL_ELEMENTS.map((el) => (
-                    <option key={el} value={el}>{el}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <span>Subtype</span>
-                <select id="sp-action-type" value={spActionType} onChange={(e) => setSpActionType(e.target.value === 'Reaction' ? 'Reaction' : 'Action')}>
-                  <option value="Action">Standard (Action)</option>
-                  <option value="Reaction">Reaction (When Monster Attacks You)</option>
-                </select>
-              </label>
-            </div>
-            <div id="p-craft-floor-cap" className="small muted">
-              Floor {craftFloor} Cap: max {craftLimits.maxDice}d{craftLimits.maxSides}+{craftLimits.maxBonus} • max {craftLimits.maxRange} Spaces • MP scales with power
-            </div>
-            <div className="grid-3">
-              <label>
-                <span>Damage Dice</span>
-                <select id="sp-dmg" value={spDmg} onChange={(e) => setSpDmg(e.target.value)}>
-                  {DICE_TIERS.map((d) => {
-                    const locked = d.dice > craftLimits.maxDice || d.sides > craftLimits.maxSides || craftFloor < d.minFloor;
-                    return (
-                      <option key={d.val} value={d.val} disabled={locked}>
-                        {d.val}
-                        {locked ? ` (Locked — Floor ${d.minFloor}+)` : ''}
-                      </option>
-                    );
-                  })}
-                </select>
-              </label>
-              <label>
-                <span>Range (Spaces)</span>
-                <input
-                  id="sp-range"
-                  type="number"
-                  min={1}
-                  max={craftLimits.maxRange}
-                  value={spRange}
-                  onChange={(e) => setSpRange(Number(e.target.value || 1))}
-                />
-              </label>
-              <label>
-                <span>MP Cost</span>
-                <input
-                  id="sp-mp"
-                  type="number"
-                  min={2}
-                  value={spMp}
-                  onChange={(e) => setSpMp(Number(e.target.value || 2))}
-                />
-              </label>
-            </div>
-            <div className="grid-2">
-              <label>
-                <span>Attack Area</span>
-                <select value={spAttackArea} onChange={(e) => setSpAttackArea(e.target.value as AttackArea)}>
-                  {PLAYER_ATTACK_AREAS.map((a) => (
-                    <option key={a} value={a}>
-                      {formatMonsterAttackArea(a)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <span>Area Size Modifier (Spaces)</span>
-                <select value={spAreaMod} onChange={(e) => setSpAreaMod(Number(e.target.value))}>
-                  {[-2, -1, 0, 1, 2, 3, 4].map((m) => (
-                    <option key={m} value={m}>
-                      {m > 0 ? `+${m}` : m} Space{Math.abs(m) === 1 ? '' : 's'}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className="grid-2">
-              <label>
-                <span>Heal HP Formula (Optional)</span>
-                <input
-                  type="text"
-                  placeholder="e.g. 2d6+3"
-                  value={spHealFormula}
-                  onChange={(e) => setSpHealFormula(e.target.value)}
-                />
-              </label>
-              <label>
-                <span>Buff / Debuff Effect (Optional)</span>
-                <select value={spEffectKind} onChange={(e) => setSpEffectKind(e.target.value as UnitEffectKind | '')}>
-                  <option value="">None</option>
-                  {UNIT_EFFECT_KINDS.map((k) => (
-                    <option key={k} value={k}>
-                      {UNIT_EFFECT_META[k].label} ({UNIT_EFFECT_META[k].category})
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            {spEffectKind && (
-              <div className="grid-2">
-                <label>
-                  <span>Effect Potency</span>
-                  <input type="number" min={1} max={50} value={spEffectPotency} onChange={(e) => setSpEffectPotency(Number(e.target.value || 1))} />
-                </label>
-                <label>
-                  <span>Duration (Turns)</span>
-                  <input type="number" min={1} max={10} value={spEffectDuration} onChange={(e) => setSpEffectDuration(Number(e.target.value || 1))} />
-                </label>
-              </div>
-            )}
-            <label>
-              <span>Explanation</span>
-              <textarea id="sp-expl" rows={2} placeholder="Spell effect & range details..." value={spExpl} onChange={(e) => setSpExpl(e.target.value)} />
-            </label>
-            <button type="submit" id="btn-unlock-custom-spell" className="btn btn-purple" disabled={atSpellCap}>
-              {atSpellCap ? (maxSpells >= 10 ? 'Max Spells Reached (10/10)' : `Spell Limit Reached (Next at Lv ${nextSpellLevel})`) : 'Unlock Spell'}
-            </button>
-          </form>
-        </details>
-      </div>
+        {/* 3 CLEAN SUB-TABS */}
+        <div className="rpg-spell-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'my'}
+            className={`rpg-spell-tab-btn readonly-allow ${subTab === 'my' ? 'active' : ''}`}
+            onClick={() => setSubTab('my')}
+          >
+            My Spells ({spellCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'craft'}
+            className={`rpg-spell-tab-btn readonly-allow ${subTab === 'craft' ? 'active' : ''}`}
+            onClick={() => setSubTab('craft')}
+          >
+            + Craft Spell
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'grimoire'}
+            className={`rpg-spell-tab-btn readonly-allow ${subTab === 'grimoire' ? 'active' : ''}`}
+            onClick={() => setSubTab('grimoire')}
+          >
+            Tower Grimoire ({(state.grimoire || []).length})
+          </button>
+        </div>
 
-      {SHOW_PATRON_DEITY_PANEL && (
-        <div className="panel card-glow-gold deity-panel-locked">
-          <div className="panel-header">
-            <h3>Patron Deity</h3>
-            <div className="btn-row">
-              <span className="tag tag-tier-normal">LOCKED • FLOOR 1</span>
-              <span className="tag tag-tier-normal">
-                FAVOR: <b id="p-deity-favor">1</b>
+        {/* SUB-TAB 1: MY SPELLS (JEWEL ELEMENTAL GRID) */}
+        {subTab === 'my' && (
+          <div id="p-my-spells" className="rpg-spell-grid">
+            {(ch.spells || []).map((rawSp) => {
+              const sp = scaleSpellForLevel(rawSp, ch.level);
+              const theme = getSpellElementTheme(sp.element || sp.damageType);
+              const resMeta = sp.resonanceTier ? ITEM_TIER_META[sp.resonanceTier] : null;
+              const hasDiceDmg = Boolean(sp.damageDice && sp.damageDice.trim() !== '0');
+              const subMetric = hasDiceDmg
+                ? `${sp.damageDice} • ${sp.rangeSpaces} Sp`
+                : sp.healFormula
+                  ? `Heal ${sp.healFormula}`
+                  : sp.effectSpec
+                    ? formatUnitEffectSpec(sp.effectSpec)
+                    : `${sp.rangeSpaces} Sp`;
+
+              return (
+                <button
+                  key={sp.id}
+                  type="button"
+                  className="rpg-spell-tile"
+                  style={{
+                    borderColor: resMeta ? resMeta.color : theme.color,
+                    boxShadow: `inset 0 0 14px ${theme.glow}, 0 0 10px ${theme.glow}`,
+                  }}
+                  onClick={() =>
+                    setInspected({
+                      source: 'known',
+                      rawSpell: rawSp,
+                      scaledSpell: sp,
+                      known: true,
+                    })
+                  }
+                >
+                  <div className="rpg-rarity-bar" style={{ background: resMeta ? resMeta.color : theme.color }} />
+                  {resMeta && (
+                    <span className="rpg-spell-known" style={{ color: resMeta.color, borderColor: resMeta.color, background: 'rgba(5,9,18,0.85)' }}>
+                      {resMeta.label}
+                    </span>
+                  )}
+                  <span className="rpg-spell-mp">{sp.mpCost} MP</span>
+                  <div
+                    className="rpg-icon-socket"
+                    style={{
+                      borderColor: theme.color,
+                      boxShadow: `0 0 12px ${theme.glow}, inset 0 2px 8px rgba(0,0,0,0.9)`,
+                    }}
+                  >
+                    <SpellSigilSvg element={theme.label} size={38} />
+                  </div>
+                  <div className="rpg-bag-name" style={{ color: theme.color }}>
+                    {sp.name}
+                  </div>
+                  <div className="d2-slot-meta" style={{ fontSize: '0.64rem' }}>
+                    {subMetric}
+                  </div>
+                </button>
+              );
+            })}
+
+            {Array.from({ length: openSlotsCount }).map((_, idx) => {
+              const slotKind =
+                maxSpells === 2 ? (damageCount === 0 ? 'Damage Slot' : 'Utility Slot') : 'Spell Slot';
+              return (
+                <button
+                  key={`open-tile-${idx}`}
+                  type="button"
+                  className="rpg-spell-tile open-slot readonly-allow"
+                  onClick={() => setSubTab('grimoire')}
+                >
+                  <div style={{ fontSize: '1.35rem', color: '#7dd3fc', lineHeight: 1 }}>+</div>
+                  <div style={{ fontWeight: 700, fontSize: '0.72rem', color: '#bae6fd' }}>Open {slotKind}</div>
+                  <div className="muted" style={{ fontSize: '0.64rem' }}>
+                    Tap to browse Grimoire
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* SUB-TAB 2: TOWER GRIMOIRE */}
+        {subTab === 'grimoire' && (
+          <div>
+            <div className="filter-pills mb-sm">
+              {(['All', ...SPELL_ELEMENTS] as const).map((el) => (
+                <button
+                  key={el}
+                  type="button"
+                  className={`chip-btn readonly-allow ${grimoireEl === el ? 'active' : ''}`}
+                  onClick={() => setGrimoireEl(el)}
+                >
+                  {el}
+                </button>
+              ))}
+            </div>
+            <div id="p-grimoire-list" className="rpg-spell-grid">
+              {grimoireFiltered.map((rawSp) => {
+                const sp = scaleSpellForLevel(rawSp, ch.level);
+                const theme = getSpellElementTheme(sp.element || sp.damageType);
+                const known = (ch.spells || []).some((s) => s.id === sp.id);
+                const cat = getSpellCategory(sp);
+                const slotErr = known ? null : validateStarterSpellSlot(ch, sp);
+                const disabledReason = known
+                  ? 'Known'
+                  : atSpellCap
+                    ? maxSpells >= 10
+                      ? 'Max 10 Reached'
+                      : `Slot Full (Lv ${nextSpellLevel})`
+                    : slotErr
+                      ? cat === 'damage'
+                        ? 'Damage Slot Full'
+                        : 'Utility Slot Full'
+                      : null;
+                const hasDiceDmg = Boolean(sp.damageDice && sp.damageDice.trim() !== '0');
+                const subMetric = hasDiceDmg
+                  ? `${sp.damageDice} • ${sp.rangeSpaces} Sp`
+                  : sp.healFormula
+                    ? `Heal ${sp.healFormula}`
+                    : sp.effectSpec
+                      ? formatUnitEffectSpec(sp.effectSpec)
+                      : `${sp.rangeSpaces} Sp`;
+
+                return (
+                  <button
+                    key={sp.id}
+                    type="button"
+                    className="rpg-spell-tile readonly-allow"
+                    style={{
+                      borderColor: known ? '#34d399' : theme.color,
+                      opacity: disabledReason && !known ? 0.72 : 1,
+                      boxShadow: `inset 0 0 12px ${theme.glow}`,
+                    }}
+                    onClick={() =>
+                      setInspected({
+                        source: 'grimoire',
+                        rawSpell: rawSp,
+                        scaledSpell: sp,
+                        known,
+                        disabledLearnReason: disabledReason,
+                      })
+                    }
+                  >
+                    <div className="rpg-rarity-bar" style={{ background: theme.color }} />
+                    {known && <span className="rpg-spell-known">Known ✓</span>}
+                    <span className="rpg-spell-mp">{sp.mpCost} MP</span>
+                    <div
+                      className="rpg-icon-socket"
+                      style={{
+                        borderColor: theme.color,
+                        boxShadow: `0 0 10px ${theme.glow}, inset 0 2px 8px rgba(0,0,0,0.9)`,
+                      }}
+                    >
+                      <SpellSigilSvg element={theme.label} size={38} />
+                    </div>
+                    <div className="rpg-bag-name" style={{ color: theme.color }}>
+                      {sp.name}
+                    </div>
+                    <div className="d2-slot-meta" style={{ fontSize: '0.64rem' }}>
+                      {subMetric}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* SUB-TAB 3: PROMPT-TO-SPELL MANIFESTATION (INT + LUCK RESONANCE) */}
+        {subTab === 'craft' && (
+          <form id="p-craft-spell-form" className="stack-form" onSubmit={handleManifestSubmit}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+              <span className="tag tag-cyan">
+                INT {intVal} ({intMod >= 0 ? `+${intMod}` : intMod} Mastery)
+              </span>
+              <span className="tag tag-gold">
+                LUCK {luckVal} ({luckMod >= 0 ? `+${luckMod}` : luckMod} Breakthrough)
+              </span>
+              <span className={`tag ${craftCost === 0 ? 'tag-green' : stonesOwned >= craftCost ? 'tag-purple' : 'tag-crimson'}`}>
+                {craftCost === 0 ? 'First Craft: Free' : `Cost: 1 Mana Stone (Owned: ${stonesOwned})`}
               </span>
             </div>
-          </div>
-          <div className="deity-locked-stage">
-            <div className="deity-obscured-wrap" aria-hidden="true">
-              <div id="p-deity-active-card" className="system-callout">
-                Patron Deity Locked on Floor 1
+
+            <div id="p-craft-floor-cap" className="small muted">
+              Floor {craftFloor} Resonance Cap: max {craftLimits.maxDice}d{craftLimits.maxSides}+{craftLimits.maxBonus} • max {craftLimits.maxRange} Spaces. Higher <strong>INT</strong> &amp; <strong>LUCK</strong> spike your tier!
+            </div>
+
+            <label>
+              <span>Describe the Spell You Want to Manifest</span>
+              <textarea
+                id="sp-prompt"
+                rows={3}
+                required
+                minLength={4}
+                maxLength={240}
+                placeholder='e.g. "A blazing phoenix slash in a cone that burns enemies in front of me"'
+                value={promptText}
+                onChange={(e) => setPromptText(e.target.value)}
+              />
+            </label>
+
+            <div>
+              <span className="small muted" style={{ display: 'block', marginBottom: '4px' }}>
+                Element Bias (Optional)
+              </span>
+              <div className="rpg-element-picker">
+                <button
+                  type="button"
+                  className="rpg-element-chip readonly-allow"
+                  style={
+                    preferredEl === 'Auto'
+                      ? { borderColor: '#38bdf8', color: '#bae6fd', background: 'rgba(15, 23, 42, 0.95)' }
+                      : undefined
+                  }
+                  onClick={() => setPreferredEl('Auto')}
+                >
+                  <span>✦ Auto</span>
+                </button>
+                {SPELL_ELEMENTS.map((el) => {
+                  const t = getSpellElementTheme(el);
+                  const active = preferredEl === el;
+                  return (
+                    <button
+                      key={el}
+                      type="button"
+                      className="rpg-element-chip readonly-allow"
+                      style={
+                        active
+                          ? { borderColor: t.color, color: t.color, background: 'rgba(15, 23, 42, 0.95)', boxShadow: `0 0 10px ${t.glow}` }
+                          : undefined
+                      }
+                      onClick={() => setPreferredEl(el)}
+                    >
+                      <SpellSigilSvg element={el} size={16} />
+                      <span>{el}</span>
+                    </button>
+                  );
+                })}
               </div>
-              <div id="p-deity-list" className="list-stack mt-sm">
-                {(state.deities || []).map((d) => (
-                  <div key={d.id} className="item-card">
-                    <div className="item-card-top">
-                      <strong>{d.name}</strong>
-                      <span className="tag tag-gold">{d.domain}</span>
-                    </div>
-                    <div className="small">{d.blessingName}: {d.blessingDescription}</div>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+              {INSPIRATION_PROMPTS.map((sample) => (
+                <button
+                  key={sample}
+                  type="button"
+                  className="chip-btn readonly-allow"
+                  style={{ fontSize: '0.68rem' }}
+                  onClick={() => setPromptText(sample)}
+                >
+                  “{sample.slice(0, 34)}…”
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="submit"
+              id="btn-manifest-spell"
+              className="btn btn-purple"
+              disabled={manifesting || atSpellCap || stonesOwned < craftCost || promptText.trim().length < 4}
+            >
+              {manifesting
+                ? 'Rolling Arcane Resonance...'
+                : atSpellCap
+                  ? maxSpells >= 10
+                    ? 'Max Spells Reached (10/10)'
+                    : `Spellbook Full (Forget a spell or reach Lv ${nextSpellLevel})`
+                  : stonesOwned < craftCost
+                    ? 'Need 1 Mana Stone to Re-Forge'
+                    : 'Manifest Spell (INT + LUCK Roll)'}
+            </button>
+          </form>
+        )}
+      </div>
+
+      <SpellInspectorModal
+        inspected={inspected}
+        isSessionLocked={isSessionLocked}
+        hasPendingReaction={Boolean(pendingReaction)}
+        onClose={() => setInspected(null)}
+        onCast={async (sp) => {
+          if (sp.actionType === 'Reaction' && pendingReaction) {
+            const res = await sendAction<{ summary?: string }>('resolve_reaction', {
+              reactionId: pendingReaction.id,
+              choice: 'spell',
+              spellId: sp.id,
+            });
+            if (res?.summary) {
+              pushLocalToast({ title: 'REACTION SPELL CAST!', message: res.summary, category: 'combat' });
+            }
+            return;
+          }
+          const res = await sendAction<{ summary?: string }>('spell_action', {
+            characterId: ch.id,
+            subAction: 'cast',
+            spellId: sp.id,
+          });
+          if (res?.summary) {
+            pushLocalToast({ title: 'SPELL CAST!', message: res.summary, category: 'combat' });
+          }
+        }}
+        onLearn={(spellId) =>
+          sendAction('spell_action', {
+            characterId: ch.id,
+            subAction: 'learn_from_grimoire',
+            spellId,
+          })
+        }
+        onRemove={(spellId) => sendAction('spell_action', { characterId: ch.id, subAction: 'forget', spellId })}
+      />
+
+      {(() => {
+        const deitiesUnlocked =
+          Boolean(state.mechanics?.unlockDeitiesOnFloor1) || Math.max(1, Number(ch.currentFloor || 1)) >= 2;
+        const deities = state.deities || [];
+        const patron = deities.find((d) => d.id === ch.patronDeityId) || null;
+        const favor = Number(ch.favor || 0);
+        const favorTier = getFavorTier(favor);
+        const livingMonsters = (state.monsters || []).filter((m) => Number(m.hp || 0) > 0 && !m.hiddenFromPlayers);
+
+        if (!deitiesUnlocked) {
+          return (
+            <div className="panel card-glow-gold deity-panel-locked">
+              <div className="panel-header">
+                <h3>Patron Deity</h3>
+                <div className="btn-row">
+                  <span className="tag tag-tier-normal">LOCKED • FLOOR 1</span>
+                  <span className="tag tag-tier-normal">
+                    FAVOR: <b id="p-deity-favor">{favor}</b>
+                  </span>
+                </div>
+              </div>
+              <div className="deity-locked-stage">
+                <div className="deity-obscured-wrap" aria-hidden="true">
+                  <div id="p-deity-active-card" className="system-callout">
+                    Patron Deity Locked on Floor 1
                   </div>
-                ))}
+                  <div id="p-deity-list" className="list-stack mt-sm">
+                    {deities.map((d) => (
+                      <div key={d.id} className="item-card">
+                        <div className="item-card-top">
+                          <strong>{d.name}</strong>
+                          <span className="tag tag-gold">{d.domain}</span>
+                        </div>
+                        <div className="small">{d.blessingName}: {d.blessingDescription}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="deity-locked-overlay">
+                  <strong>Patron Deity System Locked</strong>
+                  <span className="small muted">Reach Floor 2 (or have the DM unlock Floor 1 Deities).</span>
+                </div>
               </div>
             </div>
-            <div className="deity-locked-overlay">
-              <strong>Patron Deity System Locked</strong>
-              <span className="small muted">Not available on Floor 1 of the Tower yet.</span>
+          );
+        }
+
+        return (
+          <div className="panel card-glow-gold">
+            <div className="panel-header">
+              <h3>Patron Deity &amp; Constellations</h3>
+              <div className="btn-row">
+                <span className={`tag ${favorTier.badgeClass}`}>
+                  {favorTier.label} ({favorTier.multiplier}×)
+                </span>
+                <span className="tag tag-gold">
+                  FAVOR: <b id="p-deity-favor">{favor}</b>
+                </span>
+              </div>
+            </div>
+
+            {patron ? (
+              <div id="p-deity-active-card" className="dm-bestiary-card mb-sm">
+                <div className="dm-bestiary-head">
+                  <div style={{ minWidth: 0 }}>
+                    <strong>{patron.icon || '✨'} {patron.name}</strong>
+                    <div className="dm-bestiary-tags">
+                      <span className="tag tag-gold">{patron.domain}</span>
+                      <span className="tag tag-cyan">{patron.alignment}</span>
+                      <span className="tag tag-purple">Cost: {patron.favorCost} Favor</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="small mt-xs">{patron.blessingName}: {patron.blessingDescription}</div>
+                <div className="dm-bestiary-actions mt-xs">
+                  {livingMonsters.length > 0 && /\+\d+/.test(patron.boonFormula) && (
+                    <select
+                      value={miracleTargetId || livingMonsters[0]?.id || ''}
+                      onChange={(e) => setMiracleTargetId(e.target.value)}
+                      style={{ flex: 1, minWidth: '130px', minHeight: '30px' }}
+                    >
+                      {livingMonsters.map((m) => (
+                        <option key={m.id} value={m.id}>{m.name}</option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-gold"
+                    disabled={favor < Math.max(1, Number(patron.favorCost || 1))}
+                    onClick={() =>
+                      sendAction('deity_action', {
+                        subAction: 'invoke_miracle',
+                        characterId: ch.id,
+                        deityId: patron.id,
+                        targetMonsterId: livingMonsters.length > 0 ? (miracleTargetId || livingMonsters[0]?.id) : undefined,
+                      })
+                    }
+                  >
+                    ✨ Invoke {patron.blessingName} ({patron.boonFormula})
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div id="p-deity-active-card" className="system-callout mb-sm">
+                Choose a Constellation below to pledge your allegiance.
+              </div>
+            )}
+
+            <div id="p-deity-list" className="list-stack">
+              {deities.map((d) => {
+                const isMine = d.id === ch.patronDeityId;
+                return (
+                  <div key={d.id} className="dm-bestiary-card">
+                    <div className="dm-bestiary-head">
+                      <div style={{ minWidth: 0 }}>
+                        <strong>{d.icon || '✨'} {d.name}</strong>
+                        <div className="dm-bestiary-tags">
+                          <span className="tag tag-gold">{d.domain}</span>
+                          <span className="tag tag-outline">{d.boonFormula}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`btn btn-xs ${isMine ? 'btn-gold' : 'btn-cyan'}`}
+                        disabled={isMine}
+                        onClick={() =>
+                          sendAction('deity_action', {
+                            subAction: 'pledge',
+                            characterId: ch.id,
+                            deityId: d.id,
+                          })
+                        }
+                      >
+                        {isMine ? '✓ Pledged' : 'Pledge'}
+                      </button>
+                    </div>
+                    <div className="small muted">{d.blessingName}: {d.blessingDescription}</div>
+                  </div>
+                );
+              })}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

@@ -52,7 +52,7 @@ function estimateAverageDice(formula: string): number {
 }
 
 export function CombatClashModal() {
-  const { session, state, sendAction, setDefeatedMonster, activeBeatDetailId } = useVtt();
+  const { session, state, sendAction, setDefeatedMonster, activeBeatDetailId, setCombatClashOpen } = useVtt();
 
   const [dmRolling, setDmRolling] = useState(false);
   const [dmFlicker, setDmFlicker] = useState(12);
@@ -156,8 +156,13 @@ export function CombatClashModal() {
     }
   }, [clashEventEnded, resolutionReport]);
 
-  if (!session || !state) return null;
-  if (!activeClash || clashEventEnded) return null;
+  const isClashVisible = Boolean(session && state && activeClash && !clashEventEnded);
+  useEffect(() => {
+    setCombatClashOpen(isClashVisible);
+    return () => setCombatClashOpen(false);
+  }, [isClashVisible, setCombatClashOpen]);
+
+  if (!isClashVisible || !session || !state || !activeClash) return null;
 
   const targetChar = state.characters?.[activeClash.targetCharacterId];
   const monster = (state.monsters || []).find((m) => m.id === activeClash.monsterId);

@@ -5,7 +5,10 @@ import {
   buildStarterEquipment,
   clampAttackAreaModifier,
   clampSpellToFloor,
+  computeEffectiveSpellMpCost,
   computePassiveModifiers,
+  getFavorTier,
+  getMaxSpellsForLevel,
   getPartyFloor,
   getSpellCategory,
   isStatsAndEquipmentLocked,
@@ -13,6 +16,7 @@ import {
   resolveConsumableEffects,
   scaleSpellForLevel,
   validateStarterSpellSlot,
+  type ArenaFxUnitPopup,
   type AttackArea,
   type EquipmentItem,
   type EquipmentSlot,
@@ -22,6 +26,8 @@ import {
 } from '../../../shared';
 import { extractGoogleDocId, parseDeityTextIntoEntries } from '../services/deities';
 import { rollDiceServer } from '../services/dice';
+import { manifestSpellFromPrompt } from '../services/spellCrafter';
+import { applyElementalTerrainCombo } from '../services/terrainEffects';
 import {
   applyUnitEffect,
   commitState,
@@ -39,11 +45,89 @@ import {
 import { inflictDamageAction } from './combatActions';
 import type { ActionRequestContext, ActionResult } from './types';
 
-export function spellAction(ctx: ActionRequestContext, payload: Record<string, unknown>): ActionResult {
+export async function spellAction(ctx: ActionRequestContext, payload: Record<string, unknown>): Promise<ActionResult> {
   const isDm = ctx.role === 'dm';
   const targetId = isDm && payload.characterId ? String(payload.characterId) : (ctx.characterId || (payload.characterId ? String(payload.characterId) : ''));
   const ch = targetId ? ctx.state.characters[targetId] : undefined;
   const sub = String(payload.subAction || '');
+
+  if (sub === 'manifest_from_prompt') {
+    const { ch: authChar, error: authErr } = resolveAuthorizedCharacter(
+      ctx,
+      payload.characterId ? String(payload.characterId) : null,
+      'manifest custom spells',
+    );
+    if (authErr || !authChar) return authErr!;
+
+    const prompt = String(payload.prompt || '').trim();
+    if (prompt.length < 4) {
+      return { status: 400, error: 'Describe your spell in at least 4 characters.' };
+    }
+    const maxSpells = getMaxSpellsForLevel(authChar.level);
+    authChar.spells = authChar.spells || [];
+    if (!isDm && authChar.spells.length >= maxSpells) {
+      return { status: 400, error: `Spellbook is full (${authChar.spells.length}/${maxSpells}). Forget a spell first to manifest a new one.` };
+    }
+
+    authChar.currency = authChar.currency || { gold: 0, manaStones: 0 };
+    const craftedCount = Math.max(0, Number(authChar.customSpellsCrafted || 0));
+    const costManaStones = isDm || craftedCount === 0 ? 0 : 1;
+    if (Number(authChar.currency.manaStones || 0) < costManaStones) {
+      return { status: 400, error: 'Re-forging another custom spell requires 1 Mana Stone.' };
+    }
+
+    const damageCount = authChar.spells.filter((s) => getSpellCategory(s) === 'damage').length;
+    const utilityCount = authChar.spells.filter((s) => getSpellCategory(s) === 'utility').length;
+    const forceUtility = !isDm && maxSpells === 2 && damageCount >= 1 && utilityCount === 0;
+    const forceDamage = !isDm && maxSpells === 2 && utilityCount >= 1 && damageCount === 0;
+    const floorLevel = Math.max(1, Number(authChar.currentFloor) || getPartyFloor(ctx.state));
+
+    const { spell, resonance } = await manifestSpellFromPrompt({
+      prompt,
+      preferredElement: payload.preferredElement ? String(payload.preferredElement) : undefined,
+      ch: authChar,
+      floorLevel,
+      forceUtility,
+      forceDamage,
+      skipAi: Boolean(payload.skipAi),
+    });
+
+    if (!isDm) {
+      const slotErr = validateStarterSpellSlot(authChar, spell);
+      if (slotErr) return { status: 400, error: slotErr };
+    }
+
+    if (costManaStones > 0) {
+      authChar.currency.manaStones -= costManaStones;
+    }
+    authChar.customSpellsCrafted = craftedCount + 1;
+    authChar.spells.unshift(spell);
+    ctx.state.grimoire.unshift(spell);
+
+    logPlayerHistory(
+      ctx.state,
+      authChar.id,
+      'spell',
+      `Manifested [${resonance.tier}] ${spell.name} (${spell.element}, ${spell.mpCost} MP) from prompt`,
+    );
+    recordChronicleEvent(ctx.state, {
+      floor: floorLevel,
+      category: 'spell',
+      actor: authChar.name,
+      summary: spell.arcaneInversion
+        ? `${authChar.name} triggered an ARCANE INVERSION! Tried to craft a soothing/utility spell with Utility full — the Tower twisted it into [${resonance.tier}] Damage spell "${spell.name}" (${spell.element}, ${spell.damageDice})!`
+        : `${authChar.name} manifested [${resonance.tier}] ${spell.spellCategory === 'utility' ? 'Utility' : 'Damage'} spell "${spell.name}" (${spell.element}, ${spell.mpCost} MP).`,
+      details: `Prompt: "${prompt.slice(0, 140)}" • Resonance: d100[${resonance.rawRoll}] + INT ${resonance.intBonus >= 0 ? '+' : ''}${resonance.intBonus} + LUCK +${resonance.luckSurge} = ${resonance.totalScore}`,
+    });
+    pushSystemToast(ctx, {
+      title: `SPELL MANIFESTED — ${resonance.tier.toUpperCase()}!`,
+      message: `${authChar.name} forged ${spell.name} (${spell.element})!`,
+      category: 'loot',
+    });
+
+    commitState(ctx);
+    return { ok: true, spell, resonance: { ...resonance, costManaStones }, character: authChar };
+  }
 
   if (sub === 'add_to_grimoire' || sub === 'learn_custom') {
     const sp = (payload.spell && typeof payload.spell === 'object' ? payload.spell : {}) as Partial<Spell> & { name?: string };
@@ -100,6 +184,12 @@ export function spellAction(ctx: ActionRequestContext, payload: Record<string, u
     if (ch) {
       ch.spells = ch.spells || [];
       ch.spells.unshift(newSpell);
+      recordChronicleEvent(ctx.state, {
+        floor: floorLevel,
+        category: 'spell',
+        actor: ch.name,
+        summary: `${ch.name} crafted custom spell "${newSpell.name}" (${newSpell.element}, ${newSpell.mpCost} MP).`,
+      });
     }
     commitState(ctx);
     return { ok: true, spell: newSpell };
@@ -122,9 +212,24 @@ export function spellAction(ctx: ActionRequestContext, payload: Record<string, u
         if (slotErr) return { status: 400, error: slotErr };
       }
       authChar.spells.push({ ...sp });
+      recordChronicleEvent(ctx.state, {
+        floor: Math.max(1, Number(authChar.currentFloor) || getPartyFloor(ctx.state)),
+        category: 'spell',
+        actor: authChar.name,
+        summary: `${authChar.name} learned "${sp.name}" (${sp.element}, ${sp.mpCost} MP) from the Tower Grimoire.`,
+      });
     }
   } else if (sub === 'forget') {
+    const forgotten = authChar.spells.find((s) => s.id === payload.spellId);
     authChar.spells = authChar.spells.filter((s) => s.id !== payload.spellId);
+    if (forgotten) {
+      recordChronicleEvent(ctx.state, {
+        floor: Math.max(1, Number(authChar.currentFloor) || getPartyFloor(ctx.state)),
+        category: 'spell',
+        actor: authChar.name,
+        summary: `${authChar.name} forgot spell "${forgotten.name}" (${forgotten.element}).`,
+      });
+    }
   } else if (sub === 'update_area') {
     if (!isDm) return { status: 403, error: 'Learned spell range and area are fixed.' };
     const sp = authChar.spells.find((s) => s.id === payload.spellId);
@@ -176,9 +281,7 @@ export function spellAction(ctx: ActionRequestContext, payload: Record<string, u
     const isFirstSpell = Number(authChar.combatPassiveFlags.spellsCastThisCombat || 0) === 0;
     const cost = pMods.zeroCostAllSpells || (pMods.zeroCostFirstSpell && isFirstSpell)
       ? 0
-      : rawCost > 0
-        ? Math.max(1, rawCost - pMods.spellMpDiscount)
-        : 0;
+      : computeEffectiveSpellMpCost(rawCost, pMods.spellMpDiscount, ctx.state.mechanics?.activeLaws);
     if (authChar.mp < cost) return { status: 400, error: `Not enough ${ctx.state.mechanics.resourceName || 'Mana'} (needs ${cost}).` };
 
     const applyCastSideEffects = () => {
@@ -217,6 +320,36 @@ export function spellAction(ctx: ActionRequestContext, payload: Record<string, u
         if (castTok && !isReactionCast) {
           castTok.hasCastSpellThisTurn = true;
         }
+        const comboBeat = castBeat || (payload.beatId ? (ctx.state.storyBeats || []).find((b) => b.id === payload.beatId) : undefined);
+        const monTok = (comboBeat?.arena?.tokens || []).find((t) => t.id === targetMon.id);
+        if (comboBeat?.arena && monTok) {
+          applyElementalTerrainCombo(ctx, comboBeat, {
+            element: sp.element,
+            spellName: sp.name,
+            cells: [{ x: monTok.x, y: monTok.y }],
+            sourceName: authChar.name,
+          });
+        }
+        if (castBeat && castTok && monTok) {
+          pushArenaFx(ctx.state, {
+              beatId: castBeat.id,
+              kind: 'spell',
+              attackerId: authChar.id,
+              targetId: targetMon.id,
+              from: { x: castTok.x, y: castTok.y },
+              to: { x: monTok.x, y: monTok.y },
+              element: sp.element,
+              unitPopups: [
+                {
+                  x: monTok.x,
+                  y: monTok.y,
+                  tokenId: targetMon.id,
+                  badge: applied.name.toUpperCase(),
+                  tone: 'ward',
+                },
+              ],
+            });
+        }
         const summary = `${authChar.name} cast ${sp.name} on ${targetMon.name} — applied ${applied.name} (${applied.turnsRemaining}t, ${cost} MP).`;
         ctx.state.combatLog.unshift({
           id: `cblog-${Date.now()}`,
@@ -243,6 +376,8 @@ export function spellAction(ctx: ActionRequestContext, payload: Record<string, u
         statKey: 'INT',
         attackRoll: true,
         isSpell: true,
+        spellElement: sp.element,
+        spellName: sp.name,
         rangeSpaces: sp.rangeSpaces,
         attackArea: isDm ? (payload.attackArea ?? sp.attackArea ?? 'single') : (sp.attackArea ?? 'single'),
         attackAreaModifier: isDm ? (payload.attackAreaModifier ?? sp.attackAreaModifier ?? 0) : (sp.attackAreaModifier ?? 0),
@@ -305,9 +440,38 @@ export function spellAction(ctx: ActionRequestContext, payload: Record<string, u
       castTok.hasCastSpellThisTurn = true;
     }
     syncCharacterDerived(ctx, authChar.id);
-      if (!castHealFormula) {
-        // placeholder match check
+    if (castBeat && castTok) {
+      const unitPopups: ArenaFxUnitPopup[] = [];
+      const healMatch = effectNotes.find((n) => n.startsWith('Healed'));
+      const healValMatch = healMatch?.match(/\+(\d+)\s*HP/);
+      const healVal = healValMatch ? Number(healValMatch[1]) : 0;
+      const isPartyCast = castEffectSpec?.target === 'all_allies';
+      if (isPartyCast) {
+        for (const t of castBeat.arena?.tokens || []) {
+          if (t.type !== 'player' && t.type !== 'npc') continue;
+          if (healVal > 0) {
+            unitPopups.push({ x: t.x, y: t.y, tokenId: t.id, badge: 'HEAL', value: `+${healVal} HP`, tone: 'heal' });
+          } else {
+            unitPopups.push({ x: t.x, y: t.y, tokenId: t.id, badge: sp.name.toUpperCase(), tone: 'ward' });
+          }
+        }
+      } else if (healVal > 0) {
+        unitPopups.push({ x: castTok.x, y: castTok.y, tokenId: authChar.id, badge: 'HEAL', value: `+${healVal} HP`, tone: 'heal' });
+      } else {
+        unitPopups.push({ x: castTok.x, y: castTok.y, tokenId: authChar.id, badge: sp.name.toUpperCase(), tone: 'ward' });
       }
+      pushArenaFx(ctx.state, {
+        beatId: castBeat.id,
+        kind: healVal > 0 ? 'heal' : 'buff',
+        attackerId: authChar.id,
+        targetId: authChar.id,
+        from: { x: castTok.x, y: castTok.y },
+        to: { x: castTok.x, y: castTok.y },
+        element: sp.element,
+        ...(healVal > 0 ? { heal: healVal } : {}),
+        unitPopups,
+      });
+    }
     const castSummary = `${authChar.name} cast ${sp.name} (${sp.areaText}, Cost ${cost} MP)${effectNotes.length ? ` • ${effectNotes.join(', ')}` : ''}.`;
     recordChronicleEvent(ctx.state, {
       beatId: castBeat?.id,
@@ -351,6 +515,12 @@ export async function deityAction(ctx: ActionRequestContext, payload: Record<str
     if (!deity) return { status: 404, error: 'Deity not found.' };
     ch.patronDeityId = deity.id;
     ch.favor = Math.max(1, Number(ch.favor || 1));
+    recordChronicleEvent(ctx.state, {
+      floor: Math.max(1, Number(ch.currentFloor) || getPartyFloor(ctx.state)),
+      category: 'story',
+      actor: ch.name,
+      summary: `${ch.name} pledged to Patron Deity ${deity.name}.`,
+    });
     commitState(ctx);
     return { ok: true, character: ch };
   }
@@ -365,36 +535,48 @@ export async function deityAction(ctx: ActionRequestContext, payload: Record<str
     const deity = ctx.state.deities.find((d) => d.id === (payload.deityId || ch.patronDeityId));
     if (!deity) return { status: 404, error: 'Select a Patron Deity first.' };
     const pMods = computePassiveModifiers(ch);
+    const favorTier = getFavorTier(Number(ch.favor || 0));
     const cost = Math.max(1, Number(deity.favorCost || 1) - pMods.deityFavorDiscount);
     if (Number(ch.favor || 0) < cost) return { status: 400, error: 'Not enough Divine Favor.' };
     ch.favor -= cost;
+    if ((ctx.state.mechanics?.activeLaws || []).includes('blessed_spire')) {
+      ch.favor += 1;
+    }
 
     if (/heal/i.test(deity.boonFormula)) {
-      ch.hp = Math.min(ch.maxHp, ch.hp + 18);
-      ch.mp = Math.min(ch.maxMp, ch.mp + 12);
+      ch.hp = Math.min(ch.maxHp, ch.hp + Math.round(18 * favorTier.multiplier));
+      ch.mp = Math.min(ch.maxMp, ch.mp + Math.round(12 * favorTier.multiplier));
     } else if (/temp hp/i.test(deity.boonFormula)) {
-      ch.tempHp = Number(ch.tempHp || 0) + 10;
+      ch.tempHp = Number(ch.tempHp || 0) + Math.round(10 * favorTier.multiplier);
     }
     syncCharacterDerived(ctx, ch.id);
 
     let monsterResult = null;
     if (payload.targetMonsterId && /\+\d+/.test(deity.boonFormula)) {
-      const bonusNum = Number(deity.boonFormula.match(/\+(\d+)/)?.[1] || 6);
+      const baseBonus = Number(deity.boonFormula.match(/\+(\d+)/)?.[1] || 6);
+      const scaledBonus = Math.max(1, Math.round(baseBonus * favorTier.multiplier));
       monsterResult = inflictDamageAction(ctx, {
         monsterId: payload.targetMonsterId,
         attackerId: ch.id,
-        rawDamage: bonusNum,
+        rawDamage: scaledBonus,
         damageType: 'Divine Miracle',
         ignoreFormula: true,
       });
     }
+    recordChronicleEvent(ctx.state, {
+      floor: Math.max(1, Number(ch.currentFloor) || getPartyFloor(ctx.state)),
+      category: 'spell',
+      actor: ch.name,
+      summary: `${ch.name} (${favorTier.label}) invoked miracle "${deity.blessingName}" from ${deity.name} (${cost} Favor).`,
+      details: deity.blessingDescription,
+    });
     pushSystemToast(ctx, {
       title: `MIRACLE: ${deity.blessingName.toUpperCase()}`,
-      message: `${ch.name} invoked ${deity.name}! (${deity.blessingDescription})`,
+      message: `${ch.name} (${favorTier.label} • ${favorTier.multiplier}×) invoked ${deity.name}! (${deity.blessingDescription})`,
       category: 'loot',
     });
     commitState(ctx);
-    return { ok: true, character: ch, monsterResult };
+    return { ok: true, character: ch, monsterResult, favorTier };
   }
 
   if (!isDm) return { status: 403, error: 'Only the DM can add, edit, or import Deities.' };
@@ -415,7 +597,30 @@ export async function deityAction(ctx: ActionRequestContext, payload: Record<str
       miracleRangeSpaces: Math.max(1, Number(d.miracleRangeSpaces || 6)),
       favorCost: Math.max(1, Number(d.favorCost || 1)),
       sourceDocUrl: String(d.sourceDocUrl || ''),
+      curseName: d.curseName ? String(d.curseName).slice(0, 60) : undefined,
+      curseEffect: d.curseEffect ? String(d.curseEffect).slice(0, 180) : undefined,
+      icon: d.icon ? String(d.icon).slice(0, 12) : undefined,
     });
+  } else if (sub === 'update_deity') {
+    const d = (payload.deity && typeof payload.deity === 'object' ? payload.deity : {}) as Record<string, unknown>;
+    const targetId = String(payload.deityId || d.id || '');
+    const existing = ctx.state.deities.find((it) => it.id === targetId);
+    if (!existing) return { status: 404, error: 'Deity not found.' };
+    if (d.name !== undefined && String(d.name).trim()) existing.name = String(d.name).trim().slice(0, 60);
+    if (d.title !== undefined) existing.title = String(d.title).slice(0, 60);
+    if (d.domain !== undefined) existing.domain = String(d.domain).slice(0, 60);
+    if (d.alignment !== undefined) existing.alignment = String(d.alignment).slice(0, 30);
+    if (d.tenets !== undefined) existing.tenets = String(d.tenets).slice(0, 300);
+    if (d.blessingName !== undefined) existing.blessingName = String(d.blessingName).slice(0, 60);
+    if (d.blessingDescription !== undefined) existing.blessingDescription = String(d.blessingDescription).slice(0, 300);
+    if (d.boonFormula !== undefined) existing.boonFormula = String(d.boonFormula).slice(0, 60);
+    if (d.miracleRangeSpaces !== undefined) existing.miracleRangeSpaces = Math.max(1, Number(d.miracleRangeSpaces || 6));
+    if (d.favorCost !== undefined) existing.favorCost = Math.max(1, Number(d.favorCost || 1));
+    if (d.curseName !== undefined) existing.curseName = String(d.curseName).slice(0, 60);
+    if (d.curseEffect !== undefined) existing.curseEffect = String(d.curseEffect).slice(0, 180);
+    if (d.icon !== undefined) existing.icon = String(d.icon).slice(0, 12);
+    commitState(ctx);
+    return { ok: true, deity: existing, deities: ctx.state.deities };
   } else if (sub === 'import_google_doc') {
     let rawText = String(payload.rawText || '').trim();
     const docUrl = String(payload.docUrl || '').trim();
@@ -449,8 +654,151 @@ export async function deityAction(ctx: ActionRequestContext, payload: Record<str
       category: 'info',
     });
   } else if (sub === 'grant_favor') {
-    const ch = ctx.state.characters[String(payload.characterId || ctx.characterId || '')];
-    if (ch) ch.favor = Math.max(0, Number(ch.favor || 0) + Number(payload.delta || 1));
+    const targetId = String(payload.characterId || ctx.characterId || '');
+    const delta = Math.trunc(Number(payload.delta ?? 1));
+    const targets = targetId === 'all'
+      ? Object.values(ctx.state.characters || {})
+      : ctx.state.characters?.[targetId]
+        ? [ctx.state.characters[targetId]]
+        : [];
+    if (!targets.length) return { status: 404, error: 'Target Adventurer not found.' };
+    for (const ch of targets) {
+      ch.favor = Math.max(0, Number(ch.favor || 0) + delta);
+    }
+    const label = targetId === 'all' ? 'the Whole Party' : targets[0].name;
+    const sign = delta >= 0 ? `+${delta}` : `${delta}`;
+    pushSystemToast(ctx, {
+      title: 'DIVINE FAVOR UPDATED',
+      message: `${label} received ${sign} Divine Favor.`,
+      category: 'loot',
+    });
+    recordChronicleEvent(ctx.state, {
+      floor: getPartyFloor(ctx.state),
+      category: 'story',
+      actor: 'Dungeon Master',
+      summary: `Granted ${sign} Divine Favor to ${label}.`,
+    });
+  } else if (sub === 'constellation_message') {
+    const deity = ctx.state.deities.find((d) => d.id === String(payload.deityId || ''));
+    if (!deity) return { status: 404, error: 'Deity not found.' };
+    const msg = String(payload.message || '').trim().slice(0, 240);
+    if (!msg) return { status: 400, error: 'Constellation message cannot be empty.' };
+    const targetId = String(payload.characterId || 'all');
+    const favorDelta = Math.max(-5, Math.min(10, Math.trunc(Number(payload.favorDelta || 0))));
+    const goldGift = Math.max(0, Math.min(50000, Math.trunc(Number(payload.goldGift || 0))));
+    const targets = targetId === 'all'
+      ? Object.values(ctx.state.characters || {})
+      : ctx.state.characters?.[targetId]
+        ? [ctx.state.characters[targetId]]
+        : [];
+    for (const ch of targets) {
+      if (favorDelta !== 0) ch.favor = Math.max(0, Number(ch.favor || 0) + favorDelta);
+      if (goldGift > 0) {
+        ch.currency = ch.currency || { gold: 0, manaStones: 0 };
+        ch.currency.gold = Number(ch.currency.gold || 0) + goldGift;
+      }
+    }
+    const gifts: string[] = [];
+    if (favorDelta !== 0) gifts.push(`${favorDelta >= 0 ? `+${favorDelta}` : favorDelta} Favor`);
+    if (goldGift > 0) gifts.push(`+${goldGift}G`);
+    const giftSuffix = gifts.length ? ` (${gifts.join(', ')})` : '';
+    const recipientLabel = targetId === 'all' ? 'Party' : targets[0]?.name || 'Adventurer';
+    pushSystemToast(ctx, {
+      title: 'CONSTELLATION WHISPER',
+      message: `[${deity.name}] "${msg}"${giftSuffix}`,
+      category: 'loot',
+    });
+    recordChronicleEvent(ctx.state, {
+      floor: getPartyFloor(ctx.state),
+      category: 'story',
+      actor: deity.name,
+      summary: `[${deity.name} → ${recipientLabel}] "${msg}"${giftSuffix}`,
+    });
+  } else if (sub === 'set_divine_edict') {
+    if (payload.clear) {
+      ctx.state.mechanics.activeDivineEdict = null;
+      for (const cid of Object.keys(ctx.state.characters || {})) {
+        syncCharacterDerived(ctx, cid);
+        recalculateCharacterAcAndDr(ctx.state, ctx.state.characters[cid]);
+      }
+      pushSystemToast(ctx, {
+        title: 'DIVINE EDICT LIFTED',
+        message: 'The active Constellation Edict has faded from the Tower.',
+        category: 'info',
+      });
+    } else {
+      const deity = ctx.state.deities.find((d) => d.id === String(payload.deityId || ''));
+      if (!deity) return { status: 404, error: 'Deity not found.' };
+      const mode = payload.mode === 'defense' ? 'defense' : 'offense';
+      const customSummary = String(payload.summary || '').trim().slice(0, 140);
+      const summary = customSummary || (mode === 'defense' ? `${deity.blessingName}: +1 DR to all Adventurers` : `${deity.blessingName}: +2 Damage on all attacks`);
+      ctx.state.mechanics.activeDivineEdict = {
+        deityId: deity.id,
+        deityName: deity.name,
+        domain: deity.domain,
+        title: deity.blessingName || 'Divine Edict',
+        summary,
+        bonusDamage: mode === 'offense' ? 2 : 0,
+        bonusDr: mode === 'defense' ? 1 : 0,
+        activatedAt: new Date().toISOString(),
+      };
+      for (const cid of Object.keys(ctx.state.characters || {})) {
+        syncCharacterDerived(ctx, cid);
+        recalculateCharacterAcAndDr(ctx.state, ctx.state.characters[cid]);
+      }
+      pushSystemToast(ctx, {
+        title: `DIVINE EDICT: ${deity.name.toUpperCase()}`,
+        message: summary,
+        category: 'loot',
+      });
+      recordChronicleEvent(ctx.state, {
+        floor: getPartyFloor(ctx.state),
+        category: 'story',
+        actor: deity.name,
+        summary: `Proclaimed Divine Edict: ${summary}`,
+      });
+    }
+  } else if (sub === 'inflict_wrath') {
+    const deity = ctx.state.deities.find((d) => d.id === String(payload.deityId || ''));
+    if (!deity) return { status: 404, error: 'Deity not found.' };
+    const targetType = payload.targetType === 'monster' ? 'monster' : 'character';
+    const targetId = String(payload.targetId || '');
+    const rawEff = String(payload.effectKind || 'weaken');
+    const effectKind = (rawEff === 'armor_break' || rawEff === 'burn' ? rawEff : 'weaken') as 'weaken' | 'armor_break' | 'burn';
+    const curseLabel = deity.curseName || `${deity.name}'s Wrath`;
+    if (targetType === 'monster') {
+      const mon = ctx.state.monsters.find((m) => m.id === targetId);
+      if (!mon) return { status: 404, error: 'Target Monster not found.' };
+      applyUnitEffect(mon, { kind: effectKind, potency: 3, duration: 2, target: 'enemy' }, curseLabel, deity.id);
+      syncMonsterDerived(ctx, mon.id, { skipAutoLoot: true });
+      pushSystemToast(ctx, {
+        title: `DIVINE WRATH: ${curseLabel.toUpperCase()}`,
+        message: `${deity.name} cursed ${mon.name} (${effectKind.replace('_', ' ')}, 2 rounds)!`,
+        category: 'combat',
+      });
+      recordChronicleEvent(ctx.state, {
+        floor: getPartyFloor(ctx.state),
+        category: 'combat',
+        actor: deity.name,
+        summary: `${deity.name} inflicted ${curseLabel} on ${mon.name}.`,
+      });
+    } else {
+      const ch = ctx.state.characters?.[targetId];
+      if (!ch) return { status: 404, error: 'Target Adventurer not found.' };
+      applyUnitEffect(ch, { kind: effectKind, potency: 3, duration: 2, target: 'enemy' }, curseLabel, deity.id);
+      syncCharacterDerived(ctx, ch.id);
+      pushSystemToast(ctx, {
+        title: `DIVINE WRATH: ${curseLabel.toUpperCase()}`,
+        message: `${deity.name} cursed ${ch.name} (${effectKind.replace('_', ' ')}, 2 rounds)!`,
+        category: 'combat',
+      });
+      recordChronicleEvent(ctx.state, {
+        floor: getPartyFloor(ctx.state),
+        category: 'combat',
+        actor: deity.name,
+        summary: `${deity.name} inflicted ${curseLabel} on ${ch.name}.`,
+      });
+    }
   } else if (sub === 'remove_deity') {
     ctx.state.deities = ctx.state.deities.filter((d) => d.id !== payload.deityId);
   }
@@ -496,6 +844,15 @@ export function equipmentAction(ctx: ActionRequestContext, payload: Record<strin
         ? `Selected custom starter weapon: ${built.label} with fitted armor`
         : `Selected ${kitKey} starter equipment`,
     );
+    recordChronicleEvent(ctx.state, {
+      floor: Math.max(1, Number(ch.currentFloor) || getPartyFloor(ctx.state)),
+      category: 'gear',
+      actor: ch.name,
+      summary:
+        kitKey === 'custom'
+          ? `${ch.name} claimed custom starter gear (${built.label}).`
+          : `${ch.name} claimed the ${kitKey} starter kit.`,
+    });
   } else if (subAction === 'unequip' && slot && ch.equipment[slot]) {
     const old = ch.equipment[slot]!;
     ch.equipment[slot] = null;
@@ -504,6 +861,12 @@ export function equipmentAction(ctx: ActionRequestContext, payload: Record<strin
       id: typeof old === 'object' && old.id ? old.id : `inv-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
       category: old.type === 'weapon' ? 'weapon' : old.type === 'armor' ? 'armor' : 'relic',
       qty: 1,
+    });
+    recordChronicleEvent(ctx.state, {
+      floor: Math.max(1, Number(ch.currentFloor) || getPartyFloor(ctx.state)),
+      category: 'gear',
+      actor: ch.name,
+      summary: `${ch.name} unequipped "${typeof old === 'object' ? old.name : String(old)}" (${slot}).`,
     });
   } else if (subAction === 'equip' && itemId) {
     const idx = ch.inventory.findIndex((i) => i.id === itemId);
@@ -534,12 +897,20 @@ export function equipmentAction(ctx: ActionRequestContext, payload: Record<strin
       ...(item.effectSpec ? { effectSpec: item.effectSpec } : {}),
       drBonus: Number(item.drBonus || 0),
       acBonus: Number(item.acBonus || 0),
+      ...(item.tier ? { tier: item.tier } : {}),
+      ...(item.enchantLevel ? { enchantLevel: item.enchantLevel } : {}),
       ...(item.artUrl ? { artUrl: item.artUrl } : {}),
       ...(item.notes ? { notes: item.notes } : {}),
     };
     ch.equipment[targetSlot] = equippedItem;
     if (item.qty > 1) item.qty -= 1;
     else ch.inventory.splice(idx, 1);
+    recordChronicleEvent(ctx.state, {
+      floor: Math.max(1, Number(ch.currentFloor) || getPartyFloor(ctx.state)),
+      category: 'gear',
+      actor: ch.name,
+      summary: `${ch.name} equipped "${equippedItem.name}" in ${targetSlot}.`,
+    });
   } else if (subAction === 'update_area') {
     const targetSlot = (slot || 'mainHand') as EquipmentSlot;
     const eq = ch.equipment[targetSlot];
@@ -661,6 +1032,37 @@ export function inventoryAction(ctx: ActionRequestContext, payload: Record<strin
     if (found.qty <= 0) ch.inventory = ch.inventory.filter((i) => i.id !== itemId);
     if (playerBeatTok) playerBeatTok.hasUsedConsumableThisTurn = true;
     syncCharacterDerived(ctx, ch.id);
+    if (activeCombatBeat && playerBeatTok && (hpGain > 0 || mpGain > 0 || found.effectSpec)) {
+      const unitPopups: ArenaFxUnitPopup[] = [];
+      if (hpGain > 0) {
+        unitPopups.push({ x: playerBeatTok.x, y: playerBeatTok.y, tokenId: ch.id, badge: 'HEAL', value: `+${hpGain} HP`, tone: 'heal' });
+      }
+      if (mpGain > 0) {
+        unitPopups.push({ x: playerBeatTok.x, y: playerBeatTok.y, tokenId: ch.id, badge: 'MANA', value: `+${mpGain} MP`, tone: 'mp' });
+      }
+      if (unitPopups.length === 0 && found.effectSpec) {
+        unitPopups.push({ x: playerBeatTok.x, y: playerBeatTok.y, tokenId: ch.id, badge: found.name.toUpperCase(), tone: 'ward' });
+      }
+      pushArenaFx(ctx.state, {
+        beatId: activeCombatBeat.id,
+        kind: hpGain > 0 ? 'heal' : 'buff',
+        attackerId: ch.id,
+        targetId: ch.id,
+        from: { x: playerBeatTok.x, y: playerBeatTok.y },
+        to: { x: playerBeatTok.x, y: playerBeatTok.y },
+        ...(hpGain > 0 ? { heal: hpGain } : {}),
+        unitPopups,
+      });
+    }
+    const consumableSummary = `${ch.name} used ${found.name}${hpGain ? ` (+${hpGain} HP)` : ''}${mpGain ? ` (+${mpGain} MP)` : ''}${xpGain ? ` (+${xpGain} XP)` : ''}.`;
+    recordChronicleEvent(ctx.state, {
+      beatId: activeCombatBeat?.id,
+      beatTitle: activeCombatBeat?.title,
+      floor: activeCombatBeat?.floor ?? Math.max(1, Number(ch.currentFloor) || getPartyFloor(ctx.state)),
+      category: 'gear',
+      actor: ch.name,
+      summary: consumableSummary,
+    });
     ctx.state.combatLog.unshift({
       id: `cblog-${Date.now()}`,
       timestamp: new Date().toISOString(),
@@ -670,7 +1072,7 @@ export function inventoryAction(ctx: ActionRequestContext, payload: Record<strin
       finalDamage: 0,
       damageType: 'Item',
       remainingHp: ch.hp,
-      summary: `${ch.name} used ${found.name}${hpGain ? ` (+${hpGain} HP)` : ''}${mpGain ? ` (+${mpGain} MP)` : ''}${xpGain ? ` (+${xpGain} XP)` : ''}.`,
+      summary: consumableSummary,
     });
   } else if (subAction === 'trade' && itemId) {
     const found = ch.inventory.find((i) => i.id === itemId);
@@ -694,6 +1096,13 @@ export function inventoryAction(ctx: ActionRequestContext, payload: Record<strin
     }
     logPlayerHistory(ctx.state, ch.id, 'trade', `Traded ${qty}× ${found.name} to ${toChar.name}`);
     logPlayerHistory(ctx.state, toChar.id, 'trade', `Received ${qty}× ${found.name} from ${ch.name}`);
+    recordChronicleEvent(ctx.state, {
+      floor: Math.max(1, Number(ch.currentFloor) || getPartyFloor(ctx.state)),
+      category: 'loot',
+      actor: ch.name,
+      target: toChar.name,
+      summary: `${ch.name} traded ${qty}× "${found.name}" to ${toChar.name}.`,
+    });
     pushSystemToast(ctx, {
       title: 'ITEM TRADED!',
       message: `${ch.name} traded ${qty}× ${found.name} to ${toChar.name}!`,
@@ -701,7 +1110,16 @@ export function inventoryAction(ctx: ActionRequestContext, payload: Record<strin
       target: toChar.id,
     });
   } else if (subAction === 'remove' && itemId) {
+    const removed = ch.inventory.find((i) => i.id === itemId);
     ch.inventory = ch.inventory.filter((i) => i.id !== itemId);
+    if (removed) {
+      recordChronicleEvent(ctx.state, {
+        floor: Math.max(1, Number(ch.currentFloor) || getPartyFloor(ctx.state)),
+        category: 'gear',
+        actor: ch.name,
+        summary: `${ch.name} discarded "${removed.name}" (×${removed.qty}).`,
+      });
+    }
   }
 
   commitState(ctx);

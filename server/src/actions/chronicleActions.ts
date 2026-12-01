@@ -1,6 +1,16 @@
-import type { SessionRecapRecord } from '../../../shared';
-import { commitState, recordChronicleEvent } from '../services/gameHelpers';
-import { exportChapterToGoogleDoc, generateLitRpgChapter } from '../services/narrator';
+import { getPartyFloor, type SessionRecapRecord } from '../../../shared';
+import {
+  commitState,
+  grantXpToCharacter,
+  pushSystemToast,
+  recordChronicleEvent,
+  syncCharacterDerived,
+} from '../services/gameHelpers';
+import {
+  exportChapterToGoogleDoc,
+  formatSessionActionLogAppendix,
+  generateLitRpgChapter,
+} from '../services/narrator';
 import type { ActionRequestContext, ActionResult } from './types';
 
 function getOrCreateRecap(ctx: ActionRequestContext, sessionNumber: number): SessionRecapRecord {
@@ -32,14 +42,75 @@ export async function chronicleAction(
   if (sub === 'add_note') {
     const text = String(payload.text || '').trim().slice(0, 600);
     if (!text) return { status: 400, error: 'Note text is required.' };
+    const tag = String(payload.tag || '').trim().slice(0, 32);
+    const summary = tag ? `[${tag}] ${text}` : text;
     const entry = recordChronicleEvent(ctx.state, {
       sessionNumber: targetSessionNum,
       category: 'dm_note',
       actor: 'DM Table Note',
-      summary: text,
+      summary,
     });
     commitState(ctx);
     return { ok: true, entry };
+  }
+
+  if (sub === 'award_mvp') {
+    const targetId = String(payload.characterId || 'all');
+    const xp = Math.max(0, Math.min(50000, Math.trunc(Number(payload.xp ?? 50))));
+    const gold = Math.max(0, Math.min(50000, Math.trunc(Number(payload.gold ?? 25))));
+    const favor = Math.max(0, Math.min(10, Math.trunc(Number(payload.favor ?? 1))));
+    const reason = String(payload.reason || '').trim().slice(0, 200);
+
+    const targets = targetId === 'all'
+      ? Object.values(ctx.state.characters || {})
+      : ctx.state.characters?.[targetId]
+        ? [ctx.state.characters[targetId]]
+        : [];
+    if (!targets.length) return { status: 404, error: 'Target Adventurer not found.' };
+
+    for (const ch of targets) {
+      if (xp > 0) {
+        grantXpToCharacter(ctx.state, ch, xp);
+        syncCharacterDerived(ctx, ch.id);
+      }
+      if (gold > 0) {
+        ch.currency = ch.currency || { gold: 0, manaStones: 0 };
+        ch.currency.gold = Number(ch.currency.gold || 0) + gold;
+      }
+      if (favor > 0) {
+        ch.favor = Number(ch.favor || 0) + favor;
+      }
+    }
+
+    const recipientLabel = targetId === 'all' ? 'Whole Party' : targets[0].name;
+    const gifts: string[] = [];
+    if (xp > 0) gifts.push(`+${xp} XP`);
+    if (gold > 0) gifts.push(`+${gold}G`);
+    if (favor > 0) gifts.push(`+${favor} Favor`);
+    const giftText = gifts.length ? ` (${gifts.join(', ')})` : '';
+    const mvpLine = `⭐ Session #${targetSessionNum} MVP: ${recipientLabel}${giftText}${reason ? ` — ${reason}` : ''}`;
+
+    recordChronicleEvent(ctx.state, {
+      floor: getPartyFloor(ctx.state),
+      sessionNumber: targetSessionNum,
+      category: 'session',
+      actor: 'Dungeon Master',
+      summary: mvpLine,
+    });
+
+    const recap = getOrCreateRecap(ctx, targetSessionNum);
+    recap.directorNotes = recap.directorNotes?.trim()
+      ? `${recap.directorNotes.trim()}\n${mvpLine}`
+      : mvpLine;
+
+    pushSystemToast(ctx, {
+      title: 'SESSION MVP AWARDED!',
+      message: `${recipientLabel} earned MVP${giftText}${reason ? `: "${reason}"` : '!'}`,
+      category: 'loot',
+    });
+
+    commitState(ctx);
+    return { ok: true, recap, awardedTo: targets.map((c) => c.id) };
   }
 
   if (sub === 'start_new_session') {
@@ -120,12 +191,16 @@ export async function chronicleAction(
     }
     recap.generatedNarrative = markdown;
 
+    const includeActionLog = Boolean(payload.includeActionLog);
+    const appendix = includeActionLog ? formatSessionActionLogAppendix(ctx.state, targetSessionNum) : '';
+    const exportMarkdown = appendix ? `${markdown}\n${appendix}` : markdown;
+
     const partyNames = Object.values(ctx.state.characters || {}).map((c) => c.name);
     try {
       const result = await exportChapterToGoogleDoc({
         sessionNumber: targetSessionNum,
         title: recap.title,
-        markdown,
+        markdown: exportMarkdown,
         partyNames,
       });
       recap.exportedAt = new Date().toISOString();

@@ -1,6 +1,270 @@
 import { getFloorThemeLabel } from './rules';
 import type { ArenaBiome, ArenaTerrainTile, TerrainType } from './types';
 
+export type TerrainCategory = 'cover' | 'move' | 'hazard' | 'buff';
+
+export interface TerrainEffectRule {
+  label: string;
+  category: TerrainCategory;
+  shortHint: string;
+  playerDescription: string;
+  impassable: boolean;
+  moveCost: number;
+  blocksLos: boolean;
+  rangedAcBonus?: number;
+  acDelta?: number;
+  hitBonus?: number;
+  rangedHitBonus?: number;
+  rangedRangeBonus?: number;
+  dmgBonus?: number;
+  fireMult?: number;
+  windMult?: number;
+  flammable?: boolean;
+}
+
+export const TERRAIN_EFFECT_META: Record<TerrainType, TerrainEffectRule> = {
+  // Impassable Cover
+  tree: {
+    label: 'Tree',
+    category: 'cover',
+    shortHint: 'Impassable • Blocks Line of Sight',
+    playerDescription: 'Cannot walk through. Blocks ranged attacks and spells behind it.',
+    impassable: true,
+    moveCost: Infinity,
+    blocksLos: true,
+  },
+  boulder: {
+    label: 'Boulder',
+    category: 'cover',
+    shortHint: 'Impassable • Blocks Line of Sight',
+    playerDescription: 'Cannot walk through. Blocks ranged attacks and spells behind it.',
+    impassable: true,
+    moveCost: Infinity,
+    blocksLos: true,
+  },
+  rock: {
+    label: 'Rock',
+    category: 'cover',
+    shortHint: 'Impassable • Blocks Line of Sight',
+    playerDescription: 'Cannot walk through. Blocks ranged attacks and spells behind it.',
+    impassable: true,
+    moveCost: Infinity,
+    blocksLos: true,
+  },
+  cliff: {
+    label: 'Cliff Wall',
+    category: 'cover',
+    shortHint: 'Impassable • Blocks Line of Sight',
+    playerDescription: 'Cannot walk through. Blocks ranged attacks and spells behind it.',
+    impassable: true,
+    moveCost: Infinity,
+    blocksLos: true,
+  },
+  pillar: {
+    label: 'Pillar',
+    category: 'cover',
+    shortHint: 'Impassable • Blocks Line of Sight',
+    playerDescription: 'Cannot walk through. Blocks ranged attacks and spells behind it.',
+    impassable: true,
+    moveCost: Infinity,
+    blocksLos: true,
+  },
+  crystal: {
+    label: 'Crystal',
+    category: 'cover',
+    shortHint: 'Impassable • Adjacent +2 MP/turn',
+    playerDescription: 'Cannot walk through. Blocks ranged attacks and spells. Adventurers starting their turn next to it restore +2 Mana.',
+    impassable: true,
+    moveCost: Infinity,
+    blocksLos: true,
+  },
+
+  // Positioning & Move
+  bridge: {
+    label: 'Bridge',
+    category: 'move',
+    shortHint: '1× Move • Safe Crossing',
+    playerDescription: 'Safe crossing over water or hazards with normal movement.',
+    impassable: false,
+    moveCost: 1,
+    blocksLos: false,
+  },
+  high_ground: {
+    label: 'High Ground',
+    category: 'move',
+    shortHint: '2× Climb • +2 Ranged Hit & +1 Range',
+    playerDescription: 'Costs 2 movement spaces to climb onto. Gives +2 accuracy and +1 range to ranged attacks and spells.',
+    impassable: false,
+    moveCost: 2,
+    blocksLos: false,
+    rangedHitBonus: 2,
+    rangedRangeBonus: 1,
+  },
+  mud: {
+    label: 'Mud Mire',
+    category: 'move',
+    shortHint: '3× Heavy Move • -1 Attack Hit',
+    playerDescription: 'Heavy ground that costs 3 movement spaces to enter and lowers attack accuracy by 1.',
+    impassable: false,
+    moveCost: 3,
+    blocksLos: false,
+    hitBonus: -1,
+  },
+  web: {
+    label: 'Spider Web',
+    category: 'move',
+    shortHint: '2× Move • Slows on Entry (Flammable)',
+    playerDescription: 'Sticky webs that cost 2 movement spaces and slow movement on entry. Fire spells ignite it into lava.',
+    impassable: false,
+    moveCost: 2,
+    blocksLos: false,
+    flammable: true,
+  },
+  wind_gust: {
+    label: 'Wind Gust',
+    category: 'move',
+    shortHint: '1× Move • +2 Bonus Move & +1 Range',
+    playerDescription: 'Normal movement. Grants +2 bonus movement at turn start and +1 range to ranged attacks.',
+    impassable: false,
+    moveCost: 1,
+    blocksLos: false,
+    rangedRangeBonus: 1,
+  },
+
+  // Hazards & Elemental
+  water: {
+    label: 'Water',
+    category: 'hazard',
+    shortHint: '2× Wade • Clears Burn, -25% Fire, +25% Wind',
+    playerDescription: 'Costs 2 movement spaces to wade through. Puts out Burn, reduces Fire damage by 25%, and increases Wind damage by 25%. Water spells freeze it into ice.',
+    impassable: false,
+    moveCost: 2,
+    blocksLos: false,
+    fireMult: 0.75,
+    windMult: 1.25,
+  },
+  lava: {
+    label: 'Lava',
+    category: 'hazard',
+    shortHint: '2× Hazard • Fire Dmg + Burn (Water Cools)',
+    playerDescription: 'Costs 2 movement spaces. Deals Fire damage and applies Burn on entry and at turn start. Water spells cool it into safe ground.',
+    impassable: false,
+    moveCost: 2,
+    blocksLos: false,
+  },
+  ice: {
+    label: 'Ice',
+    category: 'hazard',
+    shortHint: '1× Slick • -2 AC (Fire Melts)',
+    playerDescription: 'Normal movement, but slippery footing lowers your defense by 2. Fire spells melt it into water.',
+    impassable: false,
+    moveCost: 1,
+    blocksLos: false,
+    acDelta: -2,
+  },
+  thorns: {
+    label: 'Thorns',
+    category: 'hazard',
+    shortHint: '2× Hazard • Piercing Dmg on Entry (Flammable)',
+    playerDescription: 'Costs 2 movement spaces and deals piercing damage when stepped on. Fire spells ignite it into lava.',
+    impassable: false,
+    moveCost: 2,
+    blocksLos: false,
+    flammable: true,
+  },
+  poison_mist: {
+    label: 'Poison Mist',
+    category: 'hazard',
+    shortHint: '1× Hazard • Poison + Venom Dmg (Wind Disperses)',
+    playerDescription: 'Normal movement, but deals poison damage and inflicts Poison on entry and at turn start. Wind spells blow it away; Fire ignites it.',
+    impassable: false,
+    moveCost: 1,
+    blocksLos: false,
+    flammable: true,
+  },
+  spike_trap: {
+    label: 'Spike Trap',
+    category: 'hazard',
+    shortHint: '1× Trap • Burst Dmg + Armor Break on Entry',
+    playerDescription: 'Normal movement, but triggers heavy piercing damage and weakens armor when stepped on.',
+    impassable: false,
+    moveCost: 1,
+    blocksLos: false,
+  },
+
+  // Cover & Buffs
+  brush: {
+    label: 'Brush',
+    category: 'buff',
+    shortHint: '2× Move • +2 AC vs Ranged (Flammable)',
+    playerDescription: 'Costs 2 movement spaces. Gives +2 defense against ranged attacks. Fire spells ignite it into lava.',
+    impassable: false,
+    moveCost: 2,
+    blocksLos: false,
+    rangedAcBonus: 2,
+    flammable: true,
+  },
+  mana_rune: {
+    label: 'Mana Rune',
+    category: 'buff',
+    shortHint: '1× Move • +2 Damage & +2 MP/turn',
+    playerDescription: 'Normal movement. Adds +2 bonus damage while standing here and restores +2 Mana at turn start.',
+    impassable: false,
+    moveCost: 1,
+    blocksLos: false,
+    dmgBonus: 2,
+  },
+  sanctuary: {
+    label: 'Sanctuary',
+    category: 'buff',
+    shortHint: '1× Move • Heals HP & Clears Debuff/turn',
+    playerDescription: 'Normal movement. Restores health and removes 1 negative status effect at turn start.',
+    impassable: false,
+    moveCost: 1,
+    blocksLos: false,
+  },
+  shadow_veil: {
+    label: 'Shadow Veil',
+    category: 'buff',
+    shortHint: '1× Move • +3 AC vs Ranged & +2 Hit (Light Dispels)',
+    playerDescription: 'Normal movement. Gives +3 defense against ranged attacks and +2 attack accuracy. Light spells dispel it.',
+    impassable: false,
+    moveCost: 1,
+    blocksLos: false,
+    rangedAcBonus: 3,
+    hitBonus: 2,
+  },
+};
+
+export function getTerrainEffectRule(type?: string | null): TerrainEffectRule | null {
+  if (!type) return null;
+  return (TERRAIN_EFFECT_META as Record<string, TerrainEffectRule>)[type] || null;
+}
+
+export function getTerrainEffectHint(type?: string | null): string {
+  const rule = getTerrainEffectRule(type);
+  return rule ? `${rule.label} • ${rule.shortHint}` : '';
+}
+
+export function isTerrainImpassable(tile?: { type?: string } | null): boolean {
+  if (!tile) return false;
+  const rule = getTerrainEffectRule(tile.type);
+  // Untyped blockers (e.g. monster/NPC position blockers passed into computeReachableMoveCells) remain impassable
+  return rule ? rule.impassable : true;
+}
+
+export function getTerrainMoveCost(tile?: { type?: string } | null): number {
+  if (!tile) return 1;
+  const rule = getTerrainEffectRule(tile.type);
+  return rule ? rule.moveCost : Infinity;
+}
+
+export function doesTerrainBlockLos(tile?: { type?: string } | null): boolean {
+  if (!tile) return false;
+  const rule = getTerrainEffectRule(tile.type);
+  return rule ? rule.blocksLos : true;
+}
+
 export function hashSeedStr(str: string): number {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) {
@@ -160,13 +424,52 @@ export function generateArenaTerrainFromPrompt(
     let pos = Math.floor((horizontal ? rows : cols) * (0.35 + rng() * 0.3));
     const len = horizontal ? cols : rows;
     for (let i = 0; i < len; i++) {
-      if (i === ford1 || i === ford1 + 1 || i === ford2 || i === ford2 + 1) continue;
+      const isBridge = type === 'water' && (i === ford1 || i === ford1 + 1 || i === ford2 || i === ford2 + 1);
+      const isFordGap = type !== 'water' && (i === ford1 || i === ford1 + 1 || i === ford2 || i === ford2 + 1);
+      if (isFordGap) continue;
       for (let wIdx = 0; wIdx < width; wIdx++) {
-        if (horizontal) addTile(i, pos + wIdx, type);
-        else addTile(pos + wIdx, i, type);
+        if (horizontal) addTile(i, pos + wIdx, isBridge ? 'bridge' : type);
+        else addTile(pos + wIdx, i, isBridge ? 'bridge' : type);
       }
-      if (rng() < 0.42) pos += rng() < 0.5 ? -1 : 1;
+      const nearBridge =
+        (i >= ford1 - 1 && i <= ford1 + 2) || (i >= ford2 - 1 && i <= ford2 + 2);
+      if (!nearBridge && rng() < 0.28) pos += rng() < 0.5 ? -1 : 1;
       pos = Math.max(2, Math.min((horizontal ? rows : cols) - 3 - width, pos));
+    }
+  };
+
+  const placeCliffRidge = () => {
+    if (cols < 12 || rows < 12) return;
+    const ridgeLen = Math.max(3, Math.min(6, Math.floor(cols * 0.24)));
+    const topLeft = rng() < 0.5;
+    const startX = topLeft ? 0 : cols - ridgeLen;
+    const baseY = 1;
+    for (let dx = 0; dx < ridgeLen; dx++) {
+      const x = startX + dx;
+      addTile(x, baseY, 'cliff');
+      if (dx > 0 && dx < ridgeLen - 1 && rng() < 0.6) {
+        addTile(x, baseY + 1, 'cliff');
+      }
+    }
+  };
+
+  const placeOrganicCluster = (cx: number, cy: number, type: TerrainType, count: number) => {
+    addTile(cx, cy, type);
+    const offsets = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+      [1, 1],
+      [-1, 1],
+    ];
+    let placed = 1;
+    for (const [dx, dy] of offsets) {
+      if (placed >= count) break;
+      if (rng() < 0.65) {
+        addTile(cx + dx, cy + dy, type);
+        placed++;
+      }
     }
   };
 
@@ -253,19 +556,71 @@ export function generateArenaTerrainFromPrompt(
     }
   }
 
-  // 2. Lighter 1x1 tactical cover scatter around the landmarks
+  // 2. Cohesive edge cliffs, organic cover clusters, and difficult brush patches
+  if (wantsRocks || isWoodland || isFrost || biome === 'desert' || biome === 'murim_peaks') {
+    placeCliffRidge();
+  }
+
   const area = cols * rows;
-  const totalCount = Math.max(4, Math.round(area * profile.density * 0.45));
+  const clusterCount = Math.max(2, Math.round((area * profile.density * 0.38) / 2.2));
   const primaryType: TerrainType = wantsTrees ? 'tree' : wantsIce ? 'ice' : wantsLava ? 'lava' : wantsCrystal ? 'crystal' : wantsPillar ? 'pillar' : profile.primary;
   const secondaryType: TerrainType = wantsRocks ? 'boulder' : profile.secondary;
   const tertiaryType: TerrainType = profile.tertiary || 'rock';
 
-  for (let i = 0; i < totalCount; i++) {
+  for (let i = 0; i < clusterCount; i++) {
     const roll = rng();
-    const tType = roll < 0.5 ? primaryType : roll < 0.82 ? secondaryType : tertiaryType;
-    const rx = Math.floor(rng() * cols);
-    const ry = Math.floor(rng() * rows);
-    addTile(rx, ry, tType);
+    const tType = roll < 0.45 ? primaryType : roll < 0.78 ? secondaryType : tertiaryType;
+    const rx = 1 + Math.floor(rng() * Math.max(1, cols - 2));
+    const ry = 1 + Math.floor(rng() * Math.max(1, rows - 3));
+    if (tType === 'tree' || tType === 'rock' || tType === 'crystal') {
+      placeOrganicCluster(rx, ry, tType, 2 + Math.floor(rng() * 2));
+    } else {
+      addTile(rx, ry, tType);
+    }
+  }
+
+  // Difficult-terrain brush pockets & biome-flavored tactical tiles
+  if (isWoodland || isAquatic || biome === 'shadowfell' || biome === 'plains') {
+    const brushPatches = Math.max(2, Math.floor(cols / 8));
+    for (let i = 0; i < brushPatches; i++) {
+      const bx = 1 + Math.floor(rng() * Math.max(1, cols - 2));
+      const by = 2 + Math.floor(rng() * Math.max(1, rows - 4));
+      placeOrganicCluster(bx, by, 'brush', 3);
+    }
+    const specialPool: TerrainType[] = ['high_ground', 'thorns', 'mud', 'sanctuary'];
+    for (let i = 0; i < 2; i++) {
+      const sx = 2 + Math.floor(rng() * Math.max(1, cols - 4));
+      const sy = 2 + Math.floor(rng() * Math.max(1, rows - 5));
+      const pick = specialPool[Math.floor(rng() * specialPool.length)];
+      placeOrganicCluster(sx, sy, pick, pick === 'sanctuary' ? 1 : 2);
+    }
+  } else if (isTempleOrCitadel) {
+    const templePool: TerrainType[] = ['mana_rune', 'spike_trap', 'sanctuary', 'high_ground'];
+    for (let i = 0; i < 3; i++) {
+      const sx = 2 + Math.floor(rng() * Math.max(1, cols - 4));
+      const sy = 2 + Math.floor(rng() * Math.max(1, rows - 5));
+      addTile(sx, sy, templePool[i % templePool.length]);
+    }
+  } else if (isFrost || biome === 'murim_peaks') {
+    const frostPool: TerrainType[] = ['wind_gust', 'high_ground', 'ice'];
+    for (let i = 0; i < 3; i++) {
+      const sx = 2 + Math.floor(rng() * Math.max(1, cols - 4));
+      const sy = 2 + Math.floor(rng() * Math.max(1, rows - 5));
+      placeOrganicCluster(sx, sy, frostPool[i % frostPool.length], 2);
+    }
+  } else if (isInfernal) {
+    for (let i = 0; i < 2; i++) {
+      const sx = 2 + Math.floor(rng() * Math.max(1, cols - 4));
+      const sy = 2 + Math.floor(rng() * Math.max(1, rows - 5));
+      addTile(sx, sy, i === 0 ? 'spike_trap' : 'high_ground');
+    }
+  } else {
+    const shadowPool: TerrainType[] = ['web', 'poison_mist', 'shadow_veil', 'high_ground'];
+    for (let i = 0; i < 3; i++) {
+      const sx = 2 + Math.floor(rng() * Math.max(1, cols - 4));
+      const sy = 2 + Math.floor(rng() * Math.max(1, rows - 5));
+      placeOrganicCluster(sx, sy, shadowPool[i % shadowPool.length], 2);
+    }
   }
 
   return { biome, terrain };
@@ -377,14 +732,21 @@ export function computeReachableMoveCells(params: {
   maxSpaces: number;
   cols: number;
   rows: number;
-  terrain?: Array<{ x: number; y: number }>;
+  terrain?: Array<{ x: number; y: number; type?: string }>;
 }): {
   cells: Array<{ x: number; y: number; dist: number }>;
   distByKey: Map<string, number>;
 } {
   const { startX, startY, maxSpaces, cols, rows, terrain = [] } = params;
   const maxDist = Math.max(0, Math.trunc(Number(maxSpaces) || 0));
-  const blockedSet = new Set(terrain.map((t) => `${t.x},${t.y}`));
+  const cellCostByKey = new Map<string, number>();
+  for (const t of terrain) {
+    const key = `${t.x},${t.y}`;
+    const cost = getTerrainMoveCost(t);
+    const prev = cellCostByKey.get(key) ?? 1;
+    if (cost > prev) cellCostByKey.set(key, cost);
+  }
+
   const cells: Array<{ x: number; y: number; dist: number }> = [];
   const distByKey = new Map<string, number>();
 
@@ -392,9 +754,9 @@ export function computeReachableMoveCells(params: {
     return { cells, distByKey };
   }
 
-  const visited = new Set<string>([`${startX},${startY}`]);
+  const startKey = `${startX},${startY}`;
+  const bestDist = new Map<string, number>([[startKey, 0]]);
   const queue: Array<{ x: number; y: number; dist: number }> = [{ x: startX, y: startY, dist: 0 }];
-  let head = 0;
   const dirs = [
     [1, 0],
     [-1, 0],
@@ -402,21 +764,35 @@ export function computeReachableMoveCells(params: {
     [0, -1],
   ];
 
-  while (head < queue.length) {
-    const cur = queue[head++];
+  while (queue.length > 0) {
+    let minIdx = 0;
+    for (let i = 1; i < queue.length; i++) {
+      if (queue[i].dist < queue[minIdx].dist) minIdx = i;
+    }
+    const cur = queue.splice(minIdx, 1)[0];
+    if (cur.dist > (bestDist.get(`${cur.x},${cur.y}`) ?? Infinity)) continue;
     if (cur.dist >= maxDist) continue;
+
     for (const [dx, dy] of dirs) {
       const nx = cur.x + dx;
       const ny = cur.y + dy;
       if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
       const key = `${nx},${ny}`;
-      if (visited.has(key) || blockedSet.has(key)) continue;
-      visited.add(key);
-      const nextDist = cur.dist + 1;
+      const stepCost = cellCostByKey.get(key) ?? 1;
+      if (!Number.isFinite(stepCost)) continue;
+      const nextDist = cur.dist + stepCost;
+      if (nextDist > maxDist) continue;
+      const prevBest = bestDist.get(key);
+      if (prevBest !== undefined && nextDist >= prevBest) continue;
+      bestDist.set(key, nextDist);
       distByKey.set(key, nextDist);
-      cells.push({ x: nx, y: ny, dist: nextDist });
       queue.push({ x: nx, y: ny, dist: nextDist });
     }
+  }
+
+  for (const [key, d] of distByKey.entries()) {
+    const [xs, ys] = key.split(',');
+    cells.push({ x: Number(xs), y: Number(ys), dist: d });
   }
 
   return { cells, distByKey };

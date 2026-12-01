@@ -48,10 +48,15 @@ export function migrateGameState(raw: unknown): GameState {
         shrineUnlocked: false,
         buildings: [],
         residents: [],
+        playerPositions: {},
         restedCharacterIdsByBeat: {},
         createdAt: new Date().toISOString(),
       },
     ];
+  } else {
+    for (const s of parsed.settlements) {
+      if (s && !s.playerPositions) s.playerPositions = {};
+    }
   }
 
   const LEGACY_GRIMOIRE_IDS = new Set([

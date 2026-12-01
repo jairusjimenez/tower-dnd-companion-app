@@ -1,3 +1,5 @@
+import { doesTerrainBlockLos } from './terrain';
+
 /**
  * Safe recursive-descent mathematical formula parser shared by server combat/stat
  * engines and client live preview calculators.
@@ -243,7 +245,7 @@ export function evaluateRangedShot({
   targetY: number;
   maxRange: number;
   isRanged?: boolean;
-  terrain?: Array<{ x: number; y: number }>;
+  terrain?: Array<{ x: number; y: number; type?: string }>;
   tokens?: Array<{ id: string; type: string; x: number; y: number }>;
   attackerId?: string;
   attackerType?: 'player' | 'monster';
@@ -266,7 +268,7 @@ export function evaluateRangedShot({
     };
   }
 
-  const terrainSet = new Set((terrain || []).map((t) => `${t.x},${t.y}`));
+  const terrainSet = new Set((terrain || []).filter((t) => doesTerrainBlockLos(t)).map((t) => `${t.x},${t.y}`));
   const blockedByTerrain = !hasObserveLineOfSight({
     startX,
     startY,

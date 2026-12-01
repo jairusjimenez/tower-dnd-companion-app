@@ -2,12 +2,16 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   computePassiveModifiers,
   computeStatModifier,
+  doesTerrainBlockLos,
   evaluateRangedShot,
   getArenaCellPx,
+  getTerrainEffectRule,
   getWeaponAttackInfo,
   hasObserveLineOfSight,
+  isTerrainImpassable,
   spaceDistanceBetweenPoints,
   type ArenaCanvasVariant,
+  type ArenaFxEvent,
   type AttackArea,
   type Monster,
   type Spell,
@@ -67,7 +71,9 @@ export function useBeatPlayerCellAction() {
             });
             return true;
           }
-          const terrainSet = new Set((arena.terrain || []).map((t) => `${t.x},${t.y}`));
+          const terrainSet = new Set(
+            (arena.terrain || []).filter((t) => isTerrainImpassable(t)).map((t) => `${t.x},${t.y}`),
+          );
           if (terrainSet.has(`${x},${y}`)) {
             pushLocalToast({
               title: 'OBSTRUCTED',
@@ -77,7 +83,7 @@ export function useBeatPlayerCellAction() {
             return true;
           }
           const obsBlockers = new Set<string>([
-            ...terrainSet,
+            ...(arena.terrain || []).filter((t) => doesTerrainBlockLos(t)).map((t) => `${t.x},${t.y}`),
             ...(arena.tokens || []).filter((t) => t.type === 'monster').map((t) => `${t.x},${t.y}`),
           ]);
           if (
@@ -182,14 +188,23 @@ export function useBeatPlayerCellAction() {
           return true;
         }
         if (terrain) {
+          const rule = getTerrainEffectRule(terrain.type);
           setActiveObserveResult({
             kind: 'terrain',
-            title: String(terrain.type || 'Obstacle').toUpperCase(),
-            subtitle: 'Impassable Terrain',
+            title: rule ? rule.label : String(terrain.type || 'Obstacle').toUpperCase(),
+            subtitle: rule
+              ? rule.impassable
+                ? 'Obstacle'
+                : rule.moveCost > 1
+                  ? `Costs ${rule.moveCost} movement spaces`
+                  : 'Terrain'
+              : 'Terrain',
             x,
             y,
             terrainType: String(terrain.type || 'obstacle'),
-            description: `Impassable ${terrain.type || 'obstacle'} at (${x + 1}, ${y + 1}). Blocks movement.`,
+            description: rule
+              ? rule.playerDescription
+              : `Terrain obstacle at (${x + 1}, ${y + 1}).`,
           });
           return true;
         }
@@ -295,7 +310,7 @@ export function BeatArenaCanvas({
   measureEnd = null,
   centerOnCharacterId = null,
   centerTriggerKey = null,
-  hideAxisLabels = false,
+  hideAxisLabels = true,
   onCellClick,
   onMeasuredLabel,
 }: {
@@ -317,14 +332,40 @@ export function BeatArenaCanvas({
   onCellClick?: (x: number, y: number) => void;
   onMeasuredLabel?: (dist: number) => void;
 }) {
-  const { session, state, showTooltip, hideTooltip } = useVtt();
+  const {
+    session,
+    state,
+    showTooltip,
+    hideTooltip,
+    attackRollRequest,
+    combatClashOpen,
+    diceRollModal,
+    setArenaFxBusy,
+  } = useVtt();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const holdTimerRef = useRef<number | null>(null);
+  const tapDismissTimerRef = useRef<number | null>(null);
   const [portraitRev, setPortraitRev] = useState(0);
   const fxManagerRef = useRef<ArenaFxManager>(new ArenaFxManager());
   const prevTokenPosRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const prevBeatIdRef = useRef<string | null>(null);
   const fxRafRef = useRef<number | null>(null);
+  const pendingFxRef = useRef<ArenaFxEvent[]>([]);
+  const fxReleaseTimerRef = useRef<number | null>(null);
+  const busyRef = useRef(false);
+
+  const isRollOrClashOpen = Boolean(attackRollRequest || combatClashOpen || diceRollModal);
+  const isRollOrClashOpenRef = useRef(isRollOrClashOpen);
+  isRollOrClashOpenRef.current = isRollOrClashOpen;
+
+  const markFxBusy = useCallback(
+    (busy: boolean) => {
+      if (busyRef.current === busy) return;
+      busyRef.current = busy;
+      setArenaFxBusy(busy);
+    },
+    [setArenaFxBusy],
+  );
 
   const cols = beat.arena?.cols || 20;
   const rows = beat.arena?.rows || 20;
@@ -389,13 +430,33 @@ export function BeatArenaCanvas({
       if (!mgr.hasActive(now)) {
         fxRafRef.current = null;
         drawFrameRef.current(null);
+        if (pendingFxRef.current.length === 0 && !isRollOrClashOpenRef.current && busyRef.current) {
+          if (fxReleaseTimerRef.current !== null) window.clearTimeout(fxReleaseTimerRef.current);
+          fxReleaseTimerRef.current = window.setTimeout(() => {
+            fxReleaseTimerRef.current = null;
+            markFxBusy(false);
+          }, 140);
+        }
         return;
       }
-      drawFrameRef.current(mgr.sample(now, cellPxRef.current));
+      const frame = mgr.sample(now, cellPxRef.current);
+      drawFrameRef.current(frame);
+      if (
+        !mgr.hasActiveCombatFx(now) &&
+        pendingFxRef.current.length === 0 &&
+        !isRollOrClashOpenRef.current &&
+        busyRef.current &&
+        fxReleaseTimerRef.current === null
+      ) {
+        fxReleaseTimerRef.current = window.setTimeout(() => {
+          fxReleaseTimerRef.current = null;
+          markFxBusy(false);
+        }, 140);
+      }
       fxRafRef.current = window.requestAnimationFrame(tick);
     };
     fxRafRef.current = window.requestAnimationFrame(tick);
-  }, []);
+  }, [markFxBusy]);
 
   useEffect(() => {
     return () => {
@@ -403,8 +464,14 @@ export function BeatArenaCanvas({
         window.cancelAnimationFrame(fxRafRef.current);
         fxRafRef.current = null;
       }
+      if (fxReleaseTimerRef.current !== null) {
+        window.clearTimeout(fxReleaseTimerRef.current);
+        fxReleaseTimerRef.current = null;
+      }
+      pendingFxRef.current = [];
+      markFxBusy(false);
     };
-  }, []);
+  }, [markFxBusy]);
 
   useEffect(() => {
     const mgr = fxManagerRef.current;
@@ -415,6 +482,12 @@ export function BeatArenaCanvas({
     if (prevBeatIdRef.current !== beat.id) {
       prevBeatIdRef.current = beat.id;
       mgr.clear();
+      pendingFxRef.current = [];
+      if (fxReleaseTimerRef.current !== null) {
+        window.clearTimeout(fxReleaseTimerRef.current);
+        fxReleaseTimerRef.current = null;
+      }
+      markFxBusy(false);
       mgr.seedSeenFx(state?.recentArenaFx || []);
       const initMap = new Map<string, { x: number; y: number }>();
       for (const t of tokens) initMap.set(t.id, { x: t.x, y: t.y });
@@ -430,9 +503,36 @@ export function BeatArenaCanvas({
       }
       prevTokenPosRef.current = nextMap;
 
-      for (const fx of [...(state?.recentArenaFx || [])].reverse()) {
-        if (fx.beatId === beat.id) {
-          mgr.queueFx(fx, now);
+      const unseenFx = [...(state?.recentArenaFx || [])]
+        .reverse()
+        .filter(
+          (fx) =>
+            fx.beatId === beat.id &&
+            !mgr.hasSeen(fx.id) &&
+            !pendingFxRef.current.some((p) => p.id === fx.id),
+        );
+
+      if (isRollOrClashOpen) {
+        if (unseenFx.length > 0) {
+          pendingFxRef.current.push(...unseenFx);
+          markFxBusy(true);
+        }
+      } else {
+        const toPlay = [...pendingFxRef.current, ...unseenFx];
+        pendingFxRef.current = [];
+        if (toPlay.length > 0) {
+          if (fxReleaseTimerRef.current !== null) {
+            window.clearTimeout(fxReleaseTimerRef.current);
+            fxReleaseTimerRef.current = null;
+          }
+          toPlay.forEach((fx, idx) => {
+            mgr.queueFx(fx, now + idx * 140);
+          });
+          if (mgr.hasActiveCombatFx(now)) {
+            markFxBusy(true);
+          } else {
+            markFxBusy(false);
+          }
         }
       }
     }
@@ -440,7 +540,7 @@ export function BeatArenaCanvas({
     if (mgr.hasActive(now)) {
       ensureFxLoop();
     }
-  }, [beat.id, beat.arena?.tokens, beat.arena?.terrain, cols, rows, state?.recentArenaFx, ensureFxLoop]);
+  }, [beat.id, beat.arena?.tokens, beat.arena?.terrain, cols, rows, state?.recentArenaFx, isRollOrClashOpen, ensureFxLoop, markFxBusy]);
 
   useEffect(() => {
     const mgr = fxManagerRef.current;
@@ -475,20 +575,49 @@ export function BeatArenaCanvas({
     return () => window.cancelAnimationFrame(raf);
   }, [beat.id, centerOnCharacterId, centerTriggerKey]);
 
+  useEffect(() => {
+    return () => {
+      if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current);
+      if (tapDismissTimerRef.current) window.clearTimeout(tapDismissTimerRef.current);
+    };
+  }, []);
+
+  const clearTapDismissTimer = () => {
+    if (tapDismissTimerRef.current) {
+      window.clearTimeout(tapDismissTimerRef.current);
+      tapDismissTimerRef.current = null;
+    }
+  };
+
   const handleClick = (ev: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
-    if (!canvas || !onCellClick) return;
+    if (!canvas) return;
     const { x, y } = getScaledCanvasCell(canvas, ev.clientX, ev.clientY, axisPad, cellPx);
     if (x < 0 || x >= cols || y < 0 || y >= rows) return;
-    onCellClick(x, y);
+
+    const hit = findBeatTokenAt(canvas, ev.clientX, ev.clientY, beat, cellPx, session?.role, axisPad);
+    if (hit?.type === 'terrain') {
+      clearTapDismissTimer();
+      showTooltip(hit, ev.clientX, ev.clientY);
+      tapDismissTimerRef.current = window.setTimeout(() => hideTooltip(), 3500);
+    } else if (!hit) {
+      clearTapDismissTimer();
+      hideTooltip();
+    }
+
+    onCellClick?.(x, y);
   };
 
   const handleMouseMove = (ev: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const tok = findBeatTokenAt(canvas, ev.clientX, ev.clientY, beat, cellPx, session?.role, axisPad);
-    if (tok) showTooltip(tok, ev.clientX, ev.clientY);
-    else hideTooltip();
+    if (tok) {
+      clearTapDismissTimer();
+      showTooltip(tok, ev.clientX, ev.clientY);
+    } else {
+      hideTooltip();
+    }
   };
 
   const handleTouchStart = (ev: React.TouchEvent<HTMLCanvasElement>) => {
@@ -498,15 +627,26 @@ export function BeatArenaCanvas({
     if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current);
     const tok = findBeatTokenAt(canvas, touch.clientX, touch.clientY, beat, cellPx, session?.role, axisPad);
     if (tok) {
-      holdTimerRef.current = window.setTimeout(() => showTooltip(tok, touch.clientX, touch.clientY), 260);
+      holdTimerRef.current = window.setTimeout(() => {
+        clearTapDismissTimer();
+        showTooltip(tok, touch.clientX, touch.clientY);
+      }, 200);
     }
   };
 
-  const clearTouchTooltip = () => {
+  const handleTouchEnd = () => {
     if (holdTimerRef.current) {
       window.clearTimeout(holdTimerRef.current);
       holdTimerRef.current = null;
     }
+  };
+
+  const cancelTouchTooltip = () => {
+    if (holdTimerRef.current) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    clearTapDismissTimer();
     hideTooltip();
   };
 
@@ -519,11 +659,11 @@ export function BeatArenaCanvas({
       height={axisPad + rows * cellPx}
       onClick={handleClick}
       onMouseMove={handleMouseMove}
-      onMouseLeave={hideTooltip}
+      onMouseLeave={cancelTouchTooltip}
       onTouchStart={handleTouchStart}
-      onTouchEnd={clearTouchTooltip}
-      onTouchCancel={clearTouchTooltip}
-      onTouchMove={clearTouchTooltip}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={cancelTouchTooltip}
+      onTouchMove={cancelTouchTooltip}
     />
   );
 }

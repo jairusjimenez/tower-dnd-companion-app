@@ -27,6 +27,7 @@ export function DmView() {
   const { state, logout, sendAction, setDmSessionModalOpen, setActiveBeatDetailId, pushLocalToast } = useVtt();
   const [activeTab, setActiveTab] = useState<DmTab>('story');
   const [moreOpen, setMoreOpen] = useState(false);
+  const [pendingCreateBeatFloor, setPendingCreateBeatFloor] = useState<number | null>(null);
 
   if (!state) return null;
 
@@ -38,6 +39,12 @@ export function DmView() {
 
   const selectTab = (tab: DmTab) => {
     setActiveTab(tab);
+    setMoreOpen(false);
+  };
+
+  const handleCreateBeatForFloor = (floorNum: number) => {
+    setPendingCreateBeatFloor(floorNum);
+    setActiveTab('story');
     setMoreOpen(false);
   };
 
@@ -244,8 +251,13 @@ export function DmView() {
       </nav>
 
       <main className="app-content">
-        {activeTab === 'story' && <DmStoryTab />}
-        {activeTab === 'map' && <DmMapTab />}
+        {activeTab === 'story' && (
+          <DmStoryTab
+            initialCreateFloor={pendingCreateBeatFloor}
+            onConsumeInitialCreateFloor={() => setPendingCreateBeatFloor(null)}
+          />
+        )}
+        {activeTab === 'map' && <DmMapTab onCreateBeatForFloor={handleCreateBeatForFloor} />}
         {activeTab === 'monsters' && <DmMonstersTab />}
         {activeTab === 'npcs' && <DmNpcsTab />}
         {activeTab === 'treasures' && <DmTreasuresTab />}

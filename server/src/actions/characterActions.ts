@@ -270,6 +270,12 @@ export function allocateStatAction(ctx: ActionRequestContext, payload: Record<st
     ch.unspentStatPoints = available - rawAmount;
     applyStatInvestmentToPools(ch, statKey, rawAmount);
     logPlayerHistory(ctx.state, ch.id, 'stat', `Allocated +${rawAmount} ${statKey} (now ${ch.stats[statKey]})`);
+    recordChronicleEvent(ctx.state, {
+      floor: Math.max(1, Number(ch.currentFloor) || 1),
+      category: 'level_up',
+      actor: ch.name,
+      summary: `${ch.name} allocated +${rawAmount} ${statKey} (now ${ch.stats[statKey]}).`,
+    });
   } else {
     if (ctx.role !== 'dm' && ch.statsConfirmed && available === 0) {
       return { status: 400, error: 'Stats are confirmed and locked until your next level up.' };

@@ -8,9 +8,11 @@ import {
   computeAttackAreaCells,
   computeBlockMitigationPct,
   computeCounterBleedChancePct,
+  computeEffectiveSpellMpCost,
   computeParryStunChancePct,
   computePassiveModifiers,
   computeStatModifier,
+  doesTerrainBlockLos,
   evaluateFormula,
   evaluateRangedShot,
   formatMonsterAttackArea,
@@ -20,6 +22,7 @@ import {
   getWeaponAttackInfo,
   hasObserveLineOfSight,
   isBossToken,
+  type ArenaFxUnitPopup,
   type RangedShotEvaluation,
   resolvePlayerDefenseReaction,
   resolvePlayerReactionStyle,
@@ -48,6 +51,7 @@ import {
 } from '../../services/gameHelpers';
 import { maskMonsterForRole } from '../../store/filterState';
 import { runAiDmTurns } from '../../services/aiDm';
+import { applyElementalTerrainCombo, getUnitTerrainCombatModifiers, type UnitTerrainCombatModifiers } from '../../services/terrainEffects';
 import {
   type ActionRequestContext,
   type ActionResult,
@@ -99,7 +103,9 @@ export function resolveReactionAction(ctx: ActionRequestContext, payload: Record
   let mitigationPctApplied: number | undefined;
   let summary = '';
 
-  const effectiveTargetDr = (m: Monster) => (mods.ignoreAllEnemyDr ? 0 : Math.max(0, Number(m.dr || 0) - mods.ignoreEnemyDr));
+  const activeLaws = ctx.state.mechanics?.activeLaws || [];
+  const lawDrBonus = activeLaws.includes('iron_bastion') ? 2 : 0;
+  const effectiveTargetDr = (m: Monster) => (mods.ignoreAllEnemyDr ? 0 : Math.max(0, Number(m.dr || 0) + lawDrBonus - mods.ignoreEnemyDr));
 
   const applyCounterFormula = (dmgTotal: number, statMod: number) => {
     if (!mon) return 0;
@@ -123,6 +129,7 @@ export function resolveReactionAction(ctx: ActionRequestContext, payload: Record
   let playerRollFormula = '1d20';
   let playerSuccess = false;
   let spellName: string | undefined;
+  let spellElement: string | undefined;
   let spellAccuracyRoll: {
     natural: number;
     mod: number;
@@ -172,7 +179,9 @@ export function resolveReactionAction(ctx: ActionRequestContext, payload: Record
         STAT_MOD: statMod,
         TARGET_DR: effectiveTargetDr(mon),
         TARGET_AC: Number(mon.ac || 10),
-        CRIT_MULT: hitRoll.isCrit ? Math.max(Number(ctx.state.mechanics.critMultiplier || 2), mods.critMultiplier || 0) : 1,
+        CRIT_MULT: hitRoll.isCrit
+          ? Math.max(Number(ctx.state.mechanics.critMultiplier || 2), mods.critMultiplier || 0) + (activeLaws.includes('blood_moon') ? 0.5 : 0)
+          : 1,
       });
       counterDamageDealt = Math.max(1, Math.round(evaluateFormula(ctx.state.mechanics.damageFormula, scope)));
       mon.hp = Math.max(0, Number(mon.hp ?? 0) - counterDamageDealt);
@@ -302,7 +311,7 @@ export function resolveReactionAction(ctx: ActionRequestContext, payload: Record
     const isSelfOnly = Boolean(
       spell.effectSpec &&
       (spell.effectSpec.target === 'self' || UNIT_EFFECT_META[spell.effectSpec.kind]?.defaultTarget === 'self') &&
-      !spell.damageDice,
+      (!spell.damageDice || spell.damageDice.trim() === '0'),
     );
     if (!isSelfOnly && reactionDropBeat?.arena && reactionMonTokPos) {
       const playerTok = reactionDropBeat.arena.tokens?.find((t) => t.id === ch.id);
@@ -322,15 +331,14 @@ export function resolveReactionAction(ctx: ActionRequestContext, payload: Record
     const isFirstSpell = Number(ch.combatPassiveFlags.spellsCastThisCombat || 0) === 0;
     const mpCost = mods.zeroCostAllSpells || (mods.zeroCostFirstSpell && isFirstSpell)
       ? 0
-      : rawCost > 0
-        ? Math.max(1, rawCost - mods.spellMpDiscount)
-        : 0;
+      : computeEffectiveSpellMpCost(rawCost, mods.spellMpDiscount, activeLaws);
     if (ch.mp < mpCost) {
       return { status: 400, error: `Not enough ${ctx.state.mechanics.resourceName || 'Mana'} to cast ${spell.name} (needs ${mpCost} MP).` };
     }
     ch.mp = Math.max(0, ch.mp - mpCost);
     ch.combatPassiveFlags.spellsCastThisCombat = Number(ch.combatPassiveFlags.spellsCastThisCombat || 0) + 1;
     spellName = spell.name;
+    spellElement = spell.element || spell.damageType;
 
     const intMod = computeStatModifier(ch.stats?.INT ?? 12, ctx.state.mechanics, ch);
     const accMod = intMod + mods.bonusAttackHit + mods.bonusSpellHit + mods.bonusReactionSpellHit;
@@ -447,6 +455,104 @@ export function resolveReactionAction(ctx: ActionRequestContext, payload: Record
     summary,
   });
   ctx.state.combatLog = ctx.state.combatLog.slice(0, 60);
+  recordChronicleEvent(ctx.state, {
+    beatId: reactionDropBeat?.id,
+    beatTitle: reactionDropBeat?.title,
+    floor: reactionDropBeat?.floor,
+    category: 'reaction',
+    actor: ch.name,
+    target: reaction.monsterName,
+    summary,
+  });
+
+  const playerArenaTok = reactionDropBeat?.arena?.tokens?.find((t) => t.id === ch.id);
+  if (reactionDropBeat && playerArenaTok && reactionMonTokPos) {
+    let fxKind: 'parry' | 'block' | 'dodge' | 'reaction_spell' | 'take_hit' = 'take_hit';
+    let fxLabel: string | undefined = effectiveChoice === 'accept' ? undefined : 'GUARD BROKEN!';
+    const unitPopups: ArenaFxUnitPopup[] = [];
+
+    if (effectiveChoice === 'spell' && playerSuccess) {
+      fxKind = 'reaction_spell';
+      fxLabel = spellName || 'WARD!';
+      unitPopups.push({
+        x: playerArenaTok.x,
+        y: playerArenaTok.y,
+        tokenId: ch.id,
+        badge: (spellName || 'WARD').toUpperCase(),
+        value: dmgTaken > 0 ? `-${dmgTaken}` : 'WARDED',
+        tone: 'ward',
+      });
+    } else if (playerSuccess && (effectiveChoice === 'parry' || reactionStyle === 'parry')) {
+      fxKind = 'parry';
+      fxLabel = stunnedEnemy ? 'PARRY + STUN!' : 'PARRIED!';
+      unitPopups.push({
+        x: playerArenaTok.x,
+        y: playerArenaTok.y,
+        tokenId: ch.id,
+        badge: stunnedEnemy ? 'PARRY + STUN!' : 'PARRIED!',
+        ...(dmgTaken > 0 ? { value: `-${dmgTaken}` } : {}),
+        tone: 'parry',
+      });
+    } else if (playerSuccess && reactionStyle === 'block') {
+      fxKind = 'block';
+      fxLabel = mitigationPctApplied ? `BLOCKED (-${mitigationPctApplied}%)` : 'BLOCKED!';
+      unitPopups.push({
+        x: playerArenaTok.x,
+        y: playerArenaTok.y,
+        tokenId: ch.id,
+        badge: mitigationPctApplied ? `BLOCKED -${mitigationPctApplied}%` : 'BLOCKED',
+        value: dmgTaken > 0 ? `-${dmgTaken}` : '0 DMG',
+        tone: 'block',
+      });
+    } else if (playerSuccess && (effectiveChoice === 'counter' || reactionStyle === 'counter')) {
+      fxKind = 'dodge';
+      fxLabel = counterDamageDealt > 0 ? 'DODGE + COUNTER!' : 'DODGED!';
+      unitPopups.push({
+        x: playerArenaTok.x,
+        y: playerArenaTok.y,
+        tokenId: ch.id,
+        badge: 'DODGED!',
+        tone: 'dodge',
+      });
+    } else {
+      unitPopups.push({
+        x: playerArenaTok.x,
+        y: playerArenaTok.y,
+        tokenId: ch.id,
+        badge: effectiveChoice === 'accept' ? 'HIT' : 'GUARD BROKEN',
+        value: `-${dmgTaken}`,
+        tone: 'hit',
+      });
+    }
+
+    if (counterDamageDealt > 0) {
+      unitPopups.push({
+        x: reactionMonTokPos.x,
+        y: reactionMonTokPos.y,
+        tokenId: reaction.monsterId,
+        badge: 'COUNTER',
+        value: `-${counterDamageDealt}`,
+        tone: 'crit',
+      });
+    }
+
+    pushArenaFx(ctx.state, {
+      beatId: reactionDropBeat.id,
+      kind: fxKind,
+      attackerId: reaction.monsterId,
+      targetId: ch.id,
+      from: { x: reactionMonTokPos.x, y: reactionMonTokPos.y },
+      to: { x: playerArenaTok.x, y: playerArenaTok.y },
+      ...(spellElement ? { element: spellElement } : {}),
+      damage: dmgTaken,
+      ...(counterDamageDealt > 0 ? { counterDamage: counterDamageDealt } : {}),
+      ...(stunnedEnemy ? { stunned: true } : {}),
+      ...(bleedApplied ? { bleed: true } : {}),
+      ...(mitigationPctApplied !== undefined ? { mitigationPct: mitigationPctApplied } : {}),
+      ...(fxLabel ? { label: fxLabel } : {}),
+      unitPopups,
+    });
+  }
 
   let defeatSummary: MonsterDefeatSummary | null = null;
   if (mon && prevMonHp > 0 && Number(mon.hp ?? 0) <= 0) {
@@ -488,8 +594,9 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
   const monster = ctx.state.monsters.find((m) => m.id === payload.monsterId);
   if (!monster) return { status: 404, error: 'Target monster not found.' };
 
-  const attackerId = isDm && payload.attackerId ? String(payload.attackerId) : ctx.characterId;
-  const attackerChar = attackerId ? ctx.state.characters[attackerId] : (payload.attackerId && isDm ? ctx.state.characters[String(payload.attackerId)] : null);
+  const dmAttackerId = payload.attackerId || payload.attackerCharacterId;
+  const attackerId = isDm && dmAttackerId ? String(dmAttackerId) : ctx.characterId;
+  const attackerChar = attackerId ? ctx.state.characters[attackerId] : null;
   const attackerName = attackerChar?.name || (payload.attackerName ? String(payload.attackerName) : (isDm ? 'Dungeon Master' : 'Player'));
   const damageType = String(payload.damageType || 'Physical').slice(0, 24);
   let isCrit = Boolean(payload.isCrit);
@@ -514,8 +621,31 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
     }
   }
 
-  if (!isDm && payload.beatId && attackerChar) {
+  let atkTerrainMods: UnitTerrainCombatModifiers | null = null;
+  let defTerrainMods: UnitTerrainCombatModifiers | null = null;
+  let spellBeatRef: StoryBeat | undefined;
+  let spellTargetCell: { x: number; y: number } | null = null;
+
+  if (payload.beatId) {
     const beat = (ctx.state.storyBeats || []).find((b) => b.id === payload.beatId);
+    spellBeatRef = beat;
+    if (beat?.arena) {
+      const atkTok = attackerChar ? beat.arena.tokens?.find((t) => t.id === attackerChar.id) : undefined;
+      const monTok = beat.arena.tokens?.find((t) => t.id === monster.id);
+      const { isRanged: weapRanged } = attackerChar ? getWeaponAttackInfo(attackerChar) : { isRanged: false };
+      const isRangedOrSpell = Boolean(isSpellAttack || weapRanged);
+      if (atkTok) {
+        atkTerrainMods = getUnitTerrainCombatModifiers(beat.arena, atkTok.x, atkTok.y, isRangedOrSpell);
+      }
+      if (monTok) {
+        defTerrainMods = getUnitTerrainCombatModifiers(beat.arena, monTok.x, monTok.y, isRangedOrSpell);
+        spellTargetCell = { x: monTok.x, y: monTok.y };
+      }
+    }
+  }
+
+  if (!isDm && payload.beatId && attackerChar) {
+    const beat = spellBeatRef;
     if (beat?.arena) {
       const beatHasLiveMonsters = (beat.arena.tokens || []).some((t) => t.type === 'monster');
       const activeComb = ctx.state.combat?.combatants?.[ctx.state.combat?.turnIndex ?? 0];
@@ -544,10 +674,11 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
     if (atkTok && monTok && beat) {
       const dist = Math.max(Math.abs(monTok.x - atkTok.x), Math.abs(monTok.y - atkTok.y));
       const { isRanged, maxRange } = getWeaponAttackInfo(attackerChar);
-      if (!isSpellAttack && dist > maxRange) {
+      const effectiveMaxRange = maxRange + (atkTerrainMods?.rangedRangeBonus || 0);
+      if (!isSpellAttack && dist > effectiveMaxRange) {
         return {
           status: 400,
-          error: `Out of attack range! (${isRanged ? 'Ranged' : 'Melee'} max ${maxRange} Space${maxRange > 1 ? 's' : ''}, target is ${dist} away).`,
+          error: `Out of attack range! (${isRanged ? 'Ranged' : 'Melee'} max ${effectiveMaxRange} Space${effectiveMaxRange > 1 ? 's' : ''}, target is ${dist} away).`,
         };
       }
       if (!isSpellAttack && isRanged) {
@@ -556,7 +687,7 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
           startY: atkTok.y,
           targetX: monTok.x,
           targetY: monTok.y,
-          maxRange,
+          maxRange: effectiveMaxRange,
           isRanged: true,
           terrain: beat.arena.terrain,
           tokens: beat.arena.tokens,
@@ -571,7 +702,7 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
           };
         }
       } else if (isSpellAttack && (beat.arena.terrain || []).length > 0) {
-        const terrainSet = new Set((beat.arena.terrain || []).map((t) => `${t.x},${t.y}`));
+        const terrainSet = new Set((beat.arena.terrain || []).filter((t) => doesTerrainBlockLos(t)).map((t) => `${t.x},${t.y}`));
         if (!hasObserveLineOfSight({ startX: atkTok.x, startY: atkTok.y, targetX: monTok.x, targetY: monTok.y, blockers: terrainSet })) {
           return {
             status: 400,
@@ -602,7 +733,13 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
   } | null = null;
   if (payload.attackRoll && attackerChar && attackerMods) {
     attackerChar.combatPassiveFlags = attackerChar.combatPassiveFlags || {};
-    const targetAc = Math.max(1, (Number.isFinite(Number(monster.ac)) ? Number(monster.ac) : 10) + monEffMods.acDelta);
+    const targetAc = Math.max(
+      1,
+      (Number.isFinite(Number(monster.ac)) ? Number(monster.ac) : 10)
+        + monEffMods.acDelta
+        + (defTerrainMods?.acDelta || 0)
+        + (defTerrainMods?.rangedAcBonus || 0),
+    );
     let natural = rollDiceServer({ formula: '1d20' }).rolls[0];
     if (natural === 1 && attackerMods.rerollNat1PerCombat && !attackerChar.combatPassiveFlags.rerolledNat1ThisCombat) {
       attackerChar.combatPassiveFlags.rerolledNat1ThisCombat = true;
@@ -622,7 +759,8 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
       + (isSpellAttack ? attackerMods.bonusSpellHit : isRanged ? attackerMods.bonusRangedHit : attackerMods.bonusMeleeHit)
       + (ctx.state.combat.round <= 1 ? attackerMods.round1HitBonus : 0)
       + auraMods.hitBonus
-      + attackerEffMods.hitDelta;
+      + attackerEffMods.hitDelta
+      + (atkTerrainMods?.hitBonus || 0);
     const hitScope = buildCharacterVarScope(attackerChar, ctx.state.mechanics, {
       ROLL: natural,
       STAT_MOD: hitStatMod,
@@ -697,16 +835,27 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
         if (fxBeatId && fxFromPos) {
           const ffBeat = (ctx.state.storyBeats || []).find((b) => b.id === fxBeatId);
           const ffTok = (ffBeat?.arena?.tokens || []).find((t) => t.id === ffAlly.id);
+          const ffTo = ffTok ? { x: ffTok.x, y: ffTok.y } : (fxToPos || fxFromPos);
           pushArenaFx(ctx.state, {
             beatId: fxBeatId,
             kind: 'ranged',
             attackerId: attackerChar.id,
             targetId: ffAlly.id,
             from: fxFromPos,
-            to: ffTok ? { x: ffTok.x, y: ffTok.y } : (fxToPos || fxFromPos),
+            to: ffTo,
             damage: ffDamage,
             friendlyFire: true,
             label: 'FRIENDLY FIRE!',
+            unitPopups: [
+              {
+                x: ffTo.x,
+                y: ffTo.y,
+                tokenId: ffAlly.id,
+                badge: 'FRIENDLY FIRE',
+                value: `-${ffDamage}`,
+                tone: 'warn',
+              },
+            ],
           });
         }
         recordChronicleEvent(ctx.state, {
@@ -756,6 +905,15 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
           to: fxToPos,
           element: isSpellAttack ? damageType : undefined,
           miss: true,
+          unitPopups: [
+            {
+              x: fxToPos.x,
+              y: fxToPos.y,
+              tokenId: monster.id,
+              badge: fumble ? 'FUMBLE!' : 'MISS',
+              tone: 'miss',
+            },
+          ],
         });
       }
       recordChronicleEvent(ctx.state, {
@@ -849,14 +1007,16 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
     const defaultDmgStatKey = isSpellAttack ? 'INT' : isRanged ? 'PER' : primaryStatKey;
     const statScore = attackerChar?.stats?.[String(payload.statKey || defaultDmgStatKey)] ?? 10;
     const statMod = payload.includeStatMod ? computeStatModifier(statScore, ctx.state.mechanics, attackerChar) : 0;
+    const activeLaws = ctx.state.mechanics?.activeLaws || [];
+    const lawDrBonus = activeLaws.includes('iron_bastion') ? 2 : 0;
     const effectiveTargetDr = Math.max(
       0,
       (attackerMods
-        ? (attackerMods.ignoreAllEnemyDr ? 0 : Math.max(0, Number(monster.dr || 0) - attackerMods.ignoreEnemyDr))
-        : Number(monster.dr || 0)) + monEffMods.drDelta,
+        ? (attackerMods.ignoreAllEnemyDr ? 0 : Math.max(0, Number(monster.dr || 0) + lawDrBonus - attackerMods.ignoreEnemyDr))
+        : Number(monster.dr || 0) + lawDrBonus) + monEffMods.drDelta,
     );
     const critMult = isCrit
-      ? Math.max(Number(ctx.state.mechanics.critMultiplier || 2), attackerMods?.critMultiplier || 0)
+      ? Math.max(Number(ctx.state.mechanics.critMultiplier || 2), attackerMods?.critMultiplier || 0) + (activeLaws.includes('blood_moon') ? 0.5 : 0)
       : 1;
     appliedStatMod = statMod;
     appliedTargetDr = effectiveTargetDr;
@@ -869,6 +1029,13 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
       CRIT_MULT: critMult,
     });
     finalDamage = Math.max(0, Math.round(evaluateFormula(ctx.state.mechanics.damageFormula, scope)));
+  }
+
+  if (attackerChar && ctx.state.mechanics?.activeDivineEdict?.bonusDamage) {
+    finalDamage += Number(ctx.state.mechanics.activeDivineEdict.bonusDamage);
+  }
+  if ((ctx.state.mechanics?.activeLaws || []).includes('glass_cannon')) {
+    finalDamage = Math.max(0, Math.round(finalDamage * 1.3));
   }
 
   if (attackerMods && attackerMods.damageBonusVsBossPct > 0 && (/boss|elite|dragon|monarch|lord|king|titan|guardian/i.test(monster.name) || Number(monster.maxHp || 0) >= 100)) {
@@ -890,6 +1057,22 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
       atkTokForTurn.attacksUsedThisTurn = Number(atkTokForTurn.attacksUsedThisTurn || 0) + 1;
     }
   }
+
+  if (atkTerrainMods?.dmgBonus) {
+    finalDamage += atkTerrainMods.dmgBonus;
+  }
+  if (defTerrainMods) {
+    const dtLower = `${damageType} ${String(payload.spellElement || '')} ${String(payload.spellName || '')}`.toLowerCase();
+    if (/fire|flame|burn|inferno/.test(dtLower) && defTerrainMods.fireMult !== 1) {
+      finalDamage = Math.max(0, Math.round(finalDamage * defTerrainMods.fireMult));
+      passiveNotes.push('Water -25% Fire');
+    } else if (/wind|lightning|storm|shock|thunder/.test(dtLower) && defTerrainMods.windMult !== 1) {
+      finalDamage = Math.round(finalDamage * defTerrainMods.windMult);
+      passiveNotes.push('Water +25% Shock!');
+    }
+  }
+  for (const n of atkTerrainMods?.notes || []) passiveNotes.push(n);
+  for (const n of defTerrainMods?.notes || []) passiveNotes.push(n);
 
   const prevHp = Number(monster.hp ?? 0);
   monster.hp = Math.max(0, prevHp - finalDamage);
@@ -977,6 +1160,7 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
       : (attackerChar?.equipment?.mainHand?.attackAreaModifier ?? 0),
   );
   const targetsHit: string[] = [monster.id];
+  const secondaryPopups: ArenaFxUnitPopup[] = [];
   let playerAffectedCells: Array<{ x: number; y: number }> = [];
   if (attackerChar && (effectivePlayerArea !== 'single' || effectivePlayerMod > 0)) {
     const aoeBeat = (payload.beatId
@@ -1024,6 +1208,14 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
           });
         }
         targetsHit.push(otherMon.id);
+        secondaryPopups.push({
+          x: otherTokPos.x,
+          y: otherTokPos.y,
+          tokenId: otherMon.id,
+          badge: isCrit ? 'CRIT!' : 'HIT',
+          value: `-${secDmg}`,
+          tone: isCrit ? 'crit' : 'hit',
+        });
         extraHitNames.push(`${otherMon.name} (${otherMon.hp}/${otherMon.maxHp} HP)`);
       }
       if (extraHitNames.length > 0) {
@@ -1038,6 +1230,23 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
     }
   }
 
+  if (isSpellAttack && spellBeatRef) {
+    const comboCells = playerAffectedCells.length > 0
+      ? playerAffectedCells
+      : spellTargetCell
+        ? [spellTargetCell]
+        : [];
+    if (comboCells.length > 0) {
+      const comboNotes = applyElementalTerrainCombo(ctx, spellBeatRef, {
+        element: typeof payload.spellElement === 'string' && payload.spellElement ? payload.spellElement : damageType,
+        spellName: typeof payload.spellName === 'string' ? payload.spellName : damageType,
+        cells: comboCells,
+        sourceName: attackerName,
+      });
+      for (const cn of comboNotes) passiveNotes.push(cn);
+    }
+  }
+
   // Player attack / skill / spell Heal HP & Buff/Debuff effect application
   const pHealFormula = String(payload.healFormula || attackerChar?.equipment?.mainHand?.healFormula || '').trim();
   if (pHealFormula && attackerChar) {
@@ -1047,7 +1256,18 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
     attackerChar.hp = Math.min(attackerChar.maxHp, prevChHp + Math.max(1, hRoll.total) + bonusHeal);
     syncCharacterDerived(ctx, attackerChar.id);
     if (attackerChar.hp - prevChHp > 0) {
-      passiveNotes.push(`+${attackerChar.hp - prevChHp} HP Heal`);
+      const healedAmt = attackerChar.hp - prevChHp;
+      passiveNotes.push(`+${healedAmt} HP Heal`);
+      if (fxFromPos) {
+        secondaryPopups.push({
+          x: fxFromPos.x,
+          y: fxFromPos.y,
+          tokenId: attackerChar.id,
+          badge: 'HEAL',
+          value: `+${healedAmt} HP`,
+          tone: 'heal',
+        });
+      }
     }
   }
   const pEffSpec = (payload.effectSpec || attackerChar?.equipment?.mainHand?.effectSpec) as UnitEffectSpec | undefined | null;
@@ -1206,6 +1426,17 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
       element: isSpellAttack ? damageType : undefined,
       damage: finalDamage,
       crit: isCrit,
+      unitPopups: [
+        {
+          x: fxToPos.x,
+          y: fxToPos.y,
+          tokenId: monster.id,
+          badge: isCrit ? 'CRIT!' : 'HIT',
+          value: `-${finalDamage}`,
+          tone: isCrit ? 'crit' : 'hit',
+        },
+        ...secondaryPopups,
+      ],
     });
   }
 

@@ -9,6 +9,7 @@ import { DmCharModal } from './components/dm/DmCharModal';
 import { DmSessionModal } from './components/dm/DmSessionModal';
 import { DmView } from './components/dm/DmView';
 import { AttackRollModal } from './components/modals/AttackRollModal';
+import { ChestChallengeModal } from './components/modals/ChestChallengeModal';
 import { ChestRevealModal } from './components/modals/ChestRevealModal';
 import { CombatClashModal } from './components/modals/CombatClashModal';
 import { ConsumableConfirmModal } from './components/modals/ConsumableConfirmModal';
@@ -72,6 +73,7 @@ export function App() {
       <AccountModal />
       <BeatMapModal />
       <AttackRollModal />
+      <ChestChallengeModal />
       <ChestRevealModal />
       <CombatClashModal />
       <ConsumableConfirmModal />

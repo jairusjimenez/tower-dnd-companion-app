@@ -1,8 +1,11 @@
 import crypto from 'node:crypto';
 import {
   BALANCE,
+  CHEST_KINDS,
   CHEST_TIERS,
   DEFAULT_COMBAT_MAX_ROUNDS,
+  MONSTER_ATTACK_AREAS,
+  MONSTER_ICON_IDS,
   PASSIVE_SKILL_POOL,
   TOKEN_ICON_META,
   VALID_FLOOR_THEME_IDS,
@@ -13,6 +16,7 @@ import {
   computePassiveModifiers,
   computeReachableMoveCells,
   computeStatModifier,
+  doesTerrainBlockLos,
   generateArenaTerrainFromPrompt,
   generateThemedStoryBeat,
   getChestDefaultsForFloor,
@@ -20,32 +24,46 @@ import {
   hasObserveLineOfSight,
   inferSettlementRoleFromLabel,
   isPartyInCombat,
+  isTerrainImpassable,
   restSpotRestore,
   rollChestLoot,
   scaleMonsterForFloor,
   scaleTreasureForFloor,
   spaceDistanceBetweenPoints,
+  upgradeChestTier,
   type BeatEncounterSpec,
   type BeatTreasureSpec,
+  type BestiaryEntry,
   type Character,
+  type ChestKind,
   type ChestLootSummary,
   type ChestPassiveTrigger,
   type ChestTier,
   type EquipmentSlot,
   type GameState,
+  type MapChest,
   type MapToken,
   type Monster,
+  type MonsterAttackArea,
+  type MonsterIconId,
+  type NpcEntry,
   type StoryBeat,
   type StoryBeatPrompt,
   type StoryPromptBranch,
   type StoryPromptStatCheckResult,
   type TerrainType,
   type TokenIconId,
+  type TreasureEntry,
+  type UnitEffectKind,
 } from '../../../shared';
 import { rollSingleDie } from '../services/dice';
+import { manifestBeatFromPrompt, type BeatPresetId } from '../services/beatCrafter';
+import { saveCombatSnapshotToBeat, syncCombatToBeat } from '../services/beatCombatSync';
+import { applyTerrainOnEnter } from '../services/terrainEffects';
 import {
   advanceSettlementConstructionOnBeatResolved,
   applyGoldBonus,
+  applyUnitEffect,
   clampArenaEntitiesToBounds,
   commitState,
   createInventoryItem,
@@ -682,13 +700,35 @@ function tryEvaluatePromptBranches(ctx: ActionRequestContext, beat: StoryBeat, p
   }
 }
 
-export function storyAction(ctx: ActionRequestContext, payload: Record<string, unknown>): ActionResult {
+export async function storyAction(ctx: ActionRequestContext, payload: Record<string, unknown>): Promise<ActionResult> {
   const isDm = ctx.role === 'dm';
   ctx.state.storyBeats = ctx.state.storyBeats || [];
   const sub = String(payload.subAction || '');
 
   if (!isDm && !['move_beat_token', 'open_beat_chest', 'talk_beat_npc', 'observe_beat_cell', 'use_beat_rest_spot', 'answer_beat_prompt'].includes(sub)) {
     return { status: 403, error: 'Only the Dungeon Master can orchestrate story beats.' };
+  }
+
+  if (sub === 'manifest_beat_draft') {
+    const floorNum = Math.max(1, Math.min(100, Math.trunc(Number(payload.floor) || 1)));
+    const floorObj = (ctx.state.map?.floors || []).find((f) => Number(f.number) === floorNum);
+    const themeId = String(payload.themeId || floorObj?.theme || 'forest').trim() || 'forest';
+    const preset = typeof payload.preset === 'string' ? (payload.preset as BeatPresetId) : undefined;
+    const beatType = payload.beatType === 'combat' || payload.beatType === 'narration' ? payload.beatType : undefined;
+    const draft = await manifestBeatFromPrompt({
+      prompt: typeof payload.prompt === 'string' ? payload.prompt : '',
+      preset,
+      beatType,
+      floor: floorNum,
+      themeId,
+      gridSize: Number(payload.gridSize || 20),
+      bestiary: ctx.state.bestiary,
+      npcRoster: ctx.state.npcRoster,
+      treasureCatalog: ctx.state.treasureCatalog,
+      chestCatalog: ctx.state.chestCatalog,
+      skipAi: Boolean(payload.skipAi),
+    });
+    return { ok: true, draft, usedAi: draft.usedAi };
   }
 
   if (sub === 'add_beat') {
@@ -838,6 +878,7 @@ export function storyAction(ctx: ActionRequestContext, payload: Record<string, u
       status: payload.presentNow ? 'active' : 'upcoming',
       xpReward: Math.max(0, Number(payload.xpReward ?? 0)),
       ...(beatType === 'combat' ? { maxRounds: clampCombatMaxRounds(payload.maxRounds) } : {}),
+      ...(payload.aiDmEnabled ? { aiDmEnabled: true } : {}),
       arena,
       encounters,
       treasures,
@@ -855,6 +896,109 @@ export function storyAction(ctx: ActionRequestContext, payload: Record<string, u
         }
       }
     }
+    const saveNewRosterEntries = payload.saveNewRosterEntries !== false;
+    const newRoster = (
+      payload.newRosterEntries && typeof payload.newRosterEntries === 'object'
+        ? payload.newRosterEntries
+        : undefined
+    ) as
+      | {
+          monsters?: Array<Partial<BestiaryEntry>>;
+          npcs?: Array<Partial<NpcEntry>>;
+          treasures?: Array<Partial<TreasureEntry>>;
+        }
+      | undefined;
+    const addedRosterCounts = { monsters: 0, npcs: 0, treasures: 0 };
+
+    if (saveNewRosterEntries && newRoster) {
+      ctx.state.bestiary = ctx.state.bestiary || [];
+      for (const cand of newRoster.monsters || []) {
+        const cleanName = String(cand.name || '').trim().slice(0, 60);
+        if (!cleanName) continue;
+        if (ctx.state.bestiary.some((b) => b.name.toLowerCase() === cleanName.toLowerCase())) continue;
+        const rawIcon = String(cand.iconId || 'goblin');
+        const iconId: MonsterIconId = (MONSTER_ICON_IDS as readonly string[]).includes(rawIcon)
+          ? (rawIcon as MonsterIconId)
+          : 'goblin';
+        const rawArea = String(cand.attackArea || 'single');
+        const attackArea: MonsterAttackArea = (MONSTER_ATTACK_AREAS as readonly string[]).includes(rawArea)
+          ? (rawArea as MonsterAttackArea)
+          : 'single';
+        ctx.state.bestiary.push({
+          id: String(cand.id || `best-custom-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`),
+          name: cleanName,
+          category: cand.category === 'Boss' ? 'Boss' : 'Custom',
+          maxHp: Math.max(1, Math.min(9999, Math.round(Number(cand.maxHp) || 22))),
+          ac: Math.max(5, Math.min(35, Math.round(Number(cand.ac) || 13))),
+          dr: Math.max(0, Math.min(50, Math.round(Number(cand.dr) || 0))),
+          attackFormula: String(cand.attackFormula || '1d20+4').slice(0, 24),
+          damageFormula: String(cand.damageFormula || '1d6+2').slice(0, 24),
+          rangeSpaces: Math.max(1, Math.min(20, Math.round(Number(cand.rangeSpaces) || 1))),
+          iconId,
+          attackArea,
+          ...(cand.dropsChest !== undefined ? { dropsChest: Boolean(cand.dropsChest) } : {}),
+          ...(cand.notes ? { notes: String(cand.notes).slice(0, 200) } : {}),
+        });
+        addedRosterCounts.monsters += 1;
+      }
+
+      ctx.state.npcRoster = ctx.state.npcRoster || [];
+      for (const cand of newRoster.npcs || []) {
+        const cleanName = String(cand.name || '').trim().slice(0, 60);
+        if (!cleanName) continue;
+        if (ctx.state.npcRoster.some((n) => n.name.toLowerCase() === cleanName.toLowerCase())) continue;
+        ctx.state.npcRoster.push({
+          id: String(cand.id || `npc-custom-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`),
+          name: cleanName,
+          role: String(cand.role || 'Guide').slice(0, 40),
+          origin: 'Custom',
+          level: Math.max(1, Math.round(Number(cand.level) || beat.floor)),
+          firstAppearedFloor: Math.max(1, Math.round(Number(cand.firstAppearedFloor) || beat.floor)),
+          stats:
+            cand.stats && typeof cand.stats === 'object'
+              ? cand.stats
+              : { STR: 10, DEX: 12, CON: 11, INT: 12, WIS: 12, CHA: 13 },
+          maxHp: Math.max(1, Math.round(Number(cand.maxHp) || 22)),
+          ac: Math.max(5, Math.round(Number(cand.ac) || 12)),
+          story: String(cand.story || `Encountered in ${beat.title}.`).slice(0, 240),
+          dialogue: String(cand.dialogue || `Safe travels on ${beat.floor}F, Adventurers.`).slice(0, 320),
+          appearances: [{ floor: beat.floor, beatTitle: beat.title, beatId: beat.id }],
+        });
+        addedRosterCounts.npcs += 1;
+      }
+
+      ctx.state.treasureCatalog = ctx.state.treasureCatalog || [];
+      const validCategories: Array<TreasureEntry['category']> = ['weapon', 'armor', 'relic', 'skill_book', 'consumable'];
+      const validSlots: Array<EquipmentSlot | ''> = ['', 'mainHand', 'offHand', 'head', 'body', 'boots', 'relic'];
+      for (const cand of newRoster.treasures || []) {
+        const cleanName = String(cand.name || '').trim().slice(0, 60);
+        if (!cleanName) continue;
+        if (ctx.state.treasureCatalog.some((t) => t.name.toLowerCase() === cleanName.toLowerCase())) continue;
+        const category = validCategories.includes(cand.category as TreasureEntry['category'])
+          ? (cand.category as TreasureEntry['category'])
+          : 'relic';
+        const slot = validSlots.includes((cand.slot || '') as EquipmentSlot | '')
+          ? ((cand.slot || '') as EquipmentSlot | '')
+          : '';
+        ctx.state.treasureCatalog.push({
+          id: String(cand.id || `tr-custom-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`),
+          name: cleanName,
+          category,
+          origin: 'Custom',
+          floorLevel: Math.max(1, Math.round(Number(cand.floorLevel) || beat.floor)),
+          slot,
+          attackBonus: Math.max(0, Math.round(Number(cand.attackBonus) || 0)),
+          damageDice: String(cand.damageDice || '').slice(0, 20),
+          acBonus: Math.max(0, Math.round(Number(cand.acBonus) || 0)),
+          drBonus: Math.max(0, Math.round(Number(cand.drBonus) || 0)),
+          baseGold: Math.max(0, Math.round(Number(cand.baseGold) || 60)),
+          baseManaStones: Math.max(0, Math.round(Number(cand.baseManaStones) || 1)),
+          ...(cand.notes ? { notes: String(cand.notes).slice(0, 200) } : {}),
+        });
+        addedRosterCounts.treasures += 1;
+      }
+    }
+
     if (beat.presented) {
       pushSystemToast(ctx, {
         title: `STORY: ${beat.title}`,
@@ -863,7 +1007,7 @@ export function storyAction(ctx: ActionRequestContext, payload: Record<string, u
       });
     }
     commitState(ctx);
-    return { ok: true, beat };
+    return { ok: true, beat, addedRosterCounts };
   }
 
   const beat = ctx.state.storyBeats.find((b) => b.id === payload.beatId);
@@ -873,6 +1017,9 @@ export function storyAction(ctx: ActionRequestContext, payload: Record<string, u
   if (sub === 'present_beat') {
     beat.presented = true;
     beat.status = 'active';
+    if (beat.beatType !== 'narration' && (beat.arena?.tokens || []).some((t) => t.type === 'monster')) {
+      syncCombatToBeat(ctx.state, beat.id);
+    }
     pushSystemToast(ctx, {
       title: `STORY: ${beat.title}`,
       message: beat.narration || `The Dungeon Master revealed ${beat.title}.`,
@@ -981,6 +1128,16 @@ export function storyAction(ctx: ActionRequestContext, payload: Record<string, u
     if (payload.name !== undefined) chest.name = String(payload.name || 'Treasure Chest').trim().slice(0, 50);
     if (payload.tier !== undefined && CHEST_TIERS.includes(String(payload.tier) as ChestTier)) {
       chest.tier = String(payload.tier) as ChestTier;
+    }
+    if (payload.kind !== undefined && CHEST_KINDS.includes(String(payload.kind) as ChestKind)) {
+      chest.kind = String(payload.kind) as ChestKind;
+    }
+    if (payload.lockStat !== undefined && ['STR', 'AGI', 'VIT', 'INT', 'PER', 'LUCK'].includes(String(payload.lockStat))) {
+      chest.lockStat = String(payload.lockStat) as MapChest['lockStat'];
+    }
+    if (payload.lockDc !== undefined) chest.lockDc = Math.max(2, Math.min(35, Math.trunc(Number(payload.lockDc || 12))));
+    if (payload.trapEffect !== undefined && ['poison', 'burn', 'slow'].includes(String(payload.trapEffect))) {
+      chest.trapEffect = String(payload.trapEffect) as MapChest['trapEffect'];
     }
     if (payload.gold !== undefined) chest.gold = Math.max(0, Math.trunc(Number(payload.gold || 0)));
     if (payload.manaStones !== undefined) chest.manaStones = Math.max(0, Math.trunc(Number(payload.manaStones || 0)));
@@ -1212,93 +1369,448 @@ export function storyAction(ctx: ActionRequestContext, payload: Record<string, u
       return { ok: true, beat, storyBeats: ctx.state.storyBeats, chestLootSummary: previewSummary };
     }
 
+    if (chest.jammed) {
+      return { status: 400, error: 'This chest is permanently jammed shut! (The DM can re-seal it.)' };
+    }
     if (chest.opened) return { status: 400, error: 'Treasure chest already opened.' };
 
-    chest.opened = true;
-    const rolled = rollChestLoot(chestTier, beat.floor || 1, () => crypto.randomInt(0, 1_000_000) / 1_000_000, ctx.state.chestCatalog);
-    const baseGold = Number(chest.gold || 0) > 0 ? Number(chest.gold) : rolled.gold;
-    const baseManaStones = Number(chest.manaStones || 0) > 0 ? Number(chest.manaStones) : rolled.manaStones;
-    const rewardItems: ChestLootSummary['items'] = [];
-    if (chest.itemName) {
-      rewardItems.push({ name: chest.itemName, category: chest.itemCategory || 'relic', tier: chestTier, notes: `Found in ${chest.name}` });
-    }
-    for (const r of rolled.items) {
-      rewardItems.push({ name: r.itemName, category: r.category, tier: r.tier || chestTier, notes: r.notes || `${chestTier} Chest (${beat.floor || 1}F)` });
-    }
-
-    const recipientIds = isDm && payload.characterId && ctx.state.characters[String(payload.characterId)]
-      ? [String(payload.characterId)]
-      : (ctx.characterId && ctx.state.characters[ctx.characterId] ? [ctx.characterId] : Object.keys(ctx.state.characters));
-
-    const passiveById = new Map(PASSIVE_SKILL_POOL.map((p) => [p.id, p]));
-    let finalGoldForSummary = baseGold;
-    let openerName = isDm ? 'DM' : 'Party';
-    const passiveTriggers: ChestPassiveTrigger[] = [];
-
-    for (const cid of recipientIds) {
-      const ch = ctx.state.characters[cid];
-      if (!ch) continue;
-      openerName = ch.name;
-      ch.currency = ch.currency || { gold: 0, manaStones: 0 };
-      const goldGain = applyGoldBonus(ch, baseGold, true);
-      finalGoldForSummary = goldGain;
-      ch.currency.gold = Number(ch.currency.gold || 0) + goldGain;
-      ch.currency.manaStones = Number(ch.currency.manaStones || 0) + baseManaStones;
-      ch.inventory = ch.inventory || [];
-      for (const item of rewardItems) {
-        ch.inventory.push(
-          createInventoryItem({
-            name: item.name,
-            category: item.category,
-            notes: item.notes || `Found in ${chest.name}`,
-          }),
-        );
-      }
-
-      for (const rawP of ch.passives || []) {
-        const canonical = passiveById.get(rawP.id);
-        const fx = canonical?.effects || rawP.effects;
-        if (!fx) continue;
-        const mult = Number(rawP.multiplierPct || 100) / 100;
-        const pct = fx.bonusGoldPct ? Math.round(fx.bonusGoldPct * mult) : 0;
-        const flat = fx.chestBonusGold ? Math.round(fx.chestBonusGold * mult) : 0;
-        if (pct > 0 || flat > 0) {
-          const added = Math.round((baseGold * pct) / 100) + flat;
-          passiveTriggers.push({
-            skillName: canonical?.name || rawP.name,
-            tier: String(canonical?.tier || rawP.tier || 'Normal'),
-            effectText: canonical?.description || rawP.description,
-            bonusGold: added,
+    const payoutBeatChestLoot = (
+      recipients: Character[],
+      opts?: { tierOverride?: ChestTier; goldMult?: number; noItems?: boolean },
+    ): ChestLootSummary => {
+      const effectiveTier = opts?.tierOverride || chestTier;
+      chest.opened = true;
+      const rolled = rollChestLoot(
+        effectiveTier,
+        beat.floor || 1,
+        () => crypto.randomInt(0, 1_000_000) / 1_000_000,
+        ctx.state.chestCatalog,
+      );
+      const rawGold = Number(chest.gold || 0) > 0 ? Number(chest.gold) : rolled.gold;
+      const baseGold = Math.max(0, Math.round(rawGold * (opts?.goldMult ?? 1)));
+      const baseManaStones = Number(chest.manaStones || 0) > 0 ? Number(chest.manaStones) : rolled.manaStones;
+      const rewardItems: ChestLootSummary['items'] = [];
+      if (!opts?.noItems) {
+        if (chest.itemName) {
+          rewardItems.push({
+            name: chest.itemName,
+            category: chest.itemCategory || 'relic',
+            tier: effectiveTier,
+            notes: `Found in ${chest.name}`,
+          });
+        }
+        for (const r of rolled.items) {
+          rewardItems.push({
+            name: r.itemName,
+            category: r.category,
+            tier: r.tier || effectiveTier,
+            notes: r.notes || `${effectiveTier} Chest (${beat.floor || 1}F)`,
           });
         }
       }
-    }
-    const chestLootSummary: ChestLootSummary = {
-      chestId: chest.id,
-      chestName: chest.name,
-      tier: chestTier,
-      openerName: recipientIds.length > 1 ? 'All Climbers' : openerName,
-      baseGold,
-      passiveBonusGold: Math.max(0, finalGoldForSummary - baseGold),
-      goldGained: finalGoldForSummary,
-      manaStonesGained: baseManaStones,
-      items: rewardItems,
-      passiveTriggers,
+
+      const passiveById = new Map(PASSIVE_SKILL_POOL.map((p) => [p.id, p]));
+      let finalGoldForSummary = baseGold;
+      let openerName = isDm ? 'DM' : 'Party';
+      const passiveTriggers: ChestPassiveTrigger[] = [];
+
+      for (const chTarget of recipients) {
+        openerName = chTarget.name;
+        chTarget.currency = chTarget.currency || { gold: 0, manaStones: 0 };
+        const goldGain = applyGoldBonus(chTarget, baseGold, true);
+        finalGoldForSummary = goldGain;
+        chTarget.currency.gold = Number(chTarget.currency.gold || 0) + goldGain;
+        chTarget.currency.manaStones = Number(chTarget.currency.manaStones || 0) + baseManaStones;
+        chTarget.inventory = chTarget.inventory || [];
+        for (const item of rewardItems) {
+          chTarget.inventory.push(
+            createInventoryItem({
+              name: item.name,
+              category: item.category,
+              tier: item.tier || effectiveTier,
+              notes: item.notes || `Found in ${chest.name}`,
+            }),
+          );
+        }
+
+        for (const rawP of chTarget.passives || []) {
+          const canonical = passiveById.get(rawP.id);
+          const fx = canonical?.effects || rawP.effects;
+          if (!fx) continue;
+          const mult = Number(rawP.multiplierPct || 100) / 100;
+          const pct = fx.bonusGoldPct ? Math.round(fx.bonusGoldPct * mult) : 0;
+          const flat = fx.chestBonusGold ? Math.round(fx.chestBonusGold * mult) : 0;
+          if (pct > 0 || flat > 0) {
+            const added = Math.round((baseGold * pct) / 100) + flat;
+            passiveTriggers.push({
+              skillName: canonical?.name || rawP.name,
+              tier: String(canonical?.tier || rawP.tier || 'Normal'),
+              effectText: canonical?.description || rawP.description,
+              bonusGold: added,
+            });
+          }
+        }
+        syncCharacterDerived(ctx, chTarget.id);
+      }
+
+      const chestLootSummary: ChestLootSummary = {
+        chestId: chest.id,
+        chestName: chest.name,
+        tier: effectiveTier,
+        openerName: recipients.length > 1 ? 'All Adventurers' : openerName,
+        baseGold,
+        passiveBonusGold: Math.max(0, finalGoldForSummary - baseGold),
+        goldGained: finalGoldForSummary,
+        manaStonesGained: baseManaStones,
+        items: rewardItems,
+        passiveTriggers,
+      };
+      chest.lastLootSummary = chestLootSummary;
+      const rewards = [
+        finalGoldForSummary ? `${finalGoldForSummary}G` : '',
+        baseManaStones ? `${baseManaStones} Stones` : '',
+        ...rewardItems.map((i) => i.name),
+      ]
+        .filter(Boolean)
+        .join(', ');
+      pushSystemToast(ctx, {
+        title: `${effectiveTier.toUpperCase()} CHEST OPENED!`,
+        message: `${chest.name} opened! Rewards: ${rewards || 'Empty'}`,
+        category: 'loot',
+      });
+      for (const chTarget of recipients) {
+        logPlayerHistory(ctx.state, chTarget.id, 'loot', `Opened ${chest.name} [${effectiveTier}]${rewards ? `: ${rewards}` : ''}`);
+      }
+      recordChronicleEvent(ctx.state, {
+        floor: beat.floor,
+        beatId: beat.id,
+        beatTitle: beat.title,
+        category: 'loot',
+        actor: recipients.length > 1 ? 'The Party' : openerName,
+        summary: `Opened ${chest.name} (${effectiveTier}): ${rewards || 'Gold & Stones'}.`,
+      });
+      return chestLootSummary;
     };
-    chest.lastLootSummary = chestLootSummary;
-    const rewards = [
-      finalGoldForSummary ? `${finalGoldForSummary}G` : '',
-      baseManaStones ? `${baseManaStones} Stones` : '',
-      ...rewardItems.map((i) => i.name),
-    ].filter(Boolean).join(', ');
-    pushSystemToast(ctx, {
-      title: `${chestTier.toUpperCase()} CHEST OPENED!`,
-      message: `${chest.name} opened! Rewards: ${rewards || 'Empty'}`,
-      category: 'loot',
-    });
-    for (const cid of recipientIds) {
-      logPlayerHistory(ctx.state, cid, 'loot', `Opened ${chest.name} [${chestTier}]${rewards ? `: ${rewards}` : ''}`);
+
+    const rawKind = (chest.kind || 'standard') as ChestKind;
+    const challengeAction = String(payload.challengeAction || '');
+    const explicitCharId = String(payload.characterId || ctx.characterId || '');
+    const openerChar =
+      ctx.state.characters[explicitCharId] || Object.values(ctx.state.characters)[0];
+
+    // MIMIC AMBUSH: disguised as normal chest; transforms into live Tower Mimic monster when opened!
+    if (rawKind === 'mimic') {
+      chest.mimicTriggered = true;
+      chest.opened = true;
+      arena.chests = (arena.chests || []).filter((c) => c.id !== chest.id);
+
+      const floorNum = Math.max(1, Number(beat.floor || 1));
+      const scaled = scaleMonsterForFloor(
+        {
+          name: 'Tower Mimic',
+          category: 'Custom',
+          iconId: 'boss',
+          maxHp: 38,
+          ac: 14,
+          dr: 1,
+          rangeSpaces: 1,
+          attackArea: 'single',
+          attackFormula: '1d20+6',
+          damageFormula: '1d10+3',
+          dropsChest: true,
+          chestTier,
+        },
+        floorNum,
+      );
+      const mimicId = `mon-mimic-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`;
+      const mimicMonster: Monster = {
+        id: mimicId,
+        name: scaled.name,
+        iconId: 'boss',
+        floor: floorNum,
+        hp: scaled.maxHp,
+        maxHp: scaled.maxHp,
+        ac: scaled.ac,
+        dr: scaled.dr,
+        rangeSpaces: 1,
+        attackArea: 'single',
+        attackFormula: scaled.attackFormula,
+        damageFormula: scaled.damageFormula,
+        dropsChest: true,
+        chestTier,
+        hiddenFromPlayers: false,
+        conditions: [],
+        notes: 'Ambush mimic disguised as a dungeon chest.',
+        loot: {
+          itemName: 'Mimic Fang',
+          itemCategory: 'material',
+          gold: 25 * floorNum,
+          manaStones: floorNum,
+          xp: 40 * floorNum,
+          dropped: false,
+        },
+        skills: [],
+        activeEffects: [],
+      };
+      ctx.state.monsters = ctx.state.monsters || [];
+      ctx.state.monsters.push(mimicMonster);
+      arena.tokens = arena.tokens || [];
+      arena.tokens.push({
+        id: mimicId,
+        name: 'Tower Mimic',
+        type: 'monster',
+        iconId: 'boss',
+        x: chest.x,
+        y: chest.y,
+        color: '#ef4444',
+        hp: scaled.maxHp,
+        maxHp: scaled.maxHp,
+        label: 'TM',
+      });
+      syncCombatToBeat(ctx.state, beat.id);
+      pushSystemToast(ctx, {
+        title: '🦷 MIMIC AMBUSH!',
+        message: `${chest.name} sprouted razor-sharp fangs and transformed into a ${floorNum}F Tower Mimic!`,
+        category: 'combat',
+      });
+      recordChronicleEvent(ctx.state, {
+        floor: floorNum,
+        beatId: beat.id,
+        beatTitle: beat.title,
+        category: 'combat',
+        actor: openerChar?.name || 'Adventurers',
+        target: 'Tower Mimic',
+        summary: `${openerChar?.name || 'Adventurers'} opened ${chest.name}, triggering a Tower Mimic ambush!`,
+      });
+      commitState(ctx);
+      return {
+        ok: true,
+        beat,
+        storyBeats: ctx.state.storyBeats,
+        mimicAmbush: {
+          monsterId: mimicId,
+          monsterName: 'Tower Mimic',
+          x: chest.x,
+          y: chest.y,
+          tier: chestTier,
+        },
+      };
     }
+
+    // Special chests require interactive challenge resolution from the modal
+    if (rawKind !== 'standard' && !challengeAction) {
+      return {
+        ok: true,
+        chestChallengeRequired: { beatId: beat.id, chestId: chest.id },
+      };
+    }
+
+    if (rawKind === 'locked' && openerChar) {
+      const maxTries = Math.max(1, Number(chest.lockMaxAttempts || 3));
+      const used = Number(chest.lockAttemptsUsed || 0);
+      const statKey = chest.lockStat || 'AGI';
+      const dc = Number(chest.lockDc || 10 + Math.max(1, beat.floor || 1));
+      const d20 = rollSingleDie(20);
+      const mod = computeStatModifier(openerChar.stats?.[statKey] ?? 10);
+      const total = d20 + mod;
+
+      if (total >= dc) {
+        const chestLootSummary = payoutBeatChestLoot([openerChar]);
+        commitState(ctx);
+        return {
+          ok: true,
+          rollResult: { stat: statKey, d20, mod, total, dc, passed: true },
+          chestLootSummary,
+          beat,
+          storyBeats: ctx.state.storyBeats,
+        };
+      }
+
+      chest.lockAttemptsUsed = used + 1;
+      const attemptsLeft = Math.max(0, maxTries - chest.lockAttemptsUsed);
+      let trapDmg = 0;
+      if (chest.lockAttemptsUsed >= maxTries) {
+        chest.jammed = true;
+        trapDmg = Math.max(2, Math.round((openerChar.maxHp || 30) * 0.12));
+        openerChar.hp = Math.max(1, Number(openerChar.hp || 1) - trapDmg);
+        applyUnitEffect(openerChar, { kind: 'poison', potency: 2, duration: 2 }, `${chest.name} Lock Trap`);
+        syncCharacterDerived(ctx, openerChar.id);
+        pushSystemToast(ctx, {
+          title: '🔒 LOCK JAMMED! TRAP TRIGGERED!',
+          message: `${openerChar.name} failed all ${maxTries} tries on ${chest.name} (-${trapDmg} HP, Poisoned) and the lock jammed shut!`,
+          category: 'warning',
+        });
+        recordChronicleEvent(ctx.state, {
+          floor: beat.floor,
+          beatId: beat.id,
+          beatTitle: beat.title,
+          category: 'combat',
+          actor: openerChar.name,
+          summary: `${openerChar.name} jammed ${chest.name}'s lock after 3 failed ${statKey} checks (-${trapDmg} HP, Poisoned).`,
+        });
+      } else {
+        pushSystemToast(ctx, {
+          title: '🔒 LOCK PICK FAILED',
+          message: `${openerChar.name} rolled ${total} vs DC ${dc} (${statKey}) — ${attemptsLeft} attempt${attemptsLeft === 1 ? '' : 's'} left!`,
+          category: 'info',
+        });
+      }
+      commitState(ctx);
+      return {
+        ok: true,
+        rollResult: {
+          stat: statKey,
+          d20,
+          mod,
+          total,
+          dc,
+          passed: false,
+          jammed: Boolean(chest.jammed),
+          attemptsLeft,
+          trapDmg,
+        },
+        beat,
+        storyBeats: ctx.state.storyBeats,
+      };
+    }
+
+    if (rawKind === 'bloody' && openerChar) {
+      const hpCost = Math.max(3, Number(chest.bloodHpCost || Math.round((openerChar.maxHp || 30) * 0.25)));
+      const mpCost = Math.max(3, Number(chest.bloodMpCost || Math.round((openerChar.maxMp || 20) * 0.35)));
+      if (challengeAction === 'sacrifice_mp') {
+        if (Number(openerChar.mp || 0) < mpCost) {
+          return { status: 400, error: `Not enough MP for Blood Altar sacrifice (need ${mpCost} MP).` };
+        }
+        openerChar.mp = Number(openerChar.mp || 0) - mpCost;
+      } else {
+        if (Number(openerChar.hp || 0) <= 1) {
+          return { status: 400, error: 'You are too wounded to sacrifice HP!' };
+        }
+        const paidHp = Math.min(hpCost, openerChar.hp - 1);
+        openerChar.hp = Math.max(1, openerChar.hp - paidHp);
+      }
+      syncCharacterDerived(ctx, openerChar.id);
+      const upgradedTier = upgradeChestTier(chestTier);
+      const chestLootSummary = payoutBeatChestLoot([openerChar], { tierOverride: upgradedTier });
+      commitState(ctx);
+      return { ok: true, chestLootSummary, beat, storyBeats: ctx.state.storyBeats };
+    }
+
+    if (rawKind === 'fate' && openerChar) {
+      const dc = Number(chest.lockDc || 11 + Math.max(1, beat.floor || 1));
+      const d20 = rollSingleDie(20);
+      const mod = computeStatModifier(openerChar.stats?.LUCK ?? 10);
+      const total = d20 + mod;
+      if (total >= dc) {
+        const upgradedTier = upgradeChestTier(chestTier);
+        const chestLootSummary = payoutBeatChestLoot([openerChar], { tierOverride: upgradedTier, goldMult: 1.5 });
+        commitState(ctx);
+        return {
+          ok: true,
+          rollResult: { stat: 'LUCK', d20, mod, total, dc, passed: true, upgradedTo: upgradedTier },
+          chestLootSummary,
+          beat,
+          storyBeats: ctx.state.storyBeats,
+        };
+      }
+      const chestLootSummary = payoutBeatChestLoot([openerChar], { goldMult: 0.5, noItems: true });
+      pushSystemToast(ctx, {
+        title: '🎲 FATE FIZZLED!',
+        message: `${openerChar.name} rolled ${total} vs DC ${dc} (LUCK) — the chest crumbled to half gold!`,
+        category: 'warning',
+      });
+      commitState(ctx);
+      return {
+        ok: true,
+        rollResult: { stat: 'LUCK', d20, mod, total, dc, passed: false },
+        chestLootSummary,
+        beat,
+        storyBeats: ctx.state.storyBeats,
+      };
+    }
+
+    if (rawKind === 'trapped' && openerChar) {
+      const trapEffect: UnitEffectKind = chest.trapEffect || 'poison';
+      let trapTriggered = false;
+      let goldMult = 1;
+      if (challengeAction === 'disarm_trap') {
+        const dc = Number(chest.lockDc || 10 + Math.max(1, beat.floor || 1));
+        const bestStat = Math.max(openerChar.stats?.PER ?? 10, openerChar.stats?.AGI ?? 10);
+        const d20 = rollSingleDie(20);
+        const mod = computeStatModifier(bestStat);
+        if (d20 + mod >= dc) {
+          chest.trapDisarmed = true;
+          goldMult = 1.25;
+        } else {
+          trapTriggered = true;
+        }
+      } else {
+        trapTriggered = true;
+      }
+
+      if (trapTriggered) {
+        const trapDmg = Math.max(2, Math.max(1, beat.floor || 1) * 3);
+        openerChar.hp = Math.max(1, Number(openerChar.hp || 1) - trapDmg);
+        applyUnitEffect(openerChar, { kind: trapEffect, potency: 2, duration: 2 }, `${chest.name} Trap`);
+        syncCharacterDerived(ctx, openerChar.id);
+        pushSystemToast(ctx, {
+          title: '☠️ CHEST TRAP TRIGGERED!',
+          message: `${openerChar.name} took ${trapDmg} dmg and was afflicted with ${trapEffect.toUpperCase()}!`,
+          category: 'warning',
+        });
+      }
+
+      const chestLootSummary = payoutBeatChestLoot([openerChar], { goldMult });
+      commitState(ctx);
+      return {
+        ok: true,
+        trapTriggered,
+        trapEffect,
+        chestLootSummary,
+        beat,
+        storyBeats: ctx.state.storyBeats,
+      };
+    }
+
+    if (rawKind === 'coop' && openerChar) {
+      const required = Math.max(2, Number(chest.coopRequired || 2));
+      chest.coopSigners = chest.coopSigners || [];
+      if (!chest.coopSigners.includes(openerChar.id)) {
+        chest.coopSigners.push(openerChar.id);
+      }
+      if (chest.coopSigners.length < required) {
+        pushSystemToast(ctx, {
+          title: `🤝 CO-OP SEAL (${chest.coopSigners.length}/${required})`,
+          message: `${openerChar.name} channeled ${chest.name}! ${required - chest.coopSigners.length} more Adventurer needed.`,
+          category: 'info',
+        });
+        commitState(ctx);
+        return {
+          ok: true,
+          coopProgress: { signed: chest.coopSigners.length, required },
+          beat,
+          storyBeats: ctx.state.storyBeats,
+        };
+      }
+
+      const signerChars = chest.coopSigners
+        .map((id) => ctx.state.characters[id])
+        .filter((c): c is Character => Boolean(c));
+      const recipients = signerChars.length > 0 ? signerChars : [openerChar];
+      const chestLootSummary = payoutBeatChestLoot(recipients);
+      commitState(ctx);
+      return { ok: true, chestLootSummary, beat, storyBeats: ctx.state.storyBeats };
+    }
+
+    // Standard Chest
+    const recipientIds =
+      isDm && payload.characterId && ctx.state.characters[String(payload.characterId)]
+        ? [String(payload.characterId)]
+        : ctx.characterId && ctx.state.characters[ctx.characterId]
+          ? [ctx.characterId]
+          : Object.keys(ctx.state.characters);
+    const recipients = recipientIds.map((id) => ctx.state.characters[id]).filter((c): c is Character => Boolean(c));
+    const chestLootSummary = payoutBeatChestLoot(recipients);
     commitState(ctx);
     return { ok: true, beat, storyBeats: ctx.state.storyBeats, chestLootSummary };
   } else if (sub === 'toggle_beat_player') {
@@ -1331,7 +1843,7 @@ export function storyAction(ctx: ActionRequestContext, payload: Record<string, u
     }
     const nx = Math.max(0, Math.min(arena.cols - 1, Math.trunc(Number(payload.x))));
     const ny = Math.max(0, Math.min(arena.rows - 1, Math.trunc(Number(payload.y))));
-    const blocked = (arena.terrain || []).find((t) => t.x === nx && t.y === ny);
+    const blocked = (arena.terrain || []).find((t) => t.x === nx && t.y === ny && isTerrainImpassable(t));
     if (blocked) {
       return { status: 400, error: `Impassable terrain (${blocked.type}) blocks that space!` };
     }
@@ -1471,6 +1983,9 @@ export function storyAction(ctx: ActionRequestContext, payload: Record<string, u
     tok.x = nx;
     tok.y = ny;
     if (!isDm || ((tok.type === 'monster' || tok.type === 'npc') && !payload.forceMove)) tok.hasMovedThisTurn = true;
+    if (!payload.forceMove) {
+      applyTerrainOnEnter(ctx, beat, tok);
+    }
     if (tok.type === 'player' && Array.isArray(arena.manaStones) && arena.manaStones.length > 0) {
       const pickedIdx = arena.manaStones.findIndex((s) => s.x === nx && s.y === ny);
       if (pickedIdx !== -1) {
@@ -1522,12 +2037,17 @@ export function storyAction(ctx: ActionRequestContext, payload: Record<string, u
       return { status: 400, error: `Out of Observe range! Max ${maxObsRange} Spaces (selected ${dist}).` };
     }
     if (!isDm) {
-      const terrainSet = new Set((arena.terrain || []).map((t) => `${t.x},${t.y}`));
+      const terrainSet = new Set(
+        (arena.terrain || []).filter((t) => isTerrainImpassable(t)).map((t) => `${t.x},${t.y}`),
+      );
       if (terrainSet.has(`${ox},${oy}`)) {
         return { status: 400, error: 'Cannot observe impassable terrain.' };
       }
+      const losTerrainSet = new Set(
+        (arena.terrain || []).filter((t) => doesTerrainBlockLos(t)).map((t) => `${t.x},${t.y}`),
+      );
       const obsBlockers = new Set<string>([
-        ...terrainSet,
+        ...losTerrainSet,
         ...(arena.tokens || []).filter((t) => t.type === 'monster').map((t) => `${t.x},${t.y}`),
       ]);
       if (
@@ -1715,6 +2235,7 @@ export function storyAction(ctx: ActionRequestContext, payload: Record<string, u
     if (spawned.length === 0 && prunedMonsterIds.size === 0) {
       return { status: 400, error: 'All attached monsters are already spawned on the arena map.' };
     }
+    syncCombatToBeat(ctx.state, beat.id);
     commitState(ctx);
     return { ok: true, spawned };
   } else if (sub === 'award_beat_treasure') {
@@ -1889,6 +2410,8 @@ export function storyAction(ctx: ActionRequestContext, payload: Record<string, u
     ctx.state.combat.combatants = nextCombatants;
     ctx.state.combat.turnIndex = 0;
     ctx.state.combat.round = 1;
+    ctx.state.combat.activeBeatId = beat.id;
+    saveCombatSnapshotToBeat(ctx.state, beat.id);
 
     pushSystemToast(ctx, {
       title: `BATTLE RETRY: ${beat.title}`,
@@ -2007,6 +2530,16 @@ export function storyAction(ctx: ActionRequestContext, payload: Record<string, u
     );
     if (!matchedBranch) return { status: 404, error: 'Conditional scenario branch not found.' };
     executePromptBranchSideEffects(ctx, beat, promptObj, matchedBranch);
+  } else if (sub === 'toggle_ai_dm') {
+    const nextEnabled = typeof payload.enabled === 'boolean' ? payload.enabled : !beat.aiDmEnabled;
+    beat.aiDmEnabled = nextEnabled;
+    pushSystemToast(ctx, {
+      title: nextEnabled ? 'AUTO-TURN ENABLED' : 'MANUAL MONSTER CONTROL',
+      message: nextEnabled
+        ? `AI Auto-Turn is now ON for "${beat.title}".`
+        : `AI Auto-Turn is now OFF for "${beat.title}". You have manual control.`,
+      category: 'info',
+    });
   } else if (sub === 'delete_beat') {
     ctx.state.storyBeats = ctx.state.storyBeats.filter((b) => b.id !== beat.id);
   }

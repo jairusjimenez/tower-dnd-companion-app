@@ -1,8 +1,9 @@
-import { evaluateFormula, type StatMilestone } from '../../../shared';
+import { TOWER_LAWS, evaluateFormula, type StatMilestone, type TowerLawId } from '../../../shared';
 import {
   commitState,
   createNewCharacterRecord,
   pushSystemToast,
+  recalculateCharacterAcAndDr,
   recordChronicleEvent,
   syncCharacterDerived,
 } from '../services/gameHelpers';
@@ -12,9 +13,15 @@ import type { ActionRequestContext, ActionResult } from './types';
 export function sessionControlAction(ctx: ActionRequestContext, payload: Record<string, unknown>): ActionResult {
   if (ctx.role !== 'dm') return { status: 403, error: 'Only the Dungeon Master can start or stop the session.' };
   const action = payload.action;
-  ctx.state.session.status = action === 'start' ? 'active' : 'stopped';
   if (payload.title !== undefined) ctx.state.session.title = String(payload.title).slice(0, 100);
   if (payload.pausedMessage !== undefined) ctx.state.session.pausedMessage = String(payload.pausedMessage).slice(0, 200);
+
+  if (action === 'update') {
+    commitState(ctx);
+    return { ok: true, session: ctx.state.session };
+  }
+
+  ctx.state.session.status = action === 'start' ? 'active' : 'stopped';
 
   if (action === 'start') {
     ctx.state.session.startedAt = new Date().toISOString();
@@ -85,7 +92,7 @@ export function dmManageInvitesAction(ctx: ActionRequestContext, payload: Record
       const created = createNewCharacterRecord(ctx.state, {
         name: String(payload.characterName || email.split('@')[0]),
         race: String(payload.race || 'Human'),
-        className: String(payload.className || 'Tower Climber'),
+        className: String(payload.className || 'Adventurer'),
       });
       assignedCharId = created.id;
     }
@@ -138,6 +145,23 @@ export function dmManageInvitesAction(ctx: ActionRequestContext, payload: Record
     const ch = ctx.state.characters[acc.characterId];
     if (!ch) return { status: 404, error: 'Bound player character not found.' };
     ch.pendingCharacterResetOffer = null;
+  } else if (sub === 'reassign_character') {
+    const acc = ctx.state.playerAccounts[email];
+    if (!acc) return { status: 404, error: 'Player email not found.' };
+    const nextCharId = String(payload.characterId || '');
+    const nextChar = ctx.state.characters[nextCharId];
+    if (!nextChar) return { status: 404, error: 'Target Adventurer not found.' };
+    acc.characterId = nextCharId;
+    recordChronicleEvent(ctx.state, {
+      category: 'session',
+      actor: 'Dungeon Master',
+      summary: `Reassigned ${email} to Adventurer ${nextChar.name}.`,
+    });
+    pushSystemToast(ctx, {
+      title: 'CHARACTER REASSIGNED',
+      message: `${email} is now bound to ${nextChar.name}.`,
+      category: 'info',
+    });
   } else if (sub === 'remove') {
     delete ctx.state.playerAccounts[email];
   } else {
@@ -230,8 +254,22 @@ export function updateMechanicsAction(ctx: ActionRequestContext, payload: Record
     }));
   }
 
+  if (Array.isArray(m.activeLaws)) {
+    const validLaws = new Set<string>(TOWER_LAWS);
+    ctx.state.mechanics.activeLaws = m.activeLaws
+      .map((l) => String(l))
+      .filter((l): l is TowerLawId => validLaws.has(l));
+  }
+  if (m.unlockDeitiesOnFloor1 !== undefined) {
+    ctx.state.mechanics.unlockDeitiesOnFloor1 = Boolean(m.unlockDeitiesOnFloor1);
+  }
+  if (m.activeDivineEdict === null) {
+    ctx.state.mechanics.activeDivineEdict = null;
+  }
+
   for (const cid of Object.keys(ctx.state.characters)) {
     syncCharacterDerived(ctx, cid);
+    recalculateCharacterAcAndDr(ctx.state, ctx.state.characters[cid]);
   }
 
   if (m.hitFormula !== undefined) ctx.state.mechanics.hitFormula = String(m.hitFormula).slice(0, 160);

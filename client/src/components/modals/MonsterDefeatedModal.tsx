@@ -2,9 +2,9 @@ import { formatItemCategory, getItemCategoryTagClass, getItemTierTagClass } from
 import { useVtt } from '../../context/VttContext';
 
 export function MonsterDefeatedModal() {
-  const { defeatedMonster, setDefeatedMonster } = useVtt();
+  const { defeatedMonster, setDefeatedMonster, arenaFxBusy, attackRollRequest, combatClashOpen } = useVtt();
 
-  if (!defeatedMonster) return null;
+  if (!defeatedMonster || arenaFxBusy || Boolean(attackRollRequest) || combatClashOpen) return null;
 
   return (
     <div

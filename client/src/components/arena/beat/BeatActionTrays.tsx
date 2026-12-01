@@ -275,7 +275,7 @@ export function BeatActionTrays({
                   disabled={!isMyCombatTurn}
                   style={{ marginLeft: 'auto' }}
                   onClick={async () => {
-                    await sendAction('initiative_action', { subAction: 'end_turn', characterId: session.characterId });
+                    await sendAction('initiative_action', { subAction: 'end_turn', characterId: session.characterId, beatId: beat.id });
                     pushLocalToast({ title: 'TURN ENDED', message: 'Passed turn to the next combatant.', category: 'info' });
                   }}
                 >
@@ -624,7 +624,7 @@ export function BeatActionTrays({
                       className="btn btn-xs btn-gold"
                       style={{ marginLeft: 'auto' }}
                       onClick={async () => {
-                        await sendAction('initiative_action', { subAction: 'next_turn' });
+                        await sendAction('initiative_action', { subAction: 'next_turn', beatId: beat.id });
                         setAimCell(null);
                         setSelectedTokenId(null);
                         pushLocalToast({ title: 'TURN ENDED', message: 'Passed turn to the next combatant.', category: 'info' });

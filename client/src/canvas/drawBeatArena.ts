@@ -6,11 +6,15 @@ import {
   computePassiveModifiers,
   computeReachableMoveCells,
   computeSegmentedBarTicks,
+  doesTerrainBlockLos,
   evaluateRangedShot,
   inferDefaultAttackAreaForMonster,
+  isTerrainImpassable,
   type AttackArea,
   type MonsterAttackArea,
   getMaxAttacksForFloor,
+  getTerrainEffectRule,
+  getTerrainMoveCost,
   getWeaponAttackInfo,
   hasObserveLineOfSight,
   type FilteredGameState,
@@ -69,7 +73,7 @@ export function drawBeatArenaCanvas({
   previewSpell = null,
   session = null,
   state = null,
-  hideAxisLabels = false,
+  hideAxisLabels = true,
   fxFrame = null,
   onPortraitLoaded,
 }: DrawBeatArenaOptions): void {
@@ -87,9 +91,14 @@ export function drawBeatArenaCanvas({
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
+  ctx.save();
+  if (fxFrame?.canvasShake) {
+    ctx.translate(fxFrame.canvasShake.dx, fxFrame.canvasShake.dy);
+  }
+
   const biome = arena.biome || 'obsidian';
-  drawArenaBackground(ctx, biome, axisPad, cols, rows, cellPx, w, h);
-  const terrainSet = new Set((arena.terrain || []).map((t) => `${t.x},${t.y}`));
+  drawArenaBackground(ctx, biome, axisPad, cols, rows, cellPx, w, h, onPortraitLoaded);
+  const terrainSet = new Set((arena.terrain || []).filter((t) => isTerrainImpassable(t)).map((t) => `${t.x},${t.y}`));
 
   const beatHasMonsters = (arena.tokens || []).some((t) => t.type === 'monster');
   const combatList = state?.combat?.combatants || [];
@@ -129,11 +138,25 @@ export function drawBeatArenaCanvas({
         rows,
         terrain: [...(arena.terrain || []), ...monsterBlockers],
       });
+      const terrainByKey = new Map((arena.terrain || []).map((t) => [`${t.x},${t.y}`, t]));
       ctx.save();
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
       ctx.lineWidth = 1;
       for (const c of cells) {
+        const key = `${c.x},${c.y}`;
+        const tTile = terrainByKey.get(key);
+        const tRule = getTerrainEffectRule(tTile?.type);
+        const isHazard = tRule?.category === 'hazard' && tTile?.type !== 'water' && tTile?.type !== 'ice';
+        const isDifficult = tTile ? getTerrainMoveCost(tTile) > 1 : false;
+        ctx.fillStyle = isHazard
+          ? 'rgba(239, 68, 68, 0.22)'
+          : isDifficult
+            ? 'rgba(245, 158, 11, 0.2)'
+            : 'rgba(56, 189, 248, 0.14)';
+        ctx.strokeStyle = isHazard
+          ? 'rgba(248, 113, 113, 0.6)'
+          : isDifficult
+            ? 'rgba(251, 191, 36, 0.55)'
+            : 'rgba(56, 189, 248, 0.35)';
         const px = axisPad + c.x * cellPx;
         const py = axisPad + c.y * cellPx;
         ctx.fillRect(px + 1, py + 1, cellPx - 2, cellPx - 2);
@@ -145,6 +168,8 @@ export function drawBeatArenaCanvas({
       const maxAttacks = getMaxAttacksForFloor(floor);
       if (Number(myTok.attacksUsedThisTurn || 0) < maxAttacks) {
         const { isRanged, maxRange } = getWeaponAttackInfo(me);
+        const myTerrainRule = getTerrainEffectRule((arena.terrain || []).find((t) => t.x === myTok.x && t.y === myTok.y)?.type);
+        const effectiveMaxRange = maxRange + (isRanged ? myTerrainRule?.rangedRangeBonus || 0 : 0);
         const pArea: AttackArea = previewAttackArea || me.equipment?.mainHand?.attackArea || 'single';
         const pMod = previewAttackAreaModifier ?? me.equipment?.mainHand?.attackAreaModifier ?? 0;
         let nearestMon: { x: number; y: number } | null = null;
@@ -165,7 +190,7 @@ export function drawBeatArenaCanvas({
           targetY: aimTarget?.y ?? null,
           attackArea: pArea,
           areaModifier: pMod,
-          rangeSpaces: maxRange,
+          rangeSpaces: effectiveMaxRange,
           cols,
           rows,
         });
@@ -284,7 +309,7 @@ export function drawBeatArenaCanvas({
       const pMods = computePassiveModifiers(me);
       const obsRange = 3 + (pMods.bonusObserveRangeSpaces || 0);
       const obsBlockers = new Set<string>([
-        ...terrainSet,
+        ...(arena.terrain || []).filter((t) => doesTerrainBlockLos(t)).map((t) => `${t.x},${t.y}`),
         ...(arena.tokens || []).filter((t) => t.type === 'monster').map((t) => `${t.x},${t.y}`),
       ]);
       ctx.save();
@@ -328,11 +353,15 @@ export function drawBeatArenaCanvas({
         rows,
         terrain: arena.terrain,
       });
+      const terrainByKey = new Map((arena.terrain || []).map((t) => [`${t.x},${t.y}`, t]));
       ctx.save();
-      ctx.fillStyle = 'rgba(248, 113, 113, 0.22)';
-      ctx.strokeStyle = 'rgba(248, 113, 113, 0.55)';
       ctx.lineWidth = 1.25;
       for (const c of cells) {
+        const tTile = terrainByKey.get(`${c.x},${c.y}`);
+        const tRule = getTerrainEffectRule(tTile?.type);
+        const isDifficult = tTile ? getTerrainMoveCost(tTile) > 1 : false;
+        ctx.fillStyle = isDifficult || tRule?.category === 'hazard' ? 'rgba(245, 158, 11, 0.24)' : 'rgba(248, 113, 113, 0.22)';
+        ctx.strokeStyle = isDifficult || tRule?.category === 'hazard' ? 'rgba(251, 191, 36, 0.65)' : 'rgba(248, 113, 113, 0.55)';
         const px = axisPad + c.x * cellPx;
         const py = axisPad + c.y * cellPx;
         ctx.fillRect(px + 1, py + 1, cellPx - 2, cellPx - 2);
@@ -427,7 +456,7 @@ export function drawBeatArenaCanvas({
     }
   }
 
-  drawArenaTerrainLayer(ctx, arena.terrain || [], axisPad, cellPx, biome, cols, rows);
+  drawArenaTerrainLayer(ctx, arena.terrain || [], axisPad, cellPx, biome, cols, rows, onPortraitLoaded);
 
   for (const chest of arena.chests || []) {
     const cx = axisPad + chest.x * cellPx + cellPx / 2;
@@ -463,11 +492,18 @@ export function drawBeatArenaCanvas({
     ctx.restore();
   }
 
+  fxFrame?.drawUnderlay?.(ctx, axisPad, cellPx);
+
   for (const tok of arena.tokens || []) {
     const liveMon = tok.type === 'monster' ? (state?.monsters || []).find((m) => m.id === tok.id) : undefined;
-    if (liveMon && ((liveMon.hp !== null && liveMon.hp <= 0) || liveMon.healthTier === 'Defeated')) continue;
+    const isDefeated = Boolean(
+      liveMon && ((liveMon.hp !== null && liveMon.hp <= 0) || liveMon.healthTier === 'Defeated'),
+    );
+    const hitProgress = fxFrame?.targetHitProgress?.get(tok.id);
+    if (isDefeated && hitProgress === undefined) continue;
     const animPos = fxFrame?.tokenPositions.get(tok.id);
     const animOff = fxFrame?.tokenOffsets.get(tok.id);
+    const animMotion = fxFrame?.tokenMotions.get(tok.id);
     const tx = animPos ? animPos.x : tok.x;
     const ty = animPos ? animPos.y : tok.y;
     const cx = axisPad + tx * cellPx + cellPx / 2 + (animOff?.dx || 0);
@@ -475,7 +511,12 @@ export function drawBeatArenaCanvas({
     const r = Math.max(9, Math.floor(cellPx * 0.4));
 
     const drawTok = liveMon?.iconId && !tok.iconId ? { ...tok, iconId: liveMon.iconId } : tok;
-    drawTokenAvatar(ctx, drawTok, cx, cy, r, selectedTokenId === tok.id, state?.characters, onPortraitLoaded);
+    ctx.save();
+    if (isDefeated && hitProgress !== undefined) {
+      ctx.globalAlpha = hitProgress < 0.62 ? 1 : Math.max(0, 1 - (hitProgress - 0.62) / 0.38);
+    }
+    drawTokenAvatar(ctx, drawTok, cx, cy, r, selectedTokenId === tok.id, state?.characters, onPortraitLoaded, animMotion);
+    ctx.restore();
 
     const showHpBar = session?.role === 'dm' || (tok.type === 'monster' && Boolean(liveMon?.observedByViewer));
     const barHp = liveMon?.hp !== undefined ? liveMon.hp : tok.hp;
@@ -508,4 +549,5 @@ export function drawBeatArenaCanvas({
   }
 
   fxFrame?.drawOverlay(ctx, axisPad, cellPx);
+  ctx.restore();
 }

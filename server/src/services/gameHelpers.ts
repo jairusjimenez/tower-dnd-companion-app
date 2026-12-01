@@ -10,6 +10,7 @@ import {
   computePassiveModifiers,
   getFloorThemeLabel,
   getPartyFloor,
+  isTerrainImpassable,
   xpToNextForLevel,
   computeStatModifier,
   getEquippedTotals,
@@ -131,6 +132,8 @@ export function createInventoryItem(spec: Partial<InventoryItem> & { name: strin
     rangeSpaces: Number(spec.rangeSpaces || 2),
     drBonus: Number(spec.drBonus || 0),
     acBonus: Number(spec.acBonus || 0),
+    ...(spec.tier ? { tier: spec.tier } : {}),
+    ...(Number(spec.enchantLevel || 0) > 0 ? { enchantLevel: Math.trunc(Number(spec.enchantLevel)) } : {}),
     ...(spec.artUrl ? { artUrl: spec.artUrl } : {}),
     notes: String(spec.notes || ''),
   };
@@ -254,8 +257,10 @@ export function recalculateCharacterAcAndDr(state: GameState, ch: Character): vo
 
   const tempDr = Number(ch.combatPassiveFlags?.tempDrBonus || 0);
   const effMods = computeActiveEffectModifiers(ch.activeEffects);
+  const lawDrBonus = (state.mechanics?.activeLaws || []).includes('iron_bastion') ? 2 : 0;
+  const edictDrBonus = Number(state.mechanics?.activeDivineEdict?.bonusDr || 0);
   ch.ac = Math.max(1, 10 + Math.max(0, computeStatModifier(agiScore, state.mechanics, ch)) + totals.armorAc + pMods.bonusAc + awkAc + effMods.acDelta);
-  ch.dr = Math.max(0, totals.armorDr + pMods.bonusDr + awkDr + tempDr + effMods.drDelta);
+  ch.dr = Math.max(0, totals.armorDr + pMods.bonusDr + awkDr + tempDr + effMods.drDelta + lawDrBonus + edictDrBonus);
   const moveInfo = computeCharacterMoveSpaces({
     agi: agiScore,
     floor: getPartyFloor(state),
@@ -705,7 +710,7 @@ export function createNewCharacterRecord(
     const rows = Math.max(5, Number(beat.arena.rows || 20));
     const occupied = new Set([
       ...(beat.arena.tokens || []).map((t) => `${t.x},${t.y}`),
-      ...(beat.arena.terrain || []).map((t) => `${t.x},${t.y}`),
+      ...(beat.arena.terrain || []).filter((t) => isTerrainImpassable(t)).map((t) => `${t.x},${t.y}`),
     ]);
     const preferredY = Math.max(0, rows - 4);
     const centerCol = Math.floor(cols / 2);

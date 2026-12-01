@@ -21,6 +21,7 @@ import {
   getArenaCellPx,
   getMonsterXpReward,
   getPassiveOddsForFloor,
+  isTerrainImpassable,
   levelUpGrowth,
   pickPassiveTier,
   PASSIVE_SKILL_POOL,
@@ -746,8 +747,17 @@ async function runTests(): Promise<void> {
     const heroTokNow = arenaStateNow.tokens.find((t: any) => t.id === heroCharId);
     const blockedSet = new Set<string>((arenaStateNow.terrain || []).map((t: any) => `${t.x},${t.y}`));
 
-    let rockCell = { x: heroTokNow.x + 1, y: heroTokNow.y };
-    if (!blockedSet.has(`${rockCell.x},${rockCell.y}`)) {
+    const rockCell = { x: heroTokNow.x + 1, y: heroTokNow.y };
+    const existingAtRock = (arenaStateNow.terrain || []).find((t: any) => t.x === rockCell.x && t.y === rockCell.y);
+    if (existingAtRock && !isTerrainImpassable(existingAtRock)) {
+      await dm.action('story_action', {
+        subAction: 'toggle_beat_terrain',
+        beatId,
+        x: rockCell.x,
+        y: rockCell.y,
+      });
+    }
+    if (!existingAtRock || !isTerrainImpassable(existingAtRock)) {
       await dm.action('story_action', {
         subAction: 'toggle_beat_terrain',
         beatId,
@@ -1416,9 +1426,12 @@ async function runTests(): Promise<void> {
       await dm.action('resolve_reaction', { reactionId: r.id, choice: 'accept' });
     }
 
-    // Lower hero's HP/MP and verify Rest Spot restores +50% Max HP & MP once
-    const heroMaxHpNow = stateBeforeRest.data.characters[heroCharId].maxHp;
-    const heroMaxMpNow = stateBeforeRest.data.characters[heroCharId].maxMp;
+    // Lower hero's HP/MP and verify Rest Spot restores +50% Max HP & MP once (plus any rolled rest-spot passives)
+    const freshBeforeRest = await dm.get('/api/state');
+    const heroBeforeRest = freshBeforeRest.data.characters[heroCharId];
+    const heroMaxHpNow = heroBeforeRest.maxHp;
+    const heroMaxMpNow = heroBeforeRest.maxMp;
+    const heroRestPMods = computePassiveModifiers(heroBeforeRest);
     await dm.action('update_character', { characterId: heroCharId, updates: { hp: 1, mp: 0 } });
 
     const useRestRes = await heroPlayer.action('story_action', {
@@ -1431,11 +1444,14 @@ async function runTests(): Promise<void> {
     const afterRestState = await heroPlayer.get('/api/state');
     assert.strictEqual(
       afterRestState.data.characters[heroCharId].hp,
-      Math.min(heroMaxHpNow, 1 + Math.ceil(heroMaxHpNow * BALANCE.restSpot.hpPct)),
+      Math.min(
+        heroMaxHpNow,
+        1 + Math.ceil(heroMaxHpNow * BALANCE.restSpot.hpPct) + heroRestPMods.restSpotBonusHp + heroRestPMods.healingReceivedBonus,
+      ),
     );
     assert.strictEqual(
       afterRestState.data.characters[heroCharId].mp,
-      Math.min(heroMaxMpNow, Math.ceil(heroMaxMpNow * BALANCE.restSpot.mpPct)),
+      Math.min(heroMaxMpNow, Math.ceil(heroMaxMpNow * BALANCE.restSpot.mpPct) + heroRestPMods.restSpotBonusMp),
     );
 
     // Cannot rest at the same Rest Spot a second time
@@ -1793,6 +1809,7 @@ async function runTests(): Promise<void> {
       const exportRes = await dm.action('chronicle_action', {
         subAction: 'export_google_doc',
         sessionNumber: 1,
+        includeActionLog: true,
       });
       assert.strictEqual(exportRes.status, 200);
       assert.strictEqual(exportRes.data.appendedBlocks, 3);
@@ -1800,6 +1817,10 @@ async function runTests(): Promise<void> {
       assert.strictEqual((receivedWebhookBody as any)?.secret, 'test-wh-secret');
       assert.strictEqual((receivedWebhookBody as any)?.folderId, '1fY8URu1zmJKB6sKNtDza-V0fNsGdFRNW');
       assert.strictEqual((receivedWebhookBody as any)?.docId, '1uBWEitKlPfFP_Z5tmSYKqRzuForlwv1tgnnS6lyAK6U');
+      assert.ok(
+        String((receivedWebhookBody as any)?.markdown || '').includes('## Appendix: Raw Session #1 Action Log'),
+        'includeActionLog=true must append raw chronological action log appendix to Google Doc markdown',
+      );
     } finally {
       if (prevWhUrl === undefined) delete process.env.GOOGLE_DOC_WEBHOOK_URL;
       else process.env.GOOGLE_DOC_WEBHOOK_URL = prevWhUrl;
@@ -1951,7 +1972,1786 @@ async function runTests(): Promise<void> {
     });
     assert.strictEqual(fundShrineRes.status, 200);
 
-    console.log('ALL 21 PRODUCTION TEST SUITES PASSED!');
+    // 8. Live 2D Settlement Map: enter_settlement & move_in_settlement (home + visitor sync)
+    const enterHomeRes = await heroPlayer.action('settlement_action', {
+      subAction: 'enter_settlement',
+      settlementId: homeSettle.id,
+    });
+    assert.strictEqual(enterHomeRes.status, 200);
+    assert.ok(enterHomeRes.data.token);
+
+    const walkForgeRes = await heroPlayer.action('settlement_action', {
+      subAction: 'move_in_settlement',
+      settlementId: homeSettle.id,
+      buildingType: 'forge',
+    });
+    assert.strictEqual(walkForgeRes.status, 200);
+    assert.strictEqual(walkForgeRes.data.insideBuilding, 'forge');
+    assert.ok(Array.isArray(walkForgeRes.data.token.path) && walkForgeRes.data.token.path.length >= 2);
+
+    // Unrecruited/unbuilt Inn plot acts as pure walkable open grass (insideBuilding === null)
+    const walkEmptyGrassRes = await heroPlayer.action('settlement_action', {
+      subAction: 'move_in_settlement',
+      settlementId: homeSettle.id,
+      x: 3,
+      y: 8,
+    });
+    assert.strictEqual(walkEmptyGrassRes.status, 200);
+    assert.strictEqual(walkEmptyGrassRes.data.insideBuilding, null);
+
+    const enterVisitorRes = await firstPlayer.action('settlement_action', {
+      subAction: 'enter_settlement',
+      settlementId: homeSettle.id,
+    });
+    assert.strictEqual(enterVisitorRes.status, 200);
+    assert.strictEqual(enterVisitorRes.data.token.isVisitor, false);
+
+    // Create a second settlement so firstPlayer visiting homeSettle is still visible, and test DM add/remove building
+    const dmSetLab = await dm.action('settlement_action', {
+      subAction: 'dm_set_building',
+      settlementId: homeSettle.id,
+      buildingType: 'alchemy_lab',
+      level: 2,
+    });
+    assert.strictEqual(dmSetLab.status, 200);
+    assert.strictEqual(dmSetLab.data.building.level, 2);
+    assert.strictEqual(dmSetLab.data.building.status, 'active');
+
+    const nonDmBlockedAdd = await heroPlayer.action('settlement_action', {
+      subAction: 'dm_set_building',
+      settlementId: homeSettle.id,
+      buildingType: 'inn',
+      level: 1,
+    });
+    assert.strictEqual(nonDmBlockedAdd.status, 403);
+
+    const dmRemoveLab = await dm.action('settlement_action', {
+      subAction: 'dm_remove_building',
+      settlementId: homeSettle.id,
+      buildingType: 'alchemy_lab',
+    });
+    assert.strictEqual(dmRemoveLab.status, 200);
+    assert.ok(!dmRemoveLab.data.settlement.buildings.some((b: { type: string }) => b.type === 'alchemy_lab'));
+
+    // 9. Prompt-to-Spell Manifestation (first craft free, Floor 1 cap enforced, second craft costs 1 Mana Stone)
+    const preManifestState = await heroPlayer.get('/api/state');
+    const heroNow = preManifestState.data.characters?.[heroCharId];
+    for (const oldSp of heroNow?.spells || []) {
+      await heroPlayer.action('spell_action', { characterId: heroCharId, subAction: 'forget', spellId: oldSp.id });
+    }
+    const stonesBefore = Number(heroNow?.currency?.manaStones || 0);
+
+    const manifest1 = await heroPlayer.action('spell_action', {
+      characterId: heroCharId,
+      subAction: 'manifest_from_prompt',
+      prompt: 'A blazing phoenix cone that deals 999999 fire damage across 100 spaces and burns enemies',
+      preferredElement: 'Auto',
+      skipAi: true,
+    });
+    assert.strictEqual(manifest1.status, 200);
+    assert.strictEqual(manifest1.data.spell.element, 'Fire');
+    assert.strictEqual(manifest1.data.spell.attackArea, 'cleave_3');
+    assert.strictEqual(manifest1.data.spell.areaText, 'Cleave 3');
+    assert.ok(Number(manifest1.data.spell.rangeSpaces) <= 4, 'Floor 1 max range 4 must clamp prompt');
+    assert.strictEqual(manifest1.data.resonance.costManaStones, 0);
+
+    const manifest2 = await heroPlayer.action('spell_action', {
+      characterId: heroCharId,
+      subAction: 'manifest_from_prompt',
+      prompt: 'Healing rain of light that mends allies with regen',
+      preferredElement: 'Light',
+      skipAi: true,
+    });
+    assert.strictEqual(manifest2.status, 200);
+    assert.strictEqual(manifest2.data.resonance.costManaStones, 1);
+    const postManifestState = await heroPlayer.get('/api/state');
+    assert.strictEqual(Number(postManifestState.data.characters?.[heroCharId]?.currency?.manaStones || 0), stonesBefore - 1);
+
+    // 9b. When UTIL slot is full and only DMG slot is open, a healing prompt violently inverts into a Damage spell!
+    if (Number(postManifestState.data.characters?.[heroCharId]?.level || 1) <= 2) {
+      await dm.action('grant_currency', { characterId: heroCharId, manaStones: 1 });
+      await heroPlayer.action('spell_action', { characterId: heroCharId, subAction: 'forget', spellId: manifest1.data.spell.id });
+      const manifest3 = await heroPlayer.action('spell_action', {
+        characterId: heroCharId,
+        subAction: 'manifest_from_prompt',
+        prompt: 'Gentle soothing light heal blessing',
+        preferredElement: 'Light',
+        skipAi: true,
+      });
+      assert.strictEqual(manifest3.status, 200);
+      assert.strictEqual(manifest3.data.spell.spellCategory, 'damage');
+      assert.notStrictEqual(manifest3.data.spell.damageDice, '0');
+      assert.strictEqual(manifest3.data.spell.arcaneInversion, true);
+      assert.strictEqual(manifest3.data.spell.craftPrompt, 'Gentle soothing light heal blessing');
+      assert.ok(!String(manifest3.data.spell.explanation || '').includes('Inspired by:'));
+
+      const dmChronAfter = await dm.get('/api/state');
+      const chronEntries = (dmChronAfter.data.sessionChronicle || []) as Array<{ summary?: string; details?: string }>;
+      assert.ok(
+        chronEntries.some((e) => String(e.summary || '').includes('ARCANE INVERSION')),
+        'Arcane Inversion backfire must be captured in Session Chronicle for the LitRPG narrator',
+      );
+    }
+
+    // =========================================================================
+    // 22. BEAT COMPOSER MANIFEST_BEAT_DRAFT (READ-ONLY HYBRID DRAFTING)
+    // =========================================================================
+    console.log('-> 22. Beat Composer manifest_beat_draft...');
+    const preBeatManifestState = await dm.get('/api/state');
+    const beatsCountBefore = (preBeatManifestState.data.storyBeats || []).length;
+
+    const beatManifestCombat = await dm.action('story_action', {
+      subAction: 'manifest_beat_draft',
+      preset: 'ambush',
+      prompt: '2 goblins ambush at a mossy river bridge with a locked rare chest',
+      floor: 1,
+      skipAi: true,
+    });
+    assert.strictEqual(beatManifestCombat.status, 200);
+    assert.strictEqual(beatManifestCombat.data.draft.beatType, 'combat');
+    assert.strictEqual(beatManifestCombat.data.draft.encounters.length, 2);
+    assert.strictEqual(beatManifestCombat.data.draft.chests.length, 1);
+    assert.strictEqual(beatManifestCombat.data.draft.chests[0].tier, 'Rare');
+    assert.ok(beatManifestCombat.data.draft.terrain.length > 0, 'Combat draft should generate arena terrain');
+    assert.ok(
+      !String(beatManifestCombat.data.draft.narration || '').toLowerCase().includes('climber'),
+      'Generated narration must use Adventurers instead of Climbers',
+    );
+
+    const postManifestBeatState = await dm.get('/api/state');
+    assert.strictEqual(
+      (postManifestBeatState.data.storyBeats || []).length,
+      beatsCountBefore,
+      'manifest_beat_draft must be strictly read-only and not mutate storyBeats',
+    );
+
+    const beatManifestChoice = await dm.action('story_action', {
+      subAction: 'manifest_beat_draft',
+      preset: 'choice',
+      prompt: '',
+      floor: 1,
+      skipAi: true,
+    });
+    assert.strictEqual(beatManifestChoice.status, 200);
+    assert.strictEqual(beatManifestChoice.data.draft.beatType, 'narration');
+    assert.ok(String(beatManifestChoice.data.draft.promptQuestion || '').length > 0);
+    assert.ok((beatManifestChoice.data.draft.promptOptions || []).length >= 2);
+    assert.strictEqual(beatManifestChoice.data.draft.encounters.length, 0);
+
+    const playerManifestAttempt = await heroPlayer.action('story_action', {
+      subAction: 'manifest_beat_draft',
+      preset: 'ambush',
+      prompt: 'test',
+      floor: 1,
+      skipAi: true,
+    });
+    assert.strictEqual(playerManifestAttempt.status, 403, 'Only DM can manifest beat drafts');
+
+    // =========================================================================
+    // 23. DM COMBAT HUD AUTO-TURN TOGGLE & SINGLE-MONSTER AUTO-ACT
+    // =========================================================================
+    console.log('-> 23. DM Combat HUD Auto-Turn Toggle & Single-Monster Auto-Act...');
+    const toggleBeatRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      beatType: 'combat',
+      title: '1F • Auto-Turn Control Trial',
+      floor: 1,
+      xpReward: 100,
+      presentNow: true,
+      encounters: [
+        { name: 'HUD Goblin #1', floor: 1, maxHp: 18, ac: 12, dr: 0, attackFormula: '1d20+3', damageFormula: '1d6+1', startX: 6, startY: 4 },
+        { name: 'HUD Goblin #2', floor: 1, maxHp: 18, ac: 12, dr: 0, attackFormula: '1d20+3', damageFormula: '1d6+1', startX: 8, startY: 4 },
+      ],
+    });
+    assert.strictEqual(toggleBeatRes.status, 200);
+    const toggleBeatId = toggleBeatRes.data.beat.id as string;
+    assert.ok(!toggleBeatRes.data.beat.aiDmEnabled, 'aiDmEnabled defaults to false');
+
+    const enableAuto = await dm.action('story_action', {
+      subAction: 'toggle_ai_dm',
+      beatId: toggleBeatId,
+      enabled: true,
+    });
+    assert.strictEqual(enableAuto.status, 200);
+    assert.strictEqual(enableAuto.data.beat.aiDmEnabled, true);
+
+    const disableAuto = await dm.action('story_action', {
+      subAction: 'toggle_ai_dm',
+      beatId: toggleBeatId,
+      enabled: false,
+    });
+    assert.strictEqual(disableAuto.status, 200);
+    assert.strictEqual(disableAuto.data.beat.aiDmEnabled, false);
+
+    const playerToggleAttempt = await heroPlayer.action('story_action', {
+      subAction: 'toggle_ai_dm',
+      beatId: toggleBeatId,
+      enabled: true,
+    });
+    assert.strictEqual(playerToggleAttempt.status, 403, 'Only DM can toggle Auto-Turn');
+
+    // Roll initiative and advance until a monster turn is active, then run singleMonsterOnly Auto-Act while aiDmEnabled is false
+    await dm.action('initiative_action', { subAction: 'roll_all' });
+    let turnState = await dm.get('/api/state');
+    let guardSteps = 0;
+    while (
+      turnState.data.combat?.combatants?.[turnState.data.combat?.turnIndex]?.type !== 'monster' &&
+      guardSteps < 10
+    ) {
+      await dm.action('initiative_action', { subAction: 'next_turn' });
+      turnState = await dm.get('/api/state');
+      guardSteps++;
+    }
+    const activeBeforeSingle = turnState.data.combat.combatants[turnState.data.combat.turnIndex];
+    assert.strictEqual(activeBeforeSingle?.type, 'monster', 'A monster turn should be active');
+
+    const singleActRes = await dm.action('initiative_action', {
+      subAction: 'run_ai_dm',
+      singleMonsterOnly: true,
+      beatId: toggleBeatId,
+    });
+    assert.strictEqual(singleActRes.status, 200);
+    const afterSingleState = await dm.get('/api/state');
+    const activeAfterSingle = afterSingleState.data.combat.combatants[afterSingleState.data.combat.turnIndex];
+    const hasPendingReact = (afterSingleState.data.pendingReactions || []).length > 0;
+    assert.ok(
+      hasPendingReact || activeAfterSingle?.id !== activeBeforeSingle?.id,
+      'Single-monster Auto-Act must act on only the current monster and advance or pause on reaction',
+    );
+
+    // =========================================================================
+    // 24. TACTICAL TERRAIN RULES (BRIDGE, CLIFF WALL, DIFFICULT BRUSH)
+    // =========================================================================
+    console.log('-> 24. Tactical Terrain Rules (bridge, cliff, brush)...');
+    const terrainBeatRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      beatType: 'combat',
+      title: '1F • River Bridge Crossing',
+      floor: 1,
+      xpReward: 100,
+      presentNow: true,
+      terrain: [
+        { x: 6, y: 15, type: 'water' },
+        { x: 7, y: 15, type: 'bridge' },
+        { x: 8, y: 15, type: 'cliff' },
+        { x: 7, y: 16, type: 'brush' },
+      ],
+      playerPositions: {
+        [heroCharId]: { x: 7, y: 17 },
+      },
+    });
+    assert.strictEqual(terrainBeatRes.status, 200);
+    const terrainBeatId = terrainBeatRes.data.beat.id as string;
+
+    // 24a. Weighted pathfinding cost check (brush costs 2, bridge costs 1, cliff/water blocked)
+    const reachCheck = computeReachableMoveCells({
+      startX: 7,
+      startY: 17,
+      maxSpaces: 4,
+      cols: 20,
+      rows: 20,
+      terrain: terrainBeatRes.data.beat.arena.terrain,
+    });
+    assert.strictEqual(reachCheck.distByKey.get('7,16'), 2, 'Entering brush costs 2 spaces');
+    assert.strictEqual(reachCheck.distByKey.get('7,15'), 3, 'Brush (2) + Bridge (1) = 3 spaces');
+    assert.strictEqual(reachCheck.distByKey.get('6,15'), 4, 'Path (6,17)->(6,16)->(6,15 water=2) costs 4 spaces');
+    assert.ok(!reachCheck.distByKey.has('8,15'), 'Cliff must remain impassable');
+
+    // 24b. Server blocks moving onto cliff (400) and water (400), allows brush & bridge
+    const cliffMove = await heroPlayer.action('story_action', {
+      subAction: 'move_beat_token',
+      beatId: terrainBeatId,
+      tokenId: heroCharId,
+      x: 8,
+      y: 15,
+    });
+    assert.strictEqual(cliffMove.status, 400);
+
+    const brushMove = await heroPlayer.action('story_action', {
+      subAction: 'move_beat_token',
+      beatId: terrainBeatId,
+      tokenId: heroCharId,
+      x: 7,
+      y: 16,
+    });
+    assert.strictEqual(brushMove.status, 200, 'Player must be able to walk onto difficult brush');
+
+    await dm.action('story_action', { subAction: 'reset_token_move', beatId: terrainBeatId, tokenId: heroCharId });
+    const bridgeMove = await heroPlayer.action('story_action', {
+      subAction: 'move_beat_token',
+      beatId: terrainBeatId,
+      tokenId: heroCharId,
+      x: 7,
+      y: 15,
+    });
+    assert.strictEqual(bridgeMove.status, 200, 'Player must be able to walk across bridge over river');
+
+    // =========================================================================
+    // 25. TACTICAL TERRAIN EFFECTS & ELEMENTAL COMBOS
+    // =========================================================================
+    console.log('-> 25. Tactical Terrain Effects & Elemental Combos...');
+    const fxBeatRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      beatType: 'combat',
+      title: '1F • Elemental Crucible',
+      floor: 1,
+      xpReward: 100,
+      presentNow: true,
+      terrain: [
+        { x: 5, y: 10, type: 'water' },
+        { x: 5, y: 11, type: 'mud' },
+        { x: 5, y: 12, type: 'thorns' },
+        { x: 6, y: 10, type: 'sanctuary' },
+        { x: 7, y: 10, type: 'mana_rune' },
+        { x: 8, y: 10, type: 'crystal' },
+        { x: 6, y: 11, type: 'brush' },
+        { x: 6, y: 12, type: 'poison_mist' },
+        { x: 6, y: 13, type: 'shadow_veil' },
+      ],
+      encounters: [
+        { name: 'Brush Goblin', floor: 1, maxHp: 30, ac: 10, dr: 0, attackFormula: '1d20+3', damageFormula: '1d6+1', startX: 7, startY: 12 },
+      ],
+      playerPositions: {
+        [heroCharId]: { x: 4, y: 12 },
+      },
+    });
+    assert.strictEqual(fxBeatRes.status, 200);
+    const fxBeatId = fxBeatRes.data.beat.id as string;
+    await dm.action('story_action', { subAction: 'spawn_beat_monsters', beatId: fxBeatId });
+
+    // 25a. Mud costs 3 movement spaces
+    const mudReach = computeReachableMoveCells({
+      startX: 5,
+      startY: 12,
+      maxSpaces: 3,
+      cols: 20,
+      rows: 20,
+      terrain: fxBeatRes.data.beat.arena.terrain,
+    });
+    assert.strictEqual(mudReach.distByKey.get('5,11'), 3, 'Mud mire must cost 3 movement spaces');
+
+    // 25b. Stepping onto Thorns deals piercing damage; stepping onto Water extinguishes Burn
+    await dm.action('unit_effect_action', {
+      subAction: 'apply',
+      targetType: 'player',
+      targetId: heroCharId,
+      effectSpec: { kind: 'burn', potency: 3, duration: 2, target: 'enemy' },
+      sourceName: 'Test Torch',
+    });
+    const preThornState = await dm.get('/api/state');
+    const hpBeforeThorn = Number(preThornState.data.characters[heroCharId].hp);
+    const moveThorn = await dm.action('story_action', {
+      subAction: 'move_beat_token',
+      beatId: fxBeatId,
+      tokenId: heroCharId,
+      x: 5,
+      y: 12,
+    });
+    assert.strictEqual(moveThorn.status, 200);
+    const postThornState = await dm.get('/api/state');
+    assert.ok(
+      Number(postThornState.data.characters[heroCharId].hp) < hpBeforeThorn,
+      'Thorns must inflict piercing damage on entry',
+    );
+    assert.ok(
+      (postThornState.data.characters[heroCharId].activeEffects || []).some((e: any) => e.kind === 'burn'),
+      'Hero still has burn before entering water',
+    );
+
+    await dm.action('story_action', { subAction: 'reset_token_move', beatId: fxBeatId, tokenId: heroCharId });
+    const moveWater = await dm.action('story_action', {
+      subAction: 'move_beat_token',
+      beatId: fxBeatId,
+      tokenId: heroCharId,
+      x: 5,
+      y: 10,
+      forceMove: false,
+    });
+    assert.strictEqual(moveWater.status, 200);
+    const postWaterState = await dm.get('/api/state');
+    assert.ok(
+      !(postWaterState.data.characters[heroCharId].activeEffects || []).some((e: any) => e.kind === 'burn'),
+      'Wading into Water must extinguish Burn',
+    );
+
+    // 25c. Sanctuary heals at turn start & Fire spell ignites Brush -> Lava
+    await dm.action('story_action', {
+      subAction: 'move_beat_token',
+      beatId: fxBeatId,
+      tokenId: heroCharId,
+      x: 6,
+      y: 10,
+      forceMove: true,
+    });
+    const hpBeforeSanctuary = Number((await dm.get('/api/state')).data.characters[heroCharId].hp);
+    await dm.action('initiative_action', { subAction: 'roll_all' });
+    await dm.action('initiative_action', { subAction: 'next_turn' });
+    // Advance until hero's turn starts on Sanctuary
+    for (let i = 0; i < 6; i++) {
+      const st = await dm.get('/api/state');
+      if (st.data.combat?.combatants?.[st.data.combat?.turnIndex]?.id === heroCharId) break;
+      await dm.action('initiative_action', { subAction: 'next_turn' });
+    }
+    const postSanctuaryHp = Number((await dm.get('/api/state')).data.characters[heroCharId].hp);
+    assert.ok(postSanctuaryHp >= hpBeforeSanctuary, 'Sanctuary must heal/maintain HP on turn start');
+
+    const brushGoblin = (await dm.get('/api/state')).data.monsters.find((m: any) => m.name === 'Brush Goblin');
+    assert.ok(brushGoblin, 'Brush Goblin should be spawned');
+    const fireComboRes = await dm.action('inflict_damage', {
+      monsterId: brushGoblin.id,
+      beatId: fxBeatId,
+      diceFormula: '1d6+2',
+      damageType: 'Fire',
+      isSpell: true,
+      spellElement: 'Fire',
+      spellName: 'Fire Bolt',
+      attackerCharacterId: heroCharId,
+    });
+    assert.strictEqual(fireComboRes.status, 200);
+    const postComboBeat = (await dm.get('/api/state')).data.storyBeats.find((b: any) => b.id === fxBeatId);
+    assert.strictEqual(
+      postComboBeat.arena.terrain.find((t: any) => t.x === 6 && t.y === 11)?.type,
+      'lava',
+      'Fire spell on Brush must ignite the tile into Lava',
+    );
+
+    const waterComboRes = await dm.action('inflict_damage', {
+      monsterId: brushGoblin.id,
+      beatId: fxBeatId,
+      diceFormula: '1d6+2',
+      damageType: 'Water',
+      isSpell: true,
+      spellElement: 'Water',
+      spellName: 'Frost Bolt',
+      attackerCharacterId: heroCharId,
+    });
+    assert.strictEqual(waterComboRes.status, 200);
+    const postWaterComboBeat = (await dm.get('/api/state')).data.storyBeats.find((b: any) => b.id === fxBeatId);
+    assert.strictEqual(
+      postWaterComboBeat.arena.terrain.find((t: any) => t.x === 6 && t.y === 11),
+      undefined,
+      'Water spell on Lava must cool and remove the Lava tile',
+    );
+
+    // =========================================================================
+    // 26. MULTI-GROUP BEAT MANIFEST & AUTO-ROSTER SYNTHESIS (OPTION A)
+    // =========================================================================
+    console.log('-> 26. Multi-Group Beat Manifest & Auto-Roster Synthesis...');
+    const preRosterState = await dm.get('/api/state');
+    const bestiaryLenBefore = (preRosterState.data.bestiary || []).length;
+    const treasureLenBefore = (preRosterState.data.treasureCatalog || []).length;
+
+    const multiDraftRes = await dm.action('story_action', {
+      subAction: 'manifest_beat_draft',
+      prompt: '4 goblins and 1 goblin archer guarding a Frostbite Blade',
+      floor: 1,
+      skipAi: true,
+    });
+    assert.strictEqual(multiDraftRes.status, 200);
+    const multiDraft = multiDraftRes.data.draft;
+    assert.strictEqual(multiDraft.encounters.length, 5, 'Should parse 4 goblins + 1 goblin archer = 5 monsters');
+    assert.strictEqual(
+      multiDraft.encounters.filter((e: any) => /^Goblin #\d+$/.test(e.name)).length,
+      4,
+      'Should stage 4 plain melee Goblins without matching Goblin Gatekeeper or Goblin Archer',
+    );
+    assert.strictEqual(
+      multiDraft.encounters.filter((e: any) => e.name === 'Goblin Archer' && e.rangeSpaces === 4).length,
+      1,
+      'Should stage 1 ranged Goblin Archer (rangeSpaces=4)',
+    );
+    assert.strictEqual(multiDraft.newRosterEntries.monsters.length, 1, 'Only missing Goblin should be marked NEW');
+    assert.strictEqual(multiDraft.newRosterEntries.monsters[0].name, 'Goblin');
+    assert.strictEqual(multiDraft.newRosterEntries.treasures.length, 1, 'Frostbite Blade should be synthesized as NEW');
+    assert.strictEqual(multiDraft.newRosterEntries.treasures[0].name, 'Frostbite Blade');
+    assert.strictEqual(multiDraft.newRosterEntries.treasures[0].category, 'weapon');
+    assert.strictEqual(multiDraft.newRosterEntries.treasures[0].slot, 'mainHand');
+
+    // Option A guarantee: manifest_beat_draft must NOT mutate rosters yet
+    const midRosterState = await dm.get('/api/state');
+    assert.strictEqual((midRosterState.data.bestiary || []).length, bestiaryLenBefore);
+    assert.strictEqual((midRosterState.data.treasureCatalog || []).length, treasureLenBefore);
+
+    // NPC synthesis check
+    const npcDraftRes = await dm.action('story_action', {
+      subAction: 'manifest_beat_draft',
+      prompt: 'wounded scout named Rowan at a campfire',
+      floor: 1,
+      skipAi: true,
+    });
+    assert.strictEqual(npcDraftRes.status, 200);
+    assert.strictEqual(npcDraftRes.data.draft.npcs[0].name, 'Rowan');
+    assert.strictEqual(npcDraftRes.data.draft.newRosterEntries.npcs.length, 1);
+
+    // Save new entries on add_beat
+    const addWithRosterRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      beatType: 'combat',
+      title: multiDraft.title,
+      floor: 1,
+      encounters: multiDraft.encounters,
+      npcs: npcDraftRes.data.draft.npcs,
+      treasures: multiDraft.treasures,
+      saveNewRosterEntries: true,
+      newRosterEntries: {
+        monsters: multiDraft.newRosterEntries.monsters,
+        npcs: npcDraftRes.data.draft.newRosterEntries.npcs,
+        treasures: multiDraft.newRosterEntries.treasures,
+      },
+    });
+    assert.strictEqual(addWithRosterRes.status, 200);
+    assert.deepStrictEqual(addWithRosterRes.data.addedRosterCounts, { monsters: 1, npcs: 1, treasures: 1 });
+
+    // Deduplication check on second add_beat
+    const dupAddRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      beatType: 'combat',
+      title: 'Duplicate Roster Test',
+      floor: 1,
+      encounters: multiDraft.encounters,
+      saveNewRosterEntries: true,
+      newRosterEntries: {
+        monsters: multiDraft.newRosterEntries.monsters,
+        npcs: npcDraftRes.data.draft.newRosterEntries.npcs,
+        treasures: multiDraft.newRosterEntries.treasures,
+      },
+    });
+    assert.strictEqual(dupAddRes.status, 200);
+    assert.deepStrictEqual(dupAddRes.data.addedRosterCounts, { monsters: 0, npcs: 0, treasures: 0 });
+
+    // Opt-out check (saveNewRosterEntries: false)
+    const optOutRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      beatType: 'combat',
+      title: 'One-Off Crystal Drake',
+      floor: 1,
+      encounters: [],
+      saveNewRosterEntries: false,
+      newRosterEntries: {
+        monsters: [{ name: 'Crystal Drake', maxHp: 50, ac: 15, dr: 2, attackFormula: '1d20+6', damageFormula: '2d6+3', rangeSpaces: 4 }],
+        npcs: [],
+        treasures: [],
+      },
+    });
+    assert.strictEqual(optOutRes.status, 200);
+    assert.deepStrictEqual(optOutRes.data.addedRosterCounts, { monsters: 0, npcs: 0, treasures: 0 });
+    const postRosterState = await dm.get('/api/state');
+    assert.ok(!(postRosterState.data.bestiary || []).some((b: any) => b.name === 'Crystal Drake'));
+
+    // =========================================================================
+    // 27. BEAT-SCOPED COMBAT TURNS & PER-BEAT SAVED SNAPSHOTS (HYBRID A + B)
+    // =========================================================================
+    console.log('-> 27. Beat-Scoped Combat Turns & Per-Beat Snapshots...');
+    const beatARes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      beatType: 'combat',
+      title: 'Beat A • Archer Ridge',
+      floor: 1,
+      presentNow: true,
+      encounters: [
+        { name: 'Beat A Archer #1', floor: 1, maxHp: 20, ac: 12, dr: 0, rangeSpaces: 4, attackFormula: '1d20+4', damageFormula: '1d6+2', startX: 6, startY: 4 },
+      ],
+    });
+    assert.strictEqual(beatARes.status, 200);
+    const beatAId = beatARes.data.beat.id as string;
+    await dm.action('story_action', { subAction: 'spawn_beat_monsters', beatId: beatAId });
+
+    // Advance Beat A turn order and record its state
+    await dm.action('initiative_action', { subAction: 'roll_all', beatId: beatAId });
+    await dm.action('initiative_action', { subAction: 'next_turn', beatId: beatAId });
+    const stateOnBeatA = await dm.get('/api/state');
+    assert.strictEqual(stateOnBeatA.data.combat.activeBeatId, beatAId);
+    const beatAActiveBeforeSwitch = stateOnBeatA.data.combat.combatants[stateOnBeatA.data.combat.turnIndex]?.id;
+    assert.ok(beatAActiveBeforeSwitch, 'Beat A should have an active combatant');
+
+    // Create & spawn Beat B — must NOT contain Beat A's archer, and must preserve Beat A's snapshot
+    const beatBRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      beatType: 'combat',
+      title: 'Beat B • Goblin Skirmish',
+      floor: 1,
+      presentNow: true,
+      encounters: [
+        { name: 'Beat B Goblin #1', floor: 1, maxHp: 22, ac: 12, dr: 0, rangeSpaces: 1, attackFormula: '1d20+4', damageFormula: '1d6+2', startX: 5, startY: 5 },
+        { name: 'Beat B Goblin #2', floor: 1, maxHp: 22, ac: 12, dr: 0, rangeSpaces: 1, attackFormula: '1d20+4', damageFormula: '1d6+2', startX: 7, startY: 5 },
+      ],
+    });
+    assert.strictEqual(beatBRes.status, 200);
+    const beatBId = beatBRes.data.beat.id as string;
+    await dm.action('story_action', { subAction: 'spawn_beat_monsters', beatId: beatBId });
+
+    const stateOnBeatB = await dm.get('/api/state');
+    assert.strictEqual(stateOnBeatB.data.combat.activeBeatId, beatBId);
+    const beatBCombatantNames = (stateOnBeatB.data.combat.combatants || []).map((c: any) => c.name);
+    assert.ok(
+      !beatBCombatantNames.some((n: string) => n === 'Beat A Archer #1'),
+      'Beat B initiative must NOT include Beat A monsters',
+    );
+    assert.ok(
+      beatBCombatantNames.includes('Beat B Goblin #1') && beatBCombatantNames.includes('Beat B Goblin #2'),
+      'Beat B initiative must include Beat B monsters',
+    );
+    const savedBeatA = (stateOnBeatB.data.storyBeats || []).find((b: any) => b.id === beatAId);
+    assert.ok(savedBeatA?.savedCombat, 'Beat A turn order must be saved when switching to Beat B');
+    assert.strictEqual(
+      savedBeatA.savedCombat.combatants[savedBeatA.savedCombat.turnIndex]?.id,
+      beatAActiveBeforeSwitch,
+      'Beat A saved turnIndex must preserve exact active combatant',
+    );
+
+    // Advance turns on Beat B — must never land on Beat A's monster
+    for (let i = 0; i < 4; i++) {
+      const nextB = await dm.action('initiative_action', { subAction: 'next_turn', beatId: beatBId });
+      assert.strictEqual(nextB.status, 200);
+      const curB = nextB.data.combat.combatants[nextB.data.combat.turnIndex];
+      assert.notStrictEqual(curB?.name, 'Beat A Archer #1', 'Turn on Beat B must never land on off-beat monster');
+    }
+
+    // Switch back to Beat A via sync_beat_combat — must restore Beat A's saved turn order
+    const syncBackARes = await dm.action('initiative_action', { subAction: 'sync_beat_combat', beatId: beatAId });
+    assert.strictEqual(syncBackARes.status, 200);
+    assert.strictEqual(syncBackARes.data.combat.activeBeatId, beatAId);
+    assert.strictEqual(
+      syncBackARes.data.combat.combatants[syncBackARes.data.combat.turnIndex]?.id,
+      beatAActiveBeforeSwitch,
+      'Switching back to Beat A must restore Beat A exact active combatant',
+    );
+
+    // =========================================================================
+    // 28. MONSTER FORGE MANIFEST, RANDOM FLOOR MONSTER & QUICK SPAWN TO BEAT
+    // =========================================================================
+    console.log('-> 28. Monster Forge Manifest, Random Monster & Quick Spawn...');
+    const preBestiaryCount = ((await dm.get('/api/state')).data.bestiary || []).length;
+
+    const manifestMonRes = await dm.action('bestiary_action', {
+      subAction: 'manifest_monster',
+      prompt: 'Venomous Goblin Shaman with poison bolt',
+      floor: 1,
+      skipAi: true,
+    });
+    assert.strictEqual(manifestMonRes.status, 200);
+    const monDraft = manifestMonRes.data.draft;
+    assert.ok(monDraft.rangeSpaces >= 4, 'Shaman/bolt should infer ranged monster');
+    assert.strictEqual(monDraft.iconId, 'goblin');
+    assert.strictEqual(monDraft.effectSpec?.kind, 'poison');
+    assert.ok(Array.isArray(monDraft.skills) && monDraft.skills.length > 0);
+    assert.ok(Array.isArray(monDraft.lootTable) && monDraft.lootTable.length > 0);
+
+    const randomMonRes = await dm.action('bestiary_action', {
+      subAction: 'random_floor_monster',
+      floor: 3,
+      themeId: 'frost',
+    });
+    assert.strictEqual(randomMonRes.status, 200);
+    assert.ok(randomMonRes.data.draft?.name, 'Random floor monster should return a valid draft');
+
+    // Read-only guarantee: neither manifest_monster nor random_floor_monster mutates bestiary
+    const midBestiary = (await dm.get('/api/state')).data.bestiary || [];
+    assert.strictEqual(midBestiary.length, preBestiaryCount);
+
+    // Quick-spawn 2 of an existing bestiary entry directly onto Beat A
+    const sampleBestiaryId = midBestiary[0].id as string;
+    const quickSpawnRes = await dm.action('bestiary_action', {
+      subAction: 'quick_spawn_to_beat',
+      beatId: beatAId,
+      bestiaryId: sampleBestiaryId,
+      qty: 2,
+    });
+    assert.strictEqual(quickSpawnRes.status, 200);
+    assert.strictEqual(quickSpawnRes.data.spawned.length, 2, 'quick_spawn_to_beat should spawn 2 monsters');
+    const postQuickState = await dm.get('/api/state');
+    const updatedBeatA = (postQuickState.data.storyBeats || []).find((b: any) => b.id === beatAId);
+    const spawnedIds = new Set(quickSpawnRes.data.spawned.map((m: any) => m.id));
+    assert.strictEqual(
+      (updatedBeatA.arena.tokens || []).filter((t: any) => spawnedIds.has(t.id)).length,
+      2,
+      'Quick-spawned monsters must appear on Beat A arena tokens',
+    );
+    assert.strictEqual(
+      (postQuickState.data.combat.combatants || []).filter((c: any) => spawnedIds.has(c.id)).length,
+      2,
+      'Quick-spawned monsters must sync into active Beat A combatants',
+    );
+
+    // =========================================================================
+    // 29. BIOME CITIES, MULTIPLE CITIES PER FLOOR, DISTRICTS, ROYALTIES & POLITICS
+    // =========================================================================
+    console.log('-> 29. Biome Cities, Multiple Cities per Floor, Districts, Royalties & Politics...');
+    const preCitiesCount = ((await dm.get('/api/state')).data.settlements || []).length;
+
+    // Non-DM player cannot manifest or create cities
+    const playerCityBlock = await heroPlayer.action('settlement_action', {
+      subAction: 'dm_manifest_city',
+      biome: 'forest',
+      floor: 1,
+      prompt: 'Animal kingdom',
+    });
+    assert.strictEqual(playerCityBlock.status, 403, 'Only DM can manifest biome cities');
+
+    // Read-only dm_manifest_city check
+    const manifestAnimalRes = await dm.action('settlement_action', {
+      subAction: 'dm_manifest_city',
+      biome: 'forest',
+      floor: 1,
+      prompt: 'Forest city where animals are citizens ruled by the Animal King',
+    });
+    assert.strictEqual(manifestAnimalRes.status, 200);
+    assert.strictEqual(manifestAnimalRes.data.draft.districts.length, 4);
+    assert.strictEqual(manifestAnimalRes.data.draft.royalties.length, 3);
+    assert.ok(manifestAnimalRes.data.draft.royalties.some((r: any) => r.title.includes('Animal King')));
+    assert.strictEqual(((await dm.get('/api/state')).data.settlements || []).length, preCitiesCount, 'dm_manifest_city must be read-only');
+
+    // Create City 1 on Floor 1 (Animal Kingdom)
+    const createAnimalCity = await dm.action('settlement_action', {
+      subAction: 'dm_create_city',
+      floor: 1,
+      biome: 'forest',
+      prompt: 'Forest city where animals are citizens ruled by the Animal King',
+    });
+    assert.strictEqual(createAnimalCity.status, 200);
+    const animalCityId = createAnimalCity.data.settlement.id as string;
+    assert.strictEqual(createAnimalCity.data.settlement.kind, 'city');
+    assert.strictEqual(createAnimalCity.data.settlement.floor, 1);
+    assert.ok((createAnimalCity.data.settlement.buildings || []).length >= 3);
+
+    // Create City 2 on the SAME Floor 1 (Evil Pig Warlord fortress)
+    const createPigCity = await dm.action('settlement_action', {
+      subAction: 'dm_create_city',
+      floor: 1,
+      biome: 'volcanic',
+      prompt: 'Fortress city ruled by an evil pig warlord',
+    });
+    assert.strictEqual(createPigCity.status, 200);
+    const pigCityId = createPigCity.data.settlement.id as string;
+    assert.strictEqual(pigCityId !== animalCityId, true);
+    assert.strictEqual(createPigCity.data.settlement.floor, 1);
+    assert.strictEqual(createPigCity.data.settlement.economy.taxRatePct, 25);
+
+    const stateAfterTwoCities = await dm.get('/api/state');
+    const floor1Cities = (stateAfterTwoCities.data.settlements || []).filter((s: any) => s.kind === 'city' && s.floor === 1);
+    assert.strictEqual(floor1Cities.length, 2, 'Multiple cities must coexist on the same Tower floor');
+
+    // Add district, add royalty, update economy/standing/decree
+    const addDistRes = await dm.action('settlement_action', {
+      subAction: 'dm_add_district',
+      settlementId: animalCityId,
+      name: 'Riverpaw Harbor',
+      kind: 'market_plaza',
+      description: 'Riverside docks for animal traders.',
+    });
+    assert.strictEqual(addDistRes.status, 200);
+    assert.strictEqual(addDistRes.data.settlement.districts.length, 5);
+
+    const addRoyRes = await dm.action('settlement_action', {
+      subAction: 'dm_add_royalty',
+      settlementId: animalCityId,
+      name: 'Sir Barkly',
+      title: 'Knight Captain',
+      role: 'noble',
+      disposition: 'allied',
+      districtId: addDistRes.data.district.id,
+    });
+    assert.strictEqual(addRoyRes.status, 200);
+    assert.strictEqual(addRoyRes.data.settlement.royalties.length, 4);
+
+    const econRes = await dm.action('settlement_action', {
+      subAction: 'dm_update_city_economy',
+      settlementId: animalCityId,
+      taxRatePct: 5,
+      standing: 75,
+      activeDecree: {
+        id: 'decree-artisan-subsidy',
+        title: 'Artisan Subsidy',
+        effectText: '-15% workshop prices',
+        priceDeltaPct: -15,
+      },
+    });
+    assert.strictEqual(econRes.status, 200);
+    assert.strictEqual(econRes.data.economy.standingTier, 'Exalted');
+
+    // Bidirectional inter-city war relation
+    const relRes = await dm.action('settlement_action', {
+      subAction: 'dm_upsert_city_relation',
+      settlementId: animalCityId,
+      targetSettlementId: pigCityId,
+      status: 'at_war',
+      note: 'Animal King asks Adventurers to defeat the Evil Pig ruler.',
+      bidirectional: true,
+    });
+    assert.strictEqual(relRes.status, 200);
+    const postRelState = await dm.get('/api/state');
+    const updatedAnimal = postRelState.data.settlements.find((s: any) => s.id === animalCityId);
+    const updatedPig = postRelState.data.settlements.find((s: any) => s.id === pigCityId);
+    assert.strictEqual(updatedAnimal.relations[0].status, 'at_war');
+    assert.strictEqual(updatedPig.relations[0].status, 'at_war');
+    assert.strictEqual(updatedPig.relations[0].targetSettlementId, animalCityId);
+
+    // =========================================================================
+    // 30. PLAYER 2D WALKABLE DISTRICTS, LOCKED DISTRICT GUARD & CITY ECONOMY PRICING
+    // =========================================================================
+    console.log('-> 30. Player 2D Walkable Districts, Locked District Guard & City Economy Pricing...');
+    const enterAnimalRes = await heroPlayer.action('settlement_action', {
+      subAction: 'enter_settlement',
+      settlementId: animalCityId,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(enterAnimalRes.status, 200);
+    assert.strictEqual(enterAnimalRes.data.token.districtId, 'dist-royal', 'Entering a city should place player in first unlocked district');
+
+    const travelArtisanRes = await heroPlayer.action('settlement_action', {
+      subAction: 'travel_district',
+      settlementId: animalCityId,
+      characterId: heroCharId,
+      districtId: 'dist-artisan',
+    });
+    assert.strictEqual(travelArtisanRes.status, 200);
+    assert.strictEqual(travelArtisanRes.data.token.districtId, 'dist-artisan');
+
+    // Lock Riverpaw Harbor and confirm player receives 403 on travel_district
+    const lockHarborRes = await dm.action('settlement_action', {
+      subAction: 'dm_update_district',
+      settlementId: animalCityId,
+      districtId: addDistRes.data.district.id,
+      unlocked: false,
+    });
+    assert.strictEqual(lockHarborRes.status, 200);
+    const blockedTravelRes = await heroPlayer.action('settlement_action', {
+      subAction: 'travel_district',
+      settlementId: animalCityId,
+      characterId: heroCharId,
+      districtId: addDistRes.data.district.id,
+    });
+    assert.strictEqual(blockedTravelRes.status, 403, 'Locked district must block non-DM player travel');
+
+    // Economy-adjusted workshop pricing: Animal City (5% tax - 15% Exalted - 15% Artisan Subsidy = 0.75x) vs Pig City (25% tax + 10% War Levy + 10% Wary = 1.45x)
+    await dm.action('story_action', { subAction: 'set_status', beatId: beatAId, status: 'resolved' });
+    await dm.action('update_character', {
+      characterId: heroCharId,
+      updates: { currency: { gold: 200, manaStones: 5 } },
+    });
+    await dm.action('inventory_action', {
+      characterId: heroCharId,
+      subAction: 'add',
+      item: { name: 'Tower Iron Ore', category: 'material', qty: 2 },
+    });
+
+    const craftAnimalRes = await dm.action('settlement_action', {
+      subAction: 'craft_item',
+      characterId: heroCharId,
+      settlementId: animalCityId,
+      recipeId: 'craft-iron-longsword',
+    });
+    assert.strictEqual(craftAnimalRes.status, 200);
+    assert.ok(craftAnimalRes.data.goldPaid < 25, `Exalted + Artisan Subsidy should discount 25G sword (paid ${craftAnimalRes.data.goldPaid}G)`);
+
+    const pigTreasuryBefore = Number(updatedPig.economy.treasuryGold || 0);
+    const craftPigRes = await dm.action('settlement_action', {
+      subAction: 'craft_item',
+      characterId: heroCharId,
+      settlementId: pigCityId,
+      recipeId: 'craft-iron-longsword',
+    });
+    assert.strictEqual(craftPigRes.status, 200);
+    assert.ok(craftPigRes.data.goldPaid > 25, `Pig Warlord 25% tax + War Levy should surcharge 25G sword (paid ${craftPigRes.data.goldPaid}G)`);
+    const postPigCraftState = await dm.get('/api/state');
+    const pigAfterCraft = postPigCraftState.data.settlements.find((s: any) => s.id === pigCityId);
+    assert.ok(
+      Number(pigAfterCraft.economy.treasuryGold || 0) > pigTreasuryBefore,
+      'City treasury must collect tax revenue from workshop crafting',
+    );
+
+    // =========================================================================
+    // SUITE 31: Biome Cities Phase 3 — City Quests, Royal Commissions & Cross-City Story Beats
+    // =========================================================================
+    console.log('Running Suite 31: Biome Cities Phase 3 (Quests, Royal Commissions & Beat Links)...');
+    // Set Animal City standing to 55 (Honored) so +20 Standing on completion promotes to 75 (Exalted)
+    await dm.action('settlement_action', {
+      subAction: 'dm_update_city_economy',
+      settlementId: animalCityId,
+      standing: 55,
+    });
+    const preQuestState = await dm.get('/api/state');
+    const heroGoldBeforeQuest = Number(preQuestState.data.characters[heroCharId].currency?.gold || 0);
+    const heroXpBeforeQuest = Number(preQuestState.data.characters[heroCharId].xp || 0);
+
+    const createQuestRes = await dm.action('settlement_action', {
+      subAction: 'dm_create_quest',
+      settlementId: animalCityId,
+      title: 'Topple the Evil Pig Warlord',
+      questType: 'royal_commission',
+      giverType: 'royalty',
+      giverName: 'Animal King',
+      targetSettlementId: pigCityId,
+      summary: 'March upon Boarhold Bastion and overthrow Warlord Grunthog.',
+      rewardGold: 150,
+      rewardXp: 90,
+      rewardStanding: 20,
+    });
+    assert.strictEqual(createQuestRes.status, 200);
+    const questId = createQuestRes.data.quest.id;
+    assert.strictEqual(createQuestRes.data.quest.status, 'available');
+    assert.strictEqual(createQuestRes.data.quest.targetSettlementId, pigCityId);
+
+    // Player accepts the Royal Commission
+    const acceptQuestRes = await heroPlayer.action('settlement_action', {
+      subAction: 'accept_city_quest',
+      settlementId: animalCityId,
+      characterId: heroCharId,
+      questId,
+    });
+    assert.strictEqual(acceptQuestRes.status, 200);
+    assert.strictEqual(acceptQuestRes.data.quest.status, 'accepted');
+    assert.ok(acceptQuestRes.data.quest.acceptedBy.includes(heroCharId));
+
+    // DM launches a Story Beat directly from the cross-city quest
+    const launchBeatRes = await dm.action('settlement_action', {
+      subAction: 'dm_launch_quest_beat',
+      settlementId: animalCityId,
+      questId,
+    });
+    assert.strictEqual(launchBeatRes.status, 200);
+    assert.ok(launchBeatRes.data.beat.id, 'Must create a linked Story Beat');
+    assert.strictEqual(launchBeatRes.data.beat.beatType, 'combat', 'Cross-city rival quest should default to combat beat');
+    assert.strictEqual(launchBeatRes.data.quest.linkedBeatId, launchBeatRes.data.beat.id);
+
+    // Re-launching returns the same linked beat (idempotent)
+    const relaunchBeatRes = await dm.action('settlement_action', {
+      subAction: 'dm_launch_quest_beat',
+      settlementId: animalCityId,
+      questId,
+    });
+    assert.strictEqual(relaunchBeatRes.status, 200);
+    assert.strictEqual(relaunchBeatRes.data.beat.id, launchBeatRes.data.beat.id);
+
+    // DM completes the quest -> awards Gold, XP, and City Standing
+    const completeQuestRes = await dm.action('settlement_action', {
+      subAction: 'dm_update_quest_status',
+      settlementId: animalCityId,
+      questId,
+      status: 'completed',
+    });
+    assert.strictEqual(completeQuestRes.status, 200);
+    assert.strictEqual(completeQuestRes.data.quest.status, 'completed');
+
+    const postQuestState = await dm.get('/api/state');
+    const heroAfterQuest = postQuestState.data.characters[heroCharId];
+    assert.strictEqual(Number(heroAfterQuest.currency.gold), heroGoldBeforeQuest + 150, 'Quest completion must award Gold');
+    assert.ok(
+      Number(heroAfterQuest.xp) >= heroXpBeforeQuest + 90 || Number(heroAfterQuest.level) > Number(preQuestState.data.characters[heroCharId].level),
+      'Quest completion must award XP',
+    );
+    const animalAfterQuest = postQuestState.data.settlements.find((s: any) => s.id === animalCityId);
+    assert.strictEqual(animalAfterQuest.economy.standing, 75, 'Quest completion must add +20 City Standing (55 -> 75)');
+    assert.strictEqual(animalAfterQuest.economy.standingTier, 'Exalted', 'Standing 75 must promote tier to Exalted');
+
+    // Delete a disposable quest cleanly
+    const tempQuestRes = await dm.action('settlement_action', {
+      subAction: 'dm_create_quest',
+      settlementId: animalCityId,
+      title: 'Temporary Notice',
+      questType: 'delivery',
+      giverType: 'board',
+    });
+    assert.strictEqual(tempQuestRes.status, 200);
+    const delQuestRes = await dm.action('settlement_action', {
+      subAction: 'dm_delete_quest',
+      settlementId: animalCityId,
+      questId: tempQuestRes.data.quest.id,
+    });
+    assert.strictEqual(delQuestRes.status, 200);
+    assert.ok(!delQuestRes.data.settlement.quests.some((q: any) => q.id === tempQuestRes.data.quest.id));
+
+    // =========================================================================
+    // SUITE 32: Biome Cities Phase 4 — Smart Prompt Parsing (Rulers, Species, Mages & Starter Quests)
+    // =========================================================================
+    console.log('Running Suite 32: Biome Cities Phase 4 (Smart City Forge Prompt Parsing)...');
+    const beaverPrompt =
+      'Forest city made by beavers and King Whiskers, a mighty beaver who fought to establish this city. The city has mages that is intuned with the power of nature.';
+    const beaverManifestRes = await dm.action('settlement_action', {
+      subAction: 'dm_manifest_city',
+      floor: 1,
+      biome: 'forest',
+      name: 'Radiakins',
+      prompt: beaverPrompt,
+    });
+    assert.strictEqual(beaverManifestRes.status, 200);
+    const beaverDraft = beaverManifestRes.data.draft;
+    assert.strictEqual(beaverDraft.royalties[0].title, 'King', 'Must extract ruler title "King" from prompt');
+    assert.strictEqual(beaverDraft.royalties[0].name, 'Whiskers', 'Must extract ruler name "Whiskers" from prompt');
+    assert.ok(beaverDraft.cultureTag.includes('Beaverfolk'), `Must recognize beaver species (got ${beaverDraft.cultureTag})`);
+    assert.ok(
+      beaverDraft.starterBuildings.some((b: any) => b.type === 'arcane_study'),
+      'Mages in prompt must auto-seed an Arcane Study even on 1F',
+    );
+    assert.ok(
+      beaverDraft.starterResidents.some((r: any) => r.role === 'enchanter'),
+      'Mages in prompt must auto-seed an Enchanter resident',
+    );
+    assert.ok(beaverDraft.starterQuests.length >= 2, 'Must auto-seed at least 2 starter quests');
+    assert.ok(
+      beaverDraft.starterQuests[0].giverName.includes('King Whiskers'),
+      `Starter Royal Commission must come from King Whiskers (got ${beaverDraft.starterQuests[0].giverName})`,
+    );
+
+    const createBeaverRes = await dm.action('settlement_action', {
+      subAction: 'dm_create_city',
+      floor: 1,
+      biome: 'forest',
+      name: 'Radiakins',
+      prompt: beaverPrompt,
+    });
+    assert.strictEqual(createBeaverRes.status, 200);
+    assert.ok(createBeaverRes.data.settlement.quests.length >= 2, 'Created city must persist auto-seeded starter quests');
+    assert.ok(createBeaverRes.data.settlement.factions.length >= 3, 'Created city must persist seeded noble factions');
+
+    // =========================================================================
+    // SUITE 33: Biome Cities Phase 4 Full — Biome-Exclusive Recipes, Noble Factions, Petitions & Diplomatic Ripples
+    // =========================================================================
+    console.log('Running Suite 33: Biome Recipes, Noble Factions, Royal Petitions & Cross-City Ripples...');
+    const beaverCityId = createBeaverRes.data.settlement.id;
+
+    // Give hero plenty of Gold & Mana Stones for specialty crafting & royal tribute
+    await dm.action('update_character', {
+      characterId: heroCharId,
+      updates: { currency: { gold: 400, manaStones: 5 } },
+    });
+
+    // 1. Forest City can craft Forest specialty Heartwood Longbow, but NOT Volcanic Obsidian Cleaver
+    const forestCraftRes = await dm.action('settlement_action', {
+      subAction: 'craft_item',
+      characterId: heroCharId,
+      settlementId: beaverCityId,
+      recipeId: 'biome-forest-heartwood-bow',
+    });
+    assert.strictEqual(forestCraftRes.status, 200, 'Forest city must allow Forest specialty recipe');
+    const wrongBiomeCraftRes = await dm.action('settlement_action', {
+      subAction: 'craft_item',
+      characterId: heroCharId,
+      settlementId: beaverCityId,
+      recipeId: 'biome-volcanic-obsidian-cleaver',
+    });
+    assert.strictEqual(wrongBiomeCraftRes.status, 403, 'Forest city must reject Volcanic specialty recipe');
+
+    // 2. Exalted-standing specialty recipe is locked at Neutral/Honored, unlocked at Exalted
+    const lockedExaltedRes = await dm.action('settlement_action', {
+      subAction: 'craft_item',
+      characterId: heroCharId,
+      settlementId: beaverCityId,
+      recipeId: 'biome-forest-canopy-elixir',
+    });
+    assert.strictEqual(lockedExaltedRes.status, 403, 'Exalted recipe must be blocked before Exalted standing');
+
+    // 3. Royal Audience Tribute petition increases treasury, standing & faction influence
+    const tributeRes = await heroPlayer.action('settlement_action', {
+      subAction: 'petition_royalty',
+      settlementId: beaverCityId,
+      characterId: heroCharId,
+      petitionType: 'donate_treasury',
+      amount: 30,
+    });
+    assert.strictEqual(tributeRes.status, 200);
+    assert.ok(tributeRes.data.standingGain >= 8, '30G royal tribute should grant standing');
+
+    // Raise standing to Exalted (75) and test Tax Relief petition + Exalted recipe unlock
+    await dm.action('settlement_action', {
+      subAction: 'dm_update_city_economy',
+      settlementId: beaverCityId,
+      standing: 75,
+      taxRatePct: 12,
+    });
+    const taxReliefRes = await heroPlayer.action('settlement_action', {
+      subAction: 'petition_royalty',
+      settlementId: beaverCityId,
+      characterId: heroCharId,
+      petitionType: 'tax_relief',
+    });
+    assert.strictEqual(taxReliefRes.status, 200);
+    assert.strictEqual(taxReliefRes.data.settlement.economy.taxRatePct, 10, 'Tax relief should reduce tax rate by 2%');
+
+    const exaltedCraftRes = await dm.action('settlement_action', {
+      subAction: 'craft_item',
+      characterId: heroCharId,
+      settlementId: beaverCityId,
+      recipeId: 'biome-forest-canopy-elixir',
+    });
+    assert.strictEqual(exaltedCraftRes.status, 200, 'Exalted standing must unlock Forest Exalted Elixir');
+
+    // 4. DM Noble Faction upsert & remove
+    const addFacRes = await dm.action('settlement_action', {
+      subAction: 'dm_upsert_faction',
+      settlementId: beaverCityId,
+      name: 'Riverdam Engineers',
+      leaderName: 'Chief Barktooth',
+      stance: 'mercantile',
+      influence: 50,
+      agenda: 'Expand timber waterways.',
+    });
+    assert.strictEqual(addFacRes.status, 200);
+    const boostFacRes = await dm.action('settlement_action', {
+      subAction: 'dm_upsert_faction',
+      settlementId: beaverCityId,
+      factionId: addFacRes.data.faction.id,
+      influenceDelta: 15,
+    });
+    assert.strictEqual(boostFacRes.status, 200);
+    assert.strictEqual(boostFacRes.data.faction.influence, 65);
+
+    // 5. Cross-City Diplomatic Ripple: completing a rival quest against pigCityId lowers pigCityId standing & treasury
+    const preRippleState = await dm.get('/api/state');
+    const pigPreRipple = preRippleState.data.settlements.find((s: any) => s.id === pigCityId);
+    const pigStandingBefore = Number(pigPreRipple.economy.standing || 0);
+    const pigTreasuryBeforeRipple = Number(pigPreRipple.economy.treasuryGold || 0);
+
+    const rippleQuestRes = await dm.action('settlement_action', {
+      subAction: 'dm_create_quest',
+      settlementId: beaverCityId,
+      title: 'Sabotage Boarhold Supply Lines',
+      questType: 'royal_commission',
+      giverType: 'royalty',
+      giverName: 'King Whiskers',
+      targetSettlementId: pigCityId,
+      rewardGold: 50,
+      rewardXp: 40,
+      rewardStanding: 10,
+    });
+    assert.strictEqual(rippleQuestRes.status, 200);
+    const completeRippleRes = await dm.action('settlement_action', {
+      subAction: 'dm_update_quest_status',
+      settlementId: beaverCityId,
+      questId: rippleQuestRes.data.quest.id,
+      status: 'completed',
+    });
+    assert.strictEqual(completeRippleRes.status, 200);
+    const postRippleState = await dm.get('/api/state');
+    const pigPostRipple = postRippleState.data.settlements.find((s: any) => s.id === pigCityId);
+    assert.strictEqual(
+      Number(pigPostRipple.economy.standing),
+      Math.max(-100, pigStandingBefore - 20),
+      'Completing quest targeting rival city must lower rival city standing by 20',
+    );
+    assert.strictEqual(
+      Number(pigPostRipple.economy.treasuryGold),
+      Math.max(0, pigTreasuryBeforeRipple - 100),
+      'Completing quest targeting rival city must drain 100G from rival treasury',
+    );
+
+    // =========================================================================
+    // SUITE 34: DM NPC Forge — Manifest Prompt, Random Floor NPC & City/Beat Quick-Deploy
+    // =========================================================================
+    console.log('Running Suite 34: DM NPC Forge (Manifest, Random & City/Beat Quick-Deploy)...');
+    const npcManifestRes = await dm.action('npc_action', {
+      subAction: 'manifest_npc_draft',
+      floor: 2,
+      prompt: 'Grumpy beaver blacksmith named Master Barktooth',
+    });
+    assert.strictEqual(npcManifestRes.status, 200);
+    const npcDraft = npcManifestRes.data.draft;
+    assert.strictEqual(npcDraft.name, 'Master Barktooth', 'Must extract explicit NPC name from prompt');
+    assert.strictEqual(npcDraft.settlementRole, 'blacksmith', 'Must infer blacksmith settlementRole');
+    assert.strictEqual(npcDraft.recruitable, true, 'Artisans must default to recruitable=true');
+    assert.strictEqual(npcDraft.iconId, 'blacksmith', 'Must assign blacksmith iconId');
+
+    const randomNpcRes = await dm.action('npc_action', {
+      subAction: 'random_floor_npc',
+      floor: 3,
+    });
+    assert.strictEqual(randomNpcRes.status, 200);
+    assert.ok(randomNpcRes.data.draft.name, 'Random floor NPC must return a valid draft');
+
+    // Add Master Barktooth to NPC Roster
+    const addBarktoothRes = await dm.action('npc_action', {
+      subAction: 'add',
+      ...npcDraft,
+    });
+    assert.strictEqual(addBarktoothRes.status, 200);
+    const barktoothId = addBarktoothRes.data.entry.id;
+    assert.strictEqual(addBarktoothRes.data.entry.iconId, 'blacksmith');
+    assert.strictEqual(addBarktoothRes.data.entry.recruitable, true);
+
+    // Quick-deploy Master Barktooth as a resident into Beaver City
+    const deployCityRes = await dm.action('npc_action', {
+      subAction: 'deploy_to_settlement',
+      id: barktoothId,
+      settlementId: beaverCityId,
+    });
+    assert.strictEqual(deployCityRes.status, 200);
+    assert.ok(
+      deployCityRes.data.settlement.residents.some((r: any) => r.name === 'Master Barktooth'),
+      'Deployed NPC must appear in target city residents',
+    );
+
+    // Add a noble NPC and quick-deploy as Royalty
+    const addNobleRes = await dm.action('npc_action', {
+      subAction: 'add',
+      name: 'Lady Willow',
+      role: 'Envoy of Timberdam',
+      origin: 'Custom',
+      iconId: 'merchant',
+      level: 5,
+      firstAppearedFloor: 1,
+      maxHp: 40,
+      ac: 14,
+      stats: { STR: 10, AGI: 12, VIT: 11, INT: 16, PER: 15, LUCK: 14 },
+      story: 'Envoy of the woodland houses.',
+      dialogue: 'The Timberdam court remembers its friends.',
+    });
+    assert.strictEqual(addNobleRes.status, 200);
+    const deployRoyRes = await dm.action('npc_action', {
+      subAction: 'deploy_to_settlement',
+      id: addNobleRes.data.entry.id,
+      settlementId: beaverCityId,
+      asRoyalty: true,
+    });
+    assert.strictEqual(deployRoyRes.status, 200);
+    assert.ok(
+      deployRoyRes.data.settlement.royalties.some((r: any) => r.name === 'Lady Willow'),
+      'NPC deployed with asRoyalty=true must appear in city royalties',
+    );
+
+    // Quick-deploy Master Barktooth onto beatAId
+    const deployBeatRes = await dm.action('npc_action', {
+      subAction: 'deploy_to_beat',
+      id: barktoothId,
+      beatId: beatAId,
+    });
+    assert.strictEqual(deployBeatRes.status, 200);
+    assert.strictEqual(deployBeatRes.data.token.name, 'Master Barktooth');
+    assert.ok(
+      deployBeatRes.data.beat.arena.tokens.some((t: any) => t.type === 'npc' && t.name === 'Master Barktooth'),
+      'NPC deployed to beat must spawn an NPC token on the beat arena',
+    );
+
+    // =========================================================================
+    // SUITE 35: DM Treasure Forge — Manifest, Random Loot, Grant to Adventurer & Drop Chest in Beat
+    // =========================================================================
+    console.log('Running Suite 35: DM Treasure Forge (Manifest, Random, Grant & Drop Chest)...');
+    const manifestTrRes = await dm.action('treasure_action', {
+      subAction: 'manifest_treasure_draft',
+      floor: 3,
+      prompt: 'Volcanic Obsidian Greatsword of the Boar Warlord',
+    });
+    assert.strictEqual(manifestTrRes.status, 200);
+    const trDraft = manifestTrRes.data.draft;
+    assert.strictEqual(trDraft.category, 'weapon');
+    assert.strictEqual(trDraft.slot, 'mainHand');
+    assert.ok(trDraft.damageDice, 'Weapon draft must include damageDice');
+    assert.ok(trDraft.attackBonus > 0, 'Weapon draft must include positive attackBonus');
+
+    const randomTrRes = await dm.action('treasure_action', {
+      subAction: 'random_floor_treasure',
+      floor: 4,
+    });
+    assert.strictEqual(randomTrRes.status, 200);
+    assert.ok(randomTrRes.data.draft.name, 'Random floor treasure must return a valid draft');
+
+    const addTrRes = await dm.action('treasure_action', {
+      subAction: 'add',
+      ...trDraft,
+    });
+    assert.strictEqual(addTrRes.status, 200);
+    const createdTrId = addTrRes.data.entry.id;
+
+    // Grant scaled treasure directly to heroCharId
+    const preInvLen = (await dm.get('/api/state')).data.characters[heroCharId].inventory.length;
+    const grantTrRes = await dm.action('treasure_action', {
+      subAction: 'grant_to_character',
+      id: createdTrId,
+      characterId: heroCharId,
+      floor: 3,
+    });
+    assert.strictEqual(grantTrRes.status, 200);
+    assert.strictEqual(grantTrRes.data.grantedCount, 1);
+    const postGrantHero = (await dm.get('/api/state')).data.characters[heroCharId];
+    assert.ok(postGrantHero.inventory.length > preInvLen, 'Granted treasure must be added to Adventurer inventory');
+
+    // Drop chest containing treasure into beatAId
+    const dropChestRes = await dm.action('treasure_action', {
+      subAction: 'drop_chest_to_beat',
+      id: createdTrId,
+      beatId: beatAId,
+      floor: 2,
+    });
+    assert.strictEqual(dropChestRes.status, 200);
+    assert.strictEqual(dropChestRes.data.chest.opened, false);
+    assert.strictEqual(dropChestRes.data.chest.itemName, trDraft.name);
+    assert.ok(
+      dropChestRes.data.beat.arena.chests.some((c: any) => c.id === dropChestRes.data.chest.id),
+      'Dropped chest must be persisted on beat arena chests',
+    );
+
+    // =========================================================================
+    // SUITE 36: DM Chests Forge — Weighted Pool, Spawn Tier Chest, Roll & Award, Re-seal & Remove
+    // =========================================================================
+    console.log('Running Suite 36: DM Chests Forge (Weighted Pool, Spawn, Award, Re-seal & Remove)...');
+    const updateTierRes = await dm.action('chest_catalog_action', {
+      subAction: 'update_tier',
+      tier: 'Rare',
+      baseGold: 120,
+      baseManaStones: 2,
+      minItems: 1,
+      maxItems: 2,
+      pool: [
+        {
+          itemName: 'Sunfire Chase Blade',
+          category: 'weapon',
+          tier: 'Rare',
+          dropChancePct: 25,
+          baseGold: 80,
+          baseManaStones: 1,
+          notes: '2d6+2 Radiant',
+        },
+        {
+          itemName: 'Rare Mana Elixir',
+          category: 'consumable',
+          tier: 'Rare',
+          dropChancePct: 100,
+          baseGold: 40,
+          baseManaStones: 1,
+          notes: 'Restores +30 HP',
+        },
+      ],
+    });
+    assert.strictEqual(updateTierRes.status, 200);
+    assert.strictEqual(updateTierRes.data.chestCatalog.Rare.pool[0].dropChancePct, 25);
+
+    // Spawn a Rare chest onto beatAId
+    const spawnTierChestRes = await dm.action('chest_catalog_action', {
+      subAction: 'spawn_tier_chest_to_beat',
+      tier: 'Rare',
+      beatId: beatAId,
+      floor: 2,
+    });
+    assert.strictEqual(spawnTierChestRes.status, 200);
+    const spawnedChestId = spawnTierChestRes.data.chest.id;
+    assert.strictEqual(spawnTierChestRes.data.chest.tier, 'Rare');
+    assert.strictEqual(spawnTierChestRes.data.chest.opened, false);
+
+    // Roll & Award a Rare chest directly to heroCharId
+    const heroBeforeAward = (await dm.get('/api/state')).data.characters[heroCharId];
+    const goldBeforeAward = Number(heroBeforeAward.currency?.gold || 0);
+    const invBeforeAward = heroBeforeAward.inventory.length;
+
+    const awardChestRes = await dm.action('chest_catalog_action', {
+      subAction: 'award_tier_chest',
+      tier: 'Rare',
+      characterId: heroCharId,
+      floor: 2,
+    });
+    assert.strictEqual(awardChestRes.status, 200);
+    assert.strictEqual(awardChestRes.data.awardedCount, 1);
+    assert.ok(awardChestRes.data.summary.goldGained > 0, 'Awarded chest summary must include goldGained');
+    const heroAfterAward = (await dm.get('/api/state')).data.characters[heroCharId];
+    assert.ok(Number(heroAfterAward.currency.gold) > goldBeforeAward, 'Awarded chest must credit gold');
+    assert.ok(heroAfterAward.inventory.length > invBeforeAward, 'Awarded chest must add rolled items to inventory');
+
+    // Re-seal and then remove the spawned chest from beatAId
+    const resealChestRes = await dm.action('chest_catalog_action', {
+      subAction: 'reseal_placed_chest',
+      beatId: beatAId,
+      chestId: spawnedChestId,
+    });
+    assert.strictEqual(resealChestRes.status, 200);
+    assert.strictEqual(resealChestRes.data.chest.opened, false);
+
+    const removeChestRes = await dm.action('chest_catalog_action', {
+      subAction: 'remove_placed_chest',
+      beatId: beatAId,
+      chestId: spawnedChestId,
+    });
+    assert.strictEqual(removeChestRes.status, 200);
+    assert.ok(!removeChestRes.data.beat.arena.chests.some((c: any) => c.id === spawnedChestId));
+
+    // =========================================================================
+    // SUITE 37: Special Dungeon Chests (Locked 3-Try Trap, Bloody, Mimic, Fate, Trapped & Co-op)
+    // =========================================================================
+    console.log('Running Suite 37: Special Dungeon Chests (Locked, Bloody, Mimic, Fate, Trapped & Co-op)...');
+
+    // 1. Mimic Chest: masked as 'standard' for players; transforms into live Tower Mimic when opened
+    const mimicSpawnRes = await dm.action('chest_catalog_action', {
+      subAction: 'spawn_tier_chest_to_beat',
+      tier: 'Rare',
+      kind: 'mimic',
+      beatId: beatAId,
+      floor: 2,
+    });
+    assert.strictEqual(mimicSpawnRes.status, 200);
+    const mimicChestId = mimicSpawnRes.data.chest.id;
+
+    const playerViewBeforeMimic = await heroPlayer.get('/api/state');
+    const playerBeatA = playerViewBeforeMimic.data.storyBeats.find((b: any) => b.id === beatAId);
+    const playerSeenMimic = playerBeatA.arena.chests.find((c: any) => c.id === mimicChestId);
+    assert.strictEqual(playerSeenMimic.kind, 'standard', 'Mimic chest must be masked as standard for non-DM players');
+
+    const triggerMimicRes = await heroPlayer.action('story_action', {
+      subAction: 'open_beat_chest',
+      beatId: beatAId,
+      chestId: mimicChestId,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(triggerMimicRes.status, 200);
+    assert.ok(triggerMimicRes.data.mimicAmbush, 'Opening mimic chest must return mimicAmbush');
+    assert.strictEqual(triggerMimicRes.data.mimicAmbush.monsterName, 'Tower Mimic');
+    assert.ok(
+      triggerMimicRes.data.beat.arena.tokens.some((t: any) => t.type === 'monster' && t.name === 'Tower Mimic'),
+      'Mimic ambush must spawn a live Tower Mimic token on the arena',
+    );
+
+    // 2. Locked Chest: 3 tries -> 3rd fail triggers trap + jams shut -> DM re-seals -> DC 1 unlocks
+    await dm.action('update_character', {
+      characterId: heroCharId,
+      updates: { hp: 30, maxHp: 30 },
+    });
+    const lockSpawnRes = await dm.action('chest_catalog_action', {
+      subAction: 'spawn_tier_chest_to_beat',
+      tier: 'Uncommon',
+      kind: 'locked',
+      lockStat: 'AGI',
+      lockDc: 99,
+      beatId: beatAId,
+      floor: 1,
+    });
+    assert.strictEqual(lockSpawnRes.status, 200);
+    const lockChestId = lockSpawnRes.data.chest.id;
+
+    // Initial tap without challengeAction asks client to open ChestChallengeModal
+    const lockPromptRes = await heroPlayer.action('story_action', {
+      subAction: 'open_beat_chest',
+      beatId: beatAId,
+      chestId: lockChestId,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(lockPromptRes.status, 200);
+    assert.ok(lockPromptRes.data.chestChallengeRequired, 'Locked chest must prompt challenge modal');
+
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const tryRes = await heroPlayer.action('story_action', {
+        subAction: 'open_beat_chest',
+        beatId: beatAId,
+        chestId: lockChestId,
+        characterId: heroCharId,
+        challengeAction: 'attempt_lock',
+      });
+      assert.strictEqual(tryRes.status, 200);
+      assert.strictEqual(tryRes.data.rollResult.passed, false);
+      if (attempt < 3) {
+        assert.strictEqual(tryRes.data.rollResult.jammed, false);
+      } else {
+        assert.strictEqual(tryRes.data.rollResult.jammed, true, '3rd failed lock attempt must jam the chest');
+        assert.ok(tryRes.data.rollResult.trapDmg > 0, '3rd failed lock attempt must trigger trap damage');
+      }
+    }
+
+    // Jammed chest rejects further attempts with 400
+    const jammedTapRes = await heroPlayer.action('story_action', {
+      subAction: 'open_beat_chest',
+      beatId: beatAId,
+      chestId: lockChestId,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(jammedTapRes.status, 400);
+
+    // DM re-seals and lowers DC to 1 so Adventurer unlocks it cleanly
+    await dm.action('chest_catalog_action', {
+      subAction: 'reseal_placed_chest',
+      beatId: beatAId,
+      chestId: lockChestId,
+    });
+    await dm.action('story_action', {
+      subAction: 'update_beat_chest',
+      beatId: beatAId,
+      chestId: lockChestId,
+      lockDc: 1,
+    });
+    const unlockPassRes = await heroPlayer.action('story_action', {
+      subAction: 'open_beat_chest',
+      beatId: beatAId,
+      chestId: lockChestId,
+      characterId: heroCharId,
+      challengeAction: 'attempt_lock',
+    });
+    assert.strictEqual(unlockPassRes.status, 200);
+    assert.strictEqual(unlockPassRes.data.rollResult.passed, true);
+    assert.ok(unlockPassRes.data.chestLootSummary, 'Successful unlock must award chest loot');
+
+    // 3. Bloody Chest: HP sacrifice upgrades Rare -> Epic
+    const bloodySpawnRes = await dm.action('chest_catalog_action', {
+      subAction: 'spawn_tier_chest_to_beat',
+      tier: 'Rare',
+      kind: 'bloody',
+      bloodHpCost: 5,
+      beatId: beatAId,
+      floor: 2,
+    });
+    assert.strictEqual(bloodySpawnRes.status, 200);
+    const bloodyOpenRes = await heroPlayer.action('story_action', {
+      subAction: 'open_beat_chest',
+      beatId: beatAId,
+      chestId: bloodySpawnRes.data.chest.id,
+      characterId: heroCharId,
+      challengeAction: 'sacrifice_hp',
+    });
+    assert.strictEqual(bloodyOpenRes.status, 200);
+    assert.strictEqual(bloodyOpenRes.data.chestLootSummary.tier, 'Epic', 'Bloody Rare chest must upgrade loot to Epic');
+
+    // 4. Fate Chest
+    const fateSpawnRes = await dm.action('chest_catalog_action', {
+      subAction: 'spawn_tier_chest_to_beat',
+      tier: 'Common',
+      kind: 'fate',
+      beatId: beatAId,
+      floor: 1,
+    });
+    const fateOpenRes = await heroPlayer.action('story_action', {
+      subAction: 'open_beat_chest',
+      beatId: beatAId,
+      chestId: fateSpawnRes.data.chest.id,
+      characterId: heroCharId,
+      challengeAction: 'roll_fate',
+    });
+    assert.strictEqual(fateOpenRes.status, 200);
+    assert.ok(fateOpenRes.data.chestLootSummary, 'Fate chest roll must resolve and award loot/gold');
+
+    // 5. Trapped Chest (force open -> triggers trap & awards loot)
+    const trappedSpawnRes = await dm.action('chest_catalog_action', {
+      subAction: 'spawn_tier_chest_to_beat',
+      tier: 'Uncommon',
+      kind: 'trapped',
+      trapEffect: 'burn',
+      beatId: beatAId,
+      floor: 1,
+    });
+    const trappedOpenRes = await heroPlayer.action('story_action', {
+      subAction: 'open_beat_chest',
+      beatId: beatAId,
+      chestId: trappedSpawnRes.data.chest.id,
+      characterId: heroCharId,
+      challengeAction: 'force_open_trapped',
+    });
+    assert.strictEqual(trappedOpenRes.status, 200);
+    assert.strictEqual(trappedOpenRes.data.trapTriggered, true);
+    assert.ok(trappedOpenRes.data.chestLootSummary);
+
+    // 6. Co-op Chest (2 Adventurers channel -> shares loot)
+    const coopSpawnRes = await dm.action('chest_catalog_action', {
+      subAction: 'spawn_tier_chest_to_beat',
+      tier: 'Rare',
+      kind: 'coop',
+      coopRequired: 2,
+      beatId: beatAId,
+      floor: 2,
+    });
+    const coopId = coopSpawnRes.data.chest.id;
+    const allChars = Object.values((await dm.get('/api/state')).data.characters) as any[];
+    const secondCharId = allChars.find((c) => c.id !== heroCharId)?.id || heroCharId;
+
+    const coop1Res = await heroPlayer.action('story_action', {
+      subAction: 'open_beat_chest',
+      beatId: beatAId,
+      chestId: coopId,
+      characterId: heroCharId,
+      challengeAction: 'channel_coop',
+    });
+    assert.strictEqual(coop1Res.status, 200);
+    assert.strictEqual(coop1Res.data.coopProgress.signed, 1);
+
+    if (secondCharId !== heroCharId) {
+      const coop2Res = await dm.action('story_action', {
+        subAction: 'open_beat_chest',
+        beatId: beatAId,
+        chestId: coopId,
+        characterId: secondCharId,
+        challengeAction: 'channel_coop',
+      });
+      assert.strictEqual(coop2Res.status, 200);
+      assert.ok(coop2Res.data.chestLootSummary, '2nd Adventurer channeling Co-op chest must unlock loot for both');
+    }
+
+    console.log('Running Suite 38: Rules & Deities Constellation Sponsor System...');
+    const heroBeforeLawsRes = await dm.get('/api/state');
+    const heroBaseDr = Number(heroBeforeLawsRes.data.characters[heroCharId].dr || 0);
+
+    // 1. Toggle Tower Laws (iron_bastion, blood_moon, mana_surge, blessed_spire) + Floor 1 Deity unlock
+    const lawsOnRes = await dm.action('update_mechanics', {
+      activeLaws: ['blood_moon', 'mana_surge', 'iron_bastion', 'blessed_spire'],
+      unlockDeitiesOnFloor1: true,
+    });
+    assert.strictEqual(lawsOnRes.status, 200);
+    assert.ok(lawsOnRes.data.mechanics.activeLaws.includes('iron_bastion'));
+    assert.strictEqual(lawsOnRes.data.mechanics.unlockDeitiesOnFloor1, true);
+
+    const heroWithBastionRes = await dm.get('/api/state');
+    assert.strictEqual(
+      Number(heroWithBastionRes.data.characters[heroCharId].dr || 0),
+      heroBaseDr + 2,
+      'Iron Bastion Tower Law must add +2 DR to Adventurers',
+    );
+
+    // 2. Add & Update a Constellation / Deity
+    const addDeityRes = await dm.action('deity_action', {
+      subAction: 'add_deity',
+      deity: {
+        name: 'Uriel of Crimson Flame',
+        title: 'Demon-like Judge of Fire',
+        domain: 'Fire & Retribution',
+        alignment: 'Chaotic Good',
+        icon: '🔥',
+        blessingName: 'Hellfire Judgment',
+        blessingDescription: 'Scorches foes with sacred fire.',
+        boonFormula: 'Heal 18 HP & 12 MP',
+        favorCost: 1,
+        miracleRangeSpaces: 6,
+        curseName: 'Ashen Brand',
+        curseEffect: 'Scorches oathbreakers.',
+      },
+    });
+    assert.strictEqual(addDeityRes.status, 200);
+    const createdDeity = (addDeityRes.data.deities as any[]).find((d) => d.name === 'Uriel of Crimson Flame');
+    assert.ok(createdDeity, 'Added deity should exist in state');
+
+    const updDeityRes = await dm.action('deity_action', {
+      subAction: 'update_deity',
+      deityId: createdDeity.id,
+      deity: { favorCost: 2, curseName: 'Crimson Brand' },
+    });
+    assert.strictEqual(updDeityRes.status, 200);
+    assert.strictEqual(updDeityRes.data.deity.favorCost, 2);
+    assert.strictEqual(updDeityRes.data.deity.curseName, 'Crimson Brand');
+
+    // 3. Constellation Whisper with Favor & Gold gift
+    const heroGoldBefore = Number(heroWithBastionRes.data.characters[heroCharId].currency?.gold || 0);
+    const heroFavorBefore = Number(heroWithBastionRes.data.characters[heroCharId].favor || 0);
+    const whisperRes = await dm.action('deity_action', {
+      subAction: 'constellation_message',
+      deityId: createdDeity.id,
+      characterId: heroCharId,
+      message: 'The Judge of Fire approves of your resolve!',
+      favorDelta: 3,
+      goldGift: 50,
+    });
+    assert.strictEqual(whisperRes.status, 200);
+    const afterWhisperState = await dm.get('/api/state');
+    assert.strictEqual(
+      Number(afterWhisperState.data.characters[heroCharId].currency?.gold || 0),
+      heroGoldBefore + 50,
+    );
+    assert.strictEqual(
+      Number(afterWhisperState.data.characters[heroCharId].favor || 0),
+      heroFavorBefore + 3,
+    );
+
+    // 4. Pledge & Invoke Miracle (Favor Tier scaling + Blessed Spire +1 Favor)
+    const pledgeRes = await heroPlayer.action('deity_action', {
+      subAction: 'pledge',
+      characterId: heroCharId,
+      deityId: createdDeity.id,
+    });
+    assert.strictEqual(pledgeRes.status, 200);
+    const favorBeforeMiracle = Number(pledgeRes.data.character.favor || 0);
+    const miracleRes = await heroPlayer.action('deity_action', {
+      subAction: 'invoke_miracle',
+      characterId: heroCharId,
+      deityId: createdDeity.id,
+    });
+    assert.strictEqual(miracleRes.status, 200);
+    assert.ok(miracleRes.data.favorTier?.label, 'invoke_miracle must return favorTier');
+    assert.strictEqual(
+      Number(miracleRes.data.character.favor),
+      favorBeforeMiracle - 2 + 1,
+      'Blessed Spire should refund +1 Favor on Miracle invocation',
+    );
+
+    // 5. Divine Edict + Inflict Wrath + Clear Edict & Laws
+    const edictRes = await dm.action('deity_action', {
+      subAction: 'set_divine_edict',
+      deityId: createdDeity.id,
+      mode: 'defense',
+    });
+    assert.strictEqual(edictRes.status, 200);
+    const afterEdictState = await dm.get('/api/state');
+    assert.strictEqual(afterEdictState.data.mechanics.activeDivineEdict?.bonusDr, 1);
+    assert.strictEqual(
+      Number(afterEdictState.data.characters[heroCharId].dr || 0),
+      heroBaseDr + 3,
+      'Iron Bastion (+2) + Defense Edict (+1) must stack to +3 DR',
+    );
+
+    const wrathRes = await dm.action('deity_action', {
+      subAction: 'inflict_wrath',
+      deityId: createdDeity.id,
+      targetType: 'character',
+      targetId: heroCharId,
+      effectKind: 'weaken',
+    });
+    assert.strictEqual(wrathRes.status, 200);
+    const afterWrathState = await dm.get('/api/state');
+    assert.ok(
+      (afterWrathState.data.characters[heroCharId].activeEffects || []).some((e: any) => e.kind === 'weaken'),
+      'Inflict Wrath must apply weaken activeEffect',
+    );
+
+    await dm.action('deity_action', { subAction: 'set_divine_edict', clear: true });
+    await dm.action('update_mechanics', { activeLaws: [] });
+
+    console.log('Running Suite 39: Invites Reassign & Session Chronicle MVP Studio...');
+    const invEmail = 'new_adventurer@tower.gg';
+    const invAddRes = await dm.action('dm_manage_invites', {
+      subAction: 'add',
+      email: invEmail,
+      characterId: '__new__',
+      characterName: 'Temp Recruit',
+      race: 'Elf',
+      className: 'Adventurer',
+    });
+    assert.strictEqual(invAddRes.status, 200);
+    assert.ok(invAddRes.data.playerAccounts[invEmail]);
+
+    const reassignRes = await dm.action('dm_manage_invites', {
+      subAction: 'reassign_character',
+      email: invEmail,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(reassignRes.status, 200);
+    assert.strictEqual(reassignRes.data.playerAccounts[invEmail].characterId, heroCharId);
+
+    const taggedNoteRes = await dm.action('chronicle_action', {
+      subAction: 'add_note',
+      text: 'Hero parried the final blow!',
+      tag: 'MVP Moment',
+    });
+    assert.strictEqual(taggedNoteRes.status, 200);
+    assert.ok(String(taggedNoteRes.data.entry.summary).includes('[MVP Moment]'));
+
+    const beforeMvpState = await dm.get('/api/state');
+    const heroBeforeMvp = beforeMvpState.data.characters[heroCharId];
+    const mvpRes = await dm.action('chronicle_action', {
+      subAction: 'award_mvp',
+      characterId: heroCharId,
+      xp: 50,
+      gold: 25,
+      favor: 2,
+      reason: 'Clutch boss parry',
+    });
+    assert.strictEqual(mvpRes.status, 200);
+    assert.ok(String(mvpRes.data.recap?.directorNotes || '').includes('Clutch boss parry'));
+    const afterMvpState = await dm.get('/api/state');
+    const heroAfterMvp = afterMvpState.data.characters[heroCharId];
+    assert.strictEqual(Number(heroAfterMvp.xp), Number(heroBeforeMvp.xp) + 50);
+    assert.strictEqual(Number(heroAfterMvp.currency.gold), Number(heroBeforeMvp.currency.gold) + 25);
+    assert.strictEqual(Number(heroAfterMvp.favor), Number(heroBeforeMvp.favor) + 2);
+
+    // Test live session_control 'update' preserves session status
+    const beforeSessUpdate = afterMvpState.data.session;
+    const sessUpdateRes = await dm.action('session_control', {
+      action: 'update',
+      title: 'Updated Tower Session',
+      pausedMessage: 'Back in 10 minutes!',
+    });
+    assert.strictEqual(sessUpdateRes.status, 200);
+    assert.strictEqual(sessUpdateRes.data.session.status, beforeSessUpdate.status);
+    assert.strictEqual(sessUpdateRes.data.session.title, 'Updated Tower Session');
+    assert.strictEqual(sessUpdateRes.data.session.pausedMessage, 'Back in 10 minutes!');
+
+    console.log('ALL 39 PRODUCTION TEST SUITES PASSED!');
   } finally {
     await app.close();
     fs.rmSync(tempDir, { recursive: true, force: true });

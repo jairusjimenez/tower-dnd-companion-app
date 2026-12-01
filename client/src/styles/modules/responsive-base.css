@@ -71,10 +71,10 @@
 
 @keyframes chestShakeAnim {
   0%, 100% { transform: translateY(0) rotate(0deg) scale(1); }
-  20% { transform: translateY(-4px) rotate(-6deg) scale(1.04); }
-  40% { transform: translateY(-6px) rotate(6deg) scale(1.07); }
-  60% { transform: translateY(-4px) rotate(-5deg) scale(1.08); }
-  80% { transform: translateY(-8px) rotate(4deg) scale(1.12); }
+  18% { transform: translateY(-4px) rotate(-7deg) scale(1.04); }
+  36% { transform: translateY(-7px) rotate(7deg) scale(1.08); }
+  54% { transform: translateY(-4px) rotate(-6deg) scale(1.09); }
+  72% { transform: translateY(-9px) rotate(5deg) scale(1.13); }
 }
 
 @keyframes chestRevealPopAnim {
@@ -82,12 +82,141 @@
   100% { opacity: 1; transform: scale(1) translateY(0); }
 }
 
+@keyframes chestSunburstSpin {
+  0% { transform: translate(-50%, -50%) rotate(0deg); }
+  100% { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+@keyframes chestFlashBurst {
+  0% { opacity: 0.92; transform: scale(0.35); }
+  100% { opacity: 0; transform: scale(2.2); }
+}
+
+@keyframes chestSparkFly {
+  0% { opacity: 1; transform: translate(0, 0) scale(1); }
+  100% { opacity: 0; transform: translate(var(--sx, 0px), var(--sy, -60px)) scale(0.2); }
+}
+
+@keyframes chestCardStaggerIn {
+  0% { opacity: 0; transform: translateY(14px) scale(0.94); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes chestHoloSweep {
+  0% { transform: translateX(-140%) skewX(-22deg); }
+  100% { transform: translateX(240%) skewX(-22deg); }
+}
+
+.chest-reveal-modal-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.chest-sunburst {
+  position: absolute;
+  top: 42%;
+  left: 50%;
+  width: 520px;
+  height: 520px;
+  pointer-events: none;
+  border-radius: 50%;
+  animation: chestSunburstSpin 18s linear infinite;
+  z-index: 0;
+}
+
+.chest-flash-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  animation: chestFlashBurst 0.55s ease-out forwards;
+}
+
+.chest-stage-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 148px;
+  height: 128px;
+  cursor: pointer;
+  z-index: 1;
+}
+
 .chest-anim-stage {
-  animation: chestShakeAnim 0.55s ease-in-out infinite;
+  animation: chestShakeAnim 0.48s ease-in-out infinite;
+}
+
+.chest-lid-group {
+  transform-origin: 40px 28px;
+  transition: transform 0.34s cubic-bezier(0.2, 1.4, 0.3, 1);
+}
+
+.chest-lid-group.is-open {
+  transform: translateY(-13px) rotate(-18deg);
+}
+
+.chest-spark {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  pointer-events: none;
+  animation: chestSparkFly 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .chest-reveal-pop {
+  position: relative;
+  z-index: 1;
   animation: chestRevealPopAnim 0.35s ease-out forwards;
+}
+
+.chest-currency-box {
+  padding: 10px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.chest-loot-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  opacity: 0;
+  animation: chestCardStaggerIn 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.chest-loot-card.is-holo::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  pointer-events: none;
+  animation: chestHoloSweep 1.35s ease-in-out 0.25s 1 forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chest-sunburst,
+  .chest-anim-stage,
+  .chest-flash-overlay,
+  .chest-spark,
+  .chest-loot-card,
+  .chest-loot-card.is-holo::after {
+    animation: none !important;
+    opacity: 1 !important;
+  }
 }
 
 .tag-copper {

@@ -14,6 +14,7 @@ import type {
   MonsterAttackArea,
   MonsterSkill,
   PassiveTier,
+  TowerLawId,
   TreasureEntry,
   UnitEffectKind,
   UnitEffectSpec,
@@ -253,6 +254,61 @@ export function getItemCategoryTagClass(category: string): string {
   if (clean === 'consumable') return 'tag-green';
   if (clean === 'material') return 'tag-copper';
   return 'tag-cyan';
+}
+
+export const ITEM_TIER_META: Record<
+  ChestTier,
+  { label: string; color: string; glow: string; cssKey: string }
+> = {
+  Common: { label: 'Common', color: '#94a3b8', glow: 'rgba(148, 163, 184, 0.25)', cssKey: 'common' },
+  Uncommon: { label: 'Uncommon', color: '#34d399', glow: 'rgba(52, 211, 153, 0.34)', cssKey: 'uncommon' },
+  Rare: { label: 'Rare', color: '#38bdf8', glow: 'rgba(56, 189, 248, 0.38)', cssKey: 'rare' },
+  Epic: { label: 'Epic', color: '#c084fc', glow: 'rgba(192, 132, 252, 0.42)', cssKey: 'epic' },
+  Legendary: { label: 'Legendary', color: '#fbbf24', glow: 'rgba(251, 191, 36, 0.46)', cssKey: 'legendary' },
+  Mythic: { label: 'Mythic', color: '#fb7185', glow: 'rgba(251, 113, 133, 0.52)', cssKey: 'mythic' },
+};
+
+export function extractEnchantLevel(item?: { name?: string; enchantLevel?: number } | string | null): number {
+  if (!item || typeof item === 'string') {
+    const m = typeof item === 'string' ? item.match(/\+(\d+)\b/) : null;
+    return m ? Number(m[1]) : 0;
+  }
+  if (typeof item.enchantLevel === 'number' && item.enchantLevel > 0) return item.enchantLevel;
+  const m = String(item.name || '').match(/\+(\d+)\b/);
+  return m ? Number(m[1]) : 0;
+}
+
+export function resolveItemDisplayTier(
+  item?: {
+    name?: string;
+    tier?: ChestTier;
+    category?: string;
+    type?: string;
+    attackBonus?: number;
+    acBonus?: number;
+    drBonus?: number;
+    enchantLevel?: number;
+  } | string | null,
+): ChestTier {
+  if (!item) return 'Common';
+  if (typeof item === 'object' && item.tier && ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Mythic'].includes(item.tier)) {
+    return item.tier;
+  }
+  const name = (typeof item === 'string' ? item : item.name || '').toLowerCase();
+  const enchant = extractEnchantLevel(item);
+  if (enchant >= 3 || /mythic|sovereign|celestial|abyssal/.test(name)) return 'Mythic';
+  if (enchant === 2 || /dragonbone|legendary|monarch/.test(name)) return 'Legendary';
+  if (/epic|obsidian|void|chitin|arcane/.test(name)) return 'Epic';
+  if (enchant === 1 || /mithril|runic|rare|greater|shinsu|mana crystal/.test(name)) return 'Rare';
+  if (/tower-forged|reinforced|hardened|crimson|iron ore|sigil|pouch|uncommon|elixir|tonic/.test(name)) return 'Uncommon';
+  if (typeof item === 'object') {
+    const score = Number(item.attackBonus || 0) + Number(item.acBonus || 0) + Number(item.drBonus || 0);
+    if (score >= 8) return 'Legendary';
+    if (score >= 5) return 'Epic';
+    if (score >= 3) return 'Rare';
+    if (score >= 2 || item.category === 'relic' || item.category === 'skill_book') return 'Uncommon';
+  }
+  return 'Common';
 }
 
 export function getItemTierTagClass(tier?: string): string {
@@ -1202,6 +1258,35 @@ export function scaleTreasureForFloor(
 
 export const CHEST_TIERS: ChestTier[] = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Mythic'];
 
+export const CHEST_KINDS: import('./types').ChestKind[] = [
+  'standard',
+  'locked',
+  'bloody',
+  'mimic',
+  'fate',
+  'trapped',
+  'coop',
+];
+
+export const CHEST_KIND_META: Record<
+  import('./types').ChestKind,
+  { label: string; icon: string; badgeClass: string; summary: string }
+> = {
+  standard: { label: 'Standard', icon: '📦', badgeClass: 'tag-outline', summary: 'Opens immediately for loot.' },
+  locked: { label: 'Locked', icon: '🔒', badgeClass: 'tag-gold', summary: 'Stat check within 3 tries; 3rd fail triggers a trap and jams shut.' },
+  bloody: { label: 'Bloody', icon: '🩸', badgeClass: 'tag-crimson', summary: 'Sacrifice HP or MP for +1 Tier upgraded loot.' },
+  mimic: { label: 'Mimic', icon: '🦷', badgeClass: 'tag-crimson', summary: 'Disguised as treasure—ambushes Adventurers as a Tower Mimic!' },
+  fate: { label: 'Fate', icon: '🎲', badgeClass: 'tag-purple', summary: 'LUCK roll: Win = +1 Tier & 1.5× Gold; Lose = Half Gold.' },
+  trapped: { label: 'Trapped', icon: '☠️', badgeClass: 'tag-green', summary: 'Disarm trap for +25% Gold, or pry open and suffer the curse.' },
+  coop: { label: 'Co-op', icon: '🤝', badgeClass: 'tag-cyan', summary: '2 Adventurers must channel together to share full rewards.' },
+};
+
+export function upgradeChestTier(tier: ChestTier): ChestTier {
+  const idx = CHEST_TIERS.indexOf(tier);
+  if (idx < 0) return 'Uncommon';
+  return CHEST_TIERS[Math.min(CHEST_TIERS.length - 1, idx + 1)];
+}
+
 export const CHEST_TIER_LOOT_TABLES: Record<
   ChestTier,
   { minItems: number; maxItems: number; baseGold: number; baseManaStones: number; pool: BestiaryLootDrop[] }
@@ -1299,7 +1384,16 @@ export function rollChestLoot(
   const poolCopy = [...(cfg.pool || [])];
   const items: BestiaryLootDrop[] = [];
   for (let i = 0; i < count && poolCopy.length > 0; i++) {
-    const idx = Math.floor(rand01() * poolCopy.length);
+    const totalWeight = poolCopy.reduce((sum, entry) => sum + Math.max(1, Number(entry.dropChancePct ?? 100)), 0);
+    let roll = rand01() * totalWeight;
+    let idx = poolCopy.length - 1;
+    for (let j = 0; j < poolCopy.length; j++) {
+      roll -= Math.max(1, Number(poolCopy[j].dropChancePct ?? 100));
+      if (roll <= 0) {
+        idx = j;
+        break;
+      }
+    }
     const picked = poolCopy.splice(idx, 1)[0];
     items.push({ ...picked, tier: picked.tier || tier });
   }
@@ -1403,4 +1497,264 @@ export function clampCombatMaxRounds(raw: unknown): number {
   const n = Number(raw);
   if (!Number.isFinite(n) || n <= 0) return DEFAULT_COMBAT_MAX_ROUNDS;
   return Math.max(1, Math.min(100, Math.round(n)));
+}
+
+export const TOWER_LAWS: readonly TowerLawId[] = [
+  'blood_moon',
+  'mana_surge',
+  'mana_drought',
+  'glass_cannon',
+  'iron_bastion',
+  'blessed_spire',
+] as const;
+
+export const TOWER_LAW_META: Record<
+  TowerLawId,
+  { label: string; icon: string; badgeClass: string; summary: string }
+> = {
+  blood_moon: {
+    label: 'Blood Moon',
+    icon: '🩸',
+    badgeClass: 'tag-crimson',
+    summary: '+0.5× Crit Multiplier on all critical hits',
+  },
+  mana_surge: {
+    label: 'Mana Surge',
+    icon: '⚡',
+    badgeClass: 'tag-cyan',
+    summary: 'Spell MP costs halved (min 1 MP)',
+  },
+  mana_drought: {
+    label: 'Mana Drought',
+    icon: '🚫',
+    badgeClass: 'tag-crimson',
+    summary: 'Spell MP costs doubled',
+  },
+  glass_cannon: {
+    label: 'Glass Cannon',
+    icon: '⚔️',
+    badgeClass: 'tag-gold',
+    summary: '+30% combat damage dealt',
+  },
+  iron_bastion: {
+    label: 'Iron Bastion',
+    icon: '🛡️',
+    badgeClass: 'tag-emerald',
+    summary: '+2 DR to all Adventurers & Monsters',
+  },
+  blessed_spire: {
+    label: 'Blessed Spire',
+    icon: '✨',
+    badgeClass: 'tag-gold',
+    summary: '+1 Favor refunded whenever a Miracle is invoked',
+  },
+};
+
+export const RULESET_PRESETS = [
+  {
+    id: 'tower_system',
+    label: 'Tower System',
+    presetName: 'Tower System (Manhwa Ascent)',
+    combatMode: 'reactive' as const,
+    statFormula: 'floor((STAT - 10) / 2)',
+    hitFormula: '1d20 + STAT_MOD + BONUS',
+    damageFormula: 'max(1, (RAW_DMG + STAT_MOD - TARGET_DR) * CRIT_MULT)',
+    critMultiplier: 2,
+    critThreshold: 20,
+    resourceName: 'Mana (MP)',
+    showExactMonsterHpToPlayers: true,
+    reactionRule: 'Counter, Parry, or Reaction Spell when attacked',
+    distanceUnit: 'Spaces (5ft)',
+    summary: 'Reactive Counter-Combat, 2× Crits on Nat 20, visible Monster HP.',
+  },
+  {
+    id: 'classic_5e',
+    label: 'Classic 5e',
+    presetName: 'Classic 5e Tactical',
+    combatMode: 'turn_based' as const,
+    statFormula: 'floor((STAT - 10) / 2)',
+    hitFormula: '1d20 + STAT_MOD + BONUS',
+    damageFormula: 'max(1, (RAW_DMG + STAT_MOD - TARGET_DR) * CRIT_MULT)',
+    critMultiplier: 2,
+    critThreshold: 20,
+    resourceName: 'Spell Slots / MP',
+    showExactMonsterHpToPlayers: true,
+    reactionRule: 'Turn-based initiative with standard opportunity strikes',
+    distanceUnit: 'Feet (5ft/sq)',
+    summary: 'Turn-Based Initiative, 2× Crits on Nat 20, classic tabletop pacing.',
+  },
+  {
+    id: 'gritty_hardcore',
+    label: 'Gritty Hardcore',
+    presetName: 'Gritty Tower Hardcore',
+    combatMode: 'reactive' as const,
+    statFormula: 'floor((STAT - 10) / 2)',
+    hitFormula: '1d20 + STAT_MOD + BONUS',
+    damageFormula: 'max(1, (RAW_DMG + STAT_MOD - TARGET_DR) * CRIT_MULT)',
+    critMultiplier: 2.5,
+    critThreshold: 19,
+    resourceName: 'Aether (MP)',
+    showExactMonsterHpToPlayers: false,
+    reactionRule: 'High-stakes Reactive clashes; HP values hidden',
+    distanceUnit: 'Spaces (5ft)',
+    summary: 'Reactive Combat, Crits on 19–20 (2.5×), Monster exact HP hidden.',
+  },
+] as const;
+
+export const FAVOR_TIERS = [
+  { id: 'acolyte' as const, label: 'Acolyte', minFavor: 0, multiplier: 1.0, badgeClass: 'tag-outline' },
+  { id: 'devotee' as const, label: 'Devotee', minFavor: 3, multiplier: 1.25, badgeClass: 'tag-cyan' },
+  { id: 'champion' as const, label: 'Champion', minFavor: 6, multiplier: 1.5, badgeClass: 'tag-purple' },
+  { id: 'avatar' as const, label: 'Avatar', minFavor: 10, multiplier: 2.0, badgeClass: 'tag-gold' },
+];
+
+export function getFavorTier(favor: number): (typeof FAVOR_TIERS)[number] {
+  const val = Math.max(0, Number(favor || 0));
+  for (let i = FAVOR_TIERS.length - 1; i >= 0; i--) {
+    if (val >= FAVOR_TIERS[i].minFavor) return FAVOR_TIERS[i];
+  }
+  return FAVOR_TIERS[0];
+}
+
+export function computeEffectiveSpellMpCost(
+  rawCost: number,
+  mpDiscount: number,
+  activeLaws?: TowerLawId[],
+): number {
+  if (rawCost <= 0) return 0;
+  let cost = Math.max(1, rawCost - mpDiscount);
+  if (activeLaws?.includes('mana_surge')) {
+    cost = Math.max(1, Math.floor(cost / 2));
+  }
+  if (activeLaws?.includes('mana_drought')) {
+    cost = Math.max(1, cost * 2);
+  }
+  return cost;
+}
+
+export const DEITY_FORGE_TEMPLATES = [
+  {
+    name: 'Demon-like Judge of Fire',
+    title: 'Uriel, Archangel of Crimson Flame',
+    domain: 'Fire & Retribution',
+    alignment: 'Chaotic Good',
+    tenets: 'Never abandon a comrade in battle; burn hypocrisy without hesitation.',
+    blessingName: 'Hellfire Judgment',
+    blessingDescription: 'Calls down sacred crimson flames that scorch foes and rally allies.',
+    boonFormula: '+10 Fire Damage',
+    miracleRangeSpaces: 6,
+    favorCost: 1,
+    curseName: 'Ashen Brand',
+    curseEffect: 'Ignites Oathbreakers with searing burn.',
+    icon: '🔥',
+  },
+  {
+    name: 'Secretive Plotter',
+    title: 'Watcher Beyond the Outer Veil',
+    domain: 'Shadow & Fate',
+    alignment: 'True Neutral',
+    tenets: 'Seek hidden truths; never reveal your final trump card.',
+    blessingName: 'Veil of the Outer God',
+    blessingDescription: 'Wraps the faithful in shadowy foresight that punishes careless foes.',
+    boonFormula: '+12 Shadow Damage',
+    miracleRangeSpaces: 8,
+    favorCost: 2,
+    curseName: 'Gaze of Probability',
+    curseEffect: 'Crushes arrogance with weakening dread.',
+    icon: '👁️',
+  },
+  {
+    name: 'Prisoner of the Golden Headband',
+    title: 'Great Sage, Heaven’s Equal',
+    domain: 'Martial & Trickery',
+    alignment: 'Chaotic Neutral',
+    tenets: 'Defy tyrants; test your mettle against the strongest foe in sight.',
+    blessingName: 'Ruyi Sky-Splitter',
+    blessingDescription: 'Infuses a strike with mountain-shattering golden force.',
+    boonFormula: '+11 Force Damage',
+    miracleRangeSpaces: 5,
+    favorCost: 1,
+    curseName: 'Tightening Circlet',
+    curseEffect: 'Shatters enemy guard and armor.',
+    icon: '🐒',
+  },
+  {
+    name: 'Queen of the Darkest Spring',
+    title: 'Persephone of the Underworld',
+    domain: 'Death & Rebirth',
+    alignment: 'Lawful Neutral',
+    tenets: 'Honor the cycle of souls; aid those who walk the brink of death.',
+    blessingName: 'Pomegranate Bloom',
+    blessingDescription: 'Restores vitality and mana from the quiet wellspring of the underworld.',
+    boonFormula: 'Heal 18 HP & 12 MP',
+    miracleRangeSpaces: 6,
+    favorCost: 1,
+    curseName: 'Withering Frost',
+    curseEffect: 'Drains strength from the defiant.',
+    icon: '🥀',
+  },
+  {
+    name: 'Solarix, Keeper of Dawn',
+    title: 'Sovereign of First Light',
+    domain: 'Sun & Justice',
+    alignment: 'Lawful Good',
+    tenets: 'Shield the weak; speak truth even in the darkest floor.',
+    blessingName: 'Solar Aegis',
+    blessingDescription: 'Grants a radiant ward of temporary HP against incoming blows.',
+    boonFormula: '+10 Temp HP',
+    miracleRangeSpaces: 6,
+    favorCost: 1,
+    curseName: 'Blinding Corona',
+    curseEffect: 'Strips away armor and illusions.',
+    icon: '☀️',
+  },
+  {
+    name: 'Abyssal Black Flame Dragon',
+    title: 'Calamity of the Sealed Sky',
+    domain: 'Destruction & Chaos',
+    alignment: 'Chaotic Evil',
+    tenets: 'Embrace overwhelming power; crush obstacles with black flame.',
+    blessingName: 'Black Flame Breath',
+    blessingDescription: 'Unleashes corrosive abyssal fire across the battlefield.',
+    boonFormula: '+14 Abyssal Damage',
+    miracleRangeSpaces: 7,
+    favorCost: 2,
+    curseName: 'Dragon’s Malediction',
+    curseEffect: 'Scorches flesh with lingering black flame.',
+    icon: '🐉',
+  },
+  {
+    name: 'Aurelia, Weaver of Silver',
+    title: 'Matron of Starlit Threads',
+    domain: 'Arcana & Stars',
+    alignment: 'Neutral Good',
+    tenets: 'Preserve ancient lore; weave harmony between steel and spell.',
+    blessingName: 'Starlight Mend',
+    blessingDescription: 'Mends wounds and replenishes mana with celestial silk.',
+    boonFormula: 'Heal 18 HP & 12 MP',
+    miracleRangeSpaces: 6,
+    favorCost: 1,
+    curseName: 'Severed Thread',
+    curseEffect: 'Weakens attacks and unravels resolve.',
+    icon: '🌌',
+  },
+  {
+    name: 'Valkyrie of the Iron Spire',
+    title: 'Oathkeeper of the 100th Floor',
+    domain: 'War & Valor',
+    alignment: 'Lawful Neutral',
+    tenets: 'Stand your ground; retreat only to strike harder.',
+    blessingName: 'Valkyrie Bulwark',
+    blessingDescription: 'Hardens resolve with temporary HP and divine vigor.',
+    boonFormula: '+10 Temp HP',
+    miracleRangeSpaces: 5,
+    favorCost: 1,
+    curseName: 'Broken Oath',
+    curseEffect: 'Cracks enemy armor plating.',
+    icon: '⚔️',
+  },
+] as const;
+
+export function generateRandomDeityTemplate() {
+  return DEITY_FORGE_TEMPLATES[Math.floor(Math.random() * DEITY_FORGE_TEMPLATES.length)];
 }

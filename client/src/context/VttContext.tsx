@@ -123,6 +123,10 @@ interface VttContextValue {
   setPendingConsumableUse: (req: { characterId: string; item: InventoryItem } | null) => void;
   attackRollRequest: AttackRollRequest | null;
   requestAttackRoll: (req: Omit<AttackRollRequest, 'onComplete'>) => Promise<AttackRollOutcome | null>;
+  combatClashOpen: boolean;
+  setCombatClashOpen: (v: boolean) => void;
+  arenaFxBusy: boolean;
+  setArenaFxBusy: (v: boolean) => void;
   gachaModalOpen: boolean;
   setGachaModalOpen: (v: boolean) => void;
   gachaSpinData: Record<string, unknown> | null;
@@ -131,6 +135,8 @@ interface VttContextValue {
   setDefeatedMonster: (d: MonsterDefeatSummary | null) => void;
   chestReveal: ChestLootSummary | null;
   setChestReveal: (c: ChestLootSummary | null) => void;
+  activeChestChallenge: { beatId: string; chestId: string } | null;
+  setActiveChestChallenge: (c: { beatId: string; chestId: string } | null) => void;
   activePromptModal: { beatId: string; promptId: string } | null;
   setActivePromptModal: (m: { beatId: string; promptId: string } | null) => void;
   activeNpcDialogue: NpcDialogueState | null;
@@ -174,6 +180,8 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
   const [tradeItemId, setTradeItemId] = useState<string | null>(null);
   const [pendingConsumableUse, setPendingConsumableUse] = useState<{ characterId: string; item: InventoryItem } | null>(null);
   const [attackRollRequest, setAttackRollRequest] = useState<AttackRollRequest | null>(null);
+  const [combatClashOpen, setCombatClashOpen] = useState(false);
+  const [arenaFxBusy, setArenaFxBusy] = useState(false);
   const [gachaModalOpen, setGachaModalOpen] = useState(false);
   const [gachaSpinData, setGachaSpinData] = useState<Record<string, unknown> | null>(null);
   const [defeatQueue, setDefeatQueue] = useState<MonsterDefeatSummary[]>([]);
@@ -189,6 +197,7 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
   const [chestReveal, setChestReveal] = useState<ChestLootSummary | null>(null);
+  const [activeChestChallenge, setActiveChestChallenge] = useState<{ beatId: string; chestId: string } | null>(null);
   const [activePromptModal, setActivePromptModal] = useState<{ beatId: string; promptId: string } | null>(null);
   const [activeNpcDialogue, setActiveNpcDialogue] = useState<NpcDialogueState | null>(null);
   const [activeObserveResult, setActiveObserveResult] = useState<ObserveResultState | null>(null);
@@ -342,6 +351,8 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
           defeatSummaries?: MonsterDefeatSummary[];
           damageOutcome?: { defeatSummary?: MonsterDefeatSummary | null };
           chestLootSummary?: ChestLootSummary | null;
+          chestChallengeRequired?: { beatId: string; chestId: string } | null;
+          mimicAmbush?: unknown;
           roll?: RollLogEntry | null;
           beat?: { prompts?: Array<{ triggeredStatCheckResults?: Array<{ characterId: string; characterName: string; statKey: string; statMod: number; floorBonus: number; roll: number; total: number; dc: number; passed: boolean; rewardSummary?: string }> }> };
         } | undefined;
@@ -351,7 +362,21 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
           const summary = anyRes?.defeatSummary || anyRes?.damageOutcome?.defeatSummary || null;
           if (summary) presentDefeatSummary(summary);
         }
-        if (anyRes?.chestLootSummary) setChestReveal(anyRes.chestLootSummary);
+        if (anyRes?.chestLootSummary) {
+          setActiveChestChallenge(null);
+          setChestReveal(anyRes.chestLootSummary);
+        }
+        if (anyRes?.chestChallengeRequired) {
+          setActiveChestChallenge(anyRes.chestChallengeRequired);
+        }
+        if (anyRes?.mimicAmbush) {
+          setActiveChestChallenge(null);
+          pushLocalToast({
+            title: '🦷 MIMIC AMBUSH!',
+            message: 'The treasure chest sprouted fangs and turned into a Tower Mimic!',
+            category: 'combat',
+          });
+        }
         if (anyRes?.roll) {
           seenRollIdRef.current = anyRes.roll.id;
           if (!activeBeatIdRef.current) {
@@ -486,6 +511,7 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
     setActiveObserveResult(null);
     setDiceRollModal(null);
     setChestReveal(null);
+    setActiveChestChallenge(null);
     setTradeItemId(null);
     setActiveBeatMapId(null);
     setDefeatQueue([]);
@@ -519,6 +545,12 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
       }
     }
   }, [state, session?.role, attackRollRequest, activeNpcDialogue, activePromptModal]);
+
+  useEffect(() => {
+    if (!arenaFxBusy || attackRollRequest || combatClashOpen || diceRollModal) return;
+    const timer = window.setTimeout(() => setArenaFxBusy(false), 2200);
+    return () => window.clearTimeout(timer);
+  }, [arenaFxBusy, attackRollRequest, combatClashOpen, diceRollModal]);
 
   return (
     <VttContext.Provider
@@ -555,6 +587,10 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
         setPendingConsumableUse,
         attackRollRequest,
         requestAttackRoll,
+        combatClashOpen,
+        setCombatClashOpen,
+        arenaFxBusy,
+        setArenaFxBusy,
         gachaModalOpen,
         setGachaModalOpen,
         gachaSpinData,
@@ -563,6 +599,8 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
         setDefeatedMonster,
         chestReveal,
         setChestReveal,
+        activeChestChallenge,
+        setActiveChestChallenge,
         activePromptModal,
         setActivePromptModal,
         activeNpcDialogue,

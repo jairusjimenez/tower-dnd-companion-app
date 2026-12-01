@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { TOWER_LAW_META } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 import { PlayerInventoryTab } from './PlayerInventoryTab';
 import { PlayerSettlementTab } from './PlayerSettlementTab';
@@ -122,6 +123,26 @@ export function PlayerView() {
           )}
         </div>
       </header>
+
+      {((state.mechanics?.activeLaws || []).length > 0 || state.mechanics?.activeDivineEdict) && (
+        <div className="player-laws-strip">
+          <span className="small muted" style={{ fontWeight: 700 }}>Tower Laws:</span>
+          {(state.mechanics?.activeLaws || []).map((lawId) => {
+            const meta = TOWER_LAW_META[lawId];
+            if (!meta) return null;
+            return (
+              <span key={lawId} className={`tag ${meta.badgeClass}`} title={meta.summary}>
+                {meta.icon} {meta.label}
+              </span>
+            );
+          })}
+          {state.mechanics?.activeDivineEdict && (
+            <span className="tag tag-gold" title={state.mechanics.activeDivineEdict.summary}>
+              ⚡ {state.mechanics.activeDivineEdict.deityName}: {state.mechanics.activeDivineEdict.summary}
+            </span>
+          )}
+        </div>
+      )}
 
       {!isLive && (
         <div id="p-session-stopped-banner" className="alert-banner warning phero-alert">

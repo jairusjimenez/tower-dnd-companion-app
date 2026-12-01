@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import React, { useState } from 'react';
 import {
   computeCharacterMoveSpaces,
   computePassiveModifiers,
@@ -10,8 +10,23 @@ import {
 } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 import { SegmentedBar } from '../common/SegmentedBar';
+import {
+  COMBAT_STAT_THEMES,
+  CombatStatSvg,
+  PassiveSigilSvg,
+  StatSigilSvg,
+  getPassiveTierTheme,
+  getStatTheme,
+} from '../common/StatIcons';
+import { StatInspectorModal, type InspectedStatTarget } from '../modals/StatInspectorModal';
 
 type StatsSubTab = 'attributes' | 'passives' | 'history';
+
+type InspectKey =
+  | { kind: 'attribute'; key: string }
+  | { kind: 'combat'; key: 'AC' | 'DR' | 'MOVE' }
+  | { kind: 'passive'; id: string }
+  | null;
 
 const STAT_HINT_COPY: Record<string, { title: string; summary: string }> = {
   STR: {
@@ -36,7 +51,7 @@ const STAT_HINT_COPY: Record<string, { title: string; summary: string }> = {
   },
   LUCK: {
     title: 'Luck (LUCK)',
-    summary: 'Influences fortune checks, critical edge, and rare encounter or loot rolls.',
+    summary: 'Influences fortune checks, critical edge, Spell Resonance rolls, and rare encounter or loot rolls.',
   },
 };
 
@@ -79,8 +94,7 @@ export function PlayerStatsTab({
 
   const [subTab, setSubTab] = useState<StatsSubTab>('attributes');
   const [showFormula, setShowFormula] = useState(false);
-  const [expandedStatKey, setExpandedStatKey] = useState<string | null>(null);
-  const [expandedCombatStat, setExpandedCombatStat] = useState<'AC' | 'DR' | 'MOVE' | null>(null);
+  const [inspectKey, setInspectKey] = useState<InspectKey>(null);
 
   if (!state) return null;
 
@@ -196,13 +210,13 @@ export function PlayerStatsTab({
     ...(state.systemMessages || []).slice(0, 8).map((m) => ({
       id: m.id,
       ts: m.timestamp,
-      kind: 'sys',
+      kind: 'sys' as const,
       text: `[${m.title}] ${m.message}`,
     })),
     ...(state.combatLog || []).slice(0, 10).map((c) => ({
       id: c.id,
       ts: c.timestamp,
-      kind: 'combat',
+      kind: 'combat' as const,
       text: c.summary,
     })),
   ]
@@ -222,14 +236,100 @@ export function PlayerStatsTab({
     }
   };
 
+  const handleRollStatCheck = async (statKey: string, mod: number) => {
+    const floorNum = Math.max(1, Number(ch.currentFloor || state.map?.currentFloor || 1));
+    const dc = 10 + Math.floor(floorNum * 1.2);
+    const res = await sendAction<{ roll?: RollLogEntry }>('roll_dice', {
+      count: 1,
+      sides: 20,
+      modifier: mod,
+      dc,
+      label: `${statKey} Check (DC ${dc})`,
+      rollerName: ch.name,
+    });
+    if (res?.roll) {
+      pushLocalToast({
+        title: `${statKey} CHECK`,
+        message: `Rolled ${res.roll.total} vs DC ${dc} (${res.roll.passed ? 'SUCCESS' : 'FAILED'})`,
+        category: res.roll.passed ? 'loot' : 'warning',
+      });
+    }
+  };
+
+  const handleAdjustStat = (statKey: string, delta: 1 | -1) => {
+    void sendAction('allocate_stat', { characterId: ch.id, statKey, amount: delta });
+  };
+
+  let inspectedTarget: InspectedStatTarget | null = null;
+  if (inspectKey?.kind === 'combat') {
+    const k = inspectKey.key;
+    inspectedTarget = {
+      kind: 'combat',
+      stat: k,
+      title: COMBAT_BENTO_HINTS[k].title,
+      valueText: k === 'AC' ? `${ch.ac} AC` : k === 'DR' ? `${ch.dr} DR` : `${moveInfo.total} Spaces`,
+      summary: COMBAT_BENTO_HINTS[k].summary,
+      breakdown:
+        k === 'MOVE'
+          ? `Base ${moveInfo.base} + AGI +${moveInfo.agiBonus} + ${partyFloor}F +${moveInfo.floorBonus}${pMods.bonusSpeedSpaces > 0 ? ` + Passives +${pMods.bonusSpeedSpaces}` : ''} = ${moveInfo.total} Spaces`
+          : null,
+    };
+  } else if (inspectKey?.kind === 'attribute') {
+    const stDef = (state.mechanics?.stats || []).find((s) => s.key === inspectKey.key);
+    if (stDef) {
+      const score = Number(ch.stats?.[stDef.key] ?? stDef.defaultValue ?? 10);
+      const mod = computeStatModifier(score, state.mechanics, ch);
+      const statMilestones = milestones
+        .filter((m) => m.statKey === stDef.key)
+        .sort((a, b) => Number(a.threshold || 0) - Number(b.threshold || 0));
+      const hintMeta = STAT_HINT_COPY[stDef.key] || {
+        title: `${stDef.name || stDef.key} (${stDef.key})`,
+        summary: `Governs ${stDef.name || stDef.key} checks and scaling formulas.`,
+      };
+      const derivedNote =
+        stDef.key === 'VIT'
+          ? `Currently grants +${score * 2} Max HP from VIT.`
+          : stDef.key === 'INT'
+            ? `Currently grants +${score} Max MP from INT.`
+            : stDef.key === 'AGI'
+              ? `Currently grants +${moveInfo.agiBonus} Move Space${moveInfo.agiBonus === 1 ? '' : 's'} from AGI.`
+              : null;
+      inspectedTarget = {
+        kind: 'attribute',
+        statKey: stDef.key,
+        title: hintMeta.title,
+        summary: hintMeta.summary,
+        score,
+        mod,
+        derivedNote,
+        milestones: statMilestones,
+        canAllocate: !isBuildLocked && unspentPts > 0,
+        canRefund: !isBuildLocked && !(Boolean(ch.statsConfirmed) && unspentPts === 0) && score > 1,
+      };
+    }
+  } else if (inspectKey?.kind === 'passive') {
+    const p = ownedPassives.find((x) => x.id === inspectKey.id);
+    if (p) {
+      inspectedTarget = {
+        kind: 'passive',
+        id: p.id,
+        name: p.name,
+        tier: p.tier || 'Normal',
+        description: p.description || 'Tower Passive Resonance.',
+        stacks: Number(p.stacks || 1),
+        multiplierPct: Number(p.multiplierPct || 100),
+      };
+    }
+  }
+
   const hpPct = Math.max(0, Math.min(100, (ch.hp / (ch.maxHp || 1)) * 100));
   const mpPct = ch.maxMp ? Math.max(0, Math.min(100, (ch.mp / ch.maxMp) * 100)) : 0;
   const xpPct = Math.max(0, Math.min(100, ((ch.xp || 0) / xpNext) * 100));
 
   return (
     <div className="pstats-shell">
-      {/* CONCEPT A: UNIFIED VITALS CARD */}
-      <section className="pstatus-vitals-card" aria-label="Character Vitals">
+      {/* VITALS CARD */}
+      <section className="pstatus-vitals-card rpg-vitals-card" aria-label="Character Vitals">
         <div className="pstatus-vital-row">
           <div className="pstatus-vital-top">
             <span className="pstatus-vital-label is-hp">HP</span>
@@ -312,88 +412,57 @@ export function PlayerStatsTab({
         </div>
       </section>
 
-      {/* CONCEPT B: 3-COLUMN COMBAT STAT BENTO (AC, DR, MOVE) */}
+      {/* SHADED 3-COLUMN COMBAT STAT BENTO (AC, DR, MOVE) */}
       <section className="pcombat-stat-bento" aria-label="Combat Stats">
-        <button
-          type="button"
-          className={`pcombat-bento-tile readonly-allow ${expandedCombatStat === 'AC' ? 'is-expanded' : ''}`}
-          aria-expanded={expandedCombatStat === 'AC'}
-          title="Tap for Armor Class details"
-          onClick={() => setExpandedCombatStat((cur) => (cur === 'AC' ? null : 'AC'))}
-        >
-          <div className="pcombat-bento-head">
-            <svg viewBox="0 0 24 24" width="24" height="24" style={{ flexShrink: 0 }} fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-            </svg>
-            <span>AC</span>
-          </div>
-          <strong id="p-ac-val" className="pcombat-bento-val">{ch.ac}</strong>
-          <small className="pcombat-bento-sub">Hit Defense ▾</small>
-        </button>
-
-        <button
-          type="button"
-          className={`pcombat-bento-tile readonly-allow ${expandedCombatStat === 'DR' ? 'is-expanded' : ''}`}
-          aria-expanded={expandedCombatStat === 'DR'}
-          title="Tap for Damage Reduction details"
-          onClick={() => setExpandedCombatStat((cur) => (cur === 'DR' ? null : 'DR'))}
-        >
-          <div className="pcombat-bento-head">
-            <svg viewBox="0 0 24 24" width="24" height="24" style={{ flexShrink: 0 }} fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M20 7l-8-4-8 4v6c0 5 3.5 9.5 8 11 4.5-1.5 8-6 8-11V7z" />
-              <path d="M9 12l2 2 4-4" />
-            </svg>
-            <span>DR</span>
-          </div>
-          <strong id="p-dr-val" className="pcombat-bento-val">{ch.dr}</strong>
-          <small className="pcombat-bento-sub">Dmg Reduced ▾</small>
-        </button>
-
-        <button
-          type="button"
-          className={`pcombat-bento-tile readonly-allow ${expandedCombatStat === 'MOVE' ? 'is-expanded' : ''}`}
-          aria-expanded={expandedCombatStat === 'MOVE'}
-          title="Tap for Movement details"
-          onClick={() => setExpandedCombatStat((cur) => (cur === 'MOVE' ? null : 'MOVE'))}
-        >
-          <div className="pcombat-bento-head">
-            <svg viewBox="0 0 24 24" width="24" height="24" style={{ flexShrink: 0 }} fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M13 4v6l5 3M5 20h14" />
-              <circle cx="13" cy="4" r="1" />
-            </svg>
-            <span>MOVE</span>
-          </div>
-          <strong id="p-speed-val" className="pcombat-bento-val">{moveInfo.total} Sp</strong>
-          <small className="pcombat-bento-sub">
-            Base {moveInfo.base}
-            {moveInfo.agiBonus > 0 ? ` • AGI +${moveInfo.agiBonus}` : ''}
-            {moveInfo.floorBonus > 0 ? ` • ${partyFloor}F +${moveInfo.floorBonus}` : ''} ▾
-          </small>
-        </button>
-      </section>
-
-      {expandedCombatStat && (
-        <div className="pstats-hint-card" role="region" aria-label={COMBAT_BENTO_HINTS[expandedCombatStat].title}>
-          <div className="pstats-hint-head">
-            <strong>{COMBAT_BENTO_HINTS[expandedCombatStat].title}</strong>
+        {(
+          [
+            {
+              key: 'AC' as const,
+              id: 'p-ac-val',
+              value: `${ch.ac}`,
+              sub: 'Hit Defense',
+            },
+            {
+              key: 'DR' as const,
+              id: 'p-dr-val',
+              value: `${ch.dr}`,
+              sub: 'Dmg Reduced',
+            },
+            {
+              key: 'MOVE' as const,
+              id: 'p-speed-val',
+              value: `${moveInfo.total} Sp`,
+              sub: `Base ${moveInfo.base}${moveInfo.agiBonus > 0 ? ` • +${moveInfo.agiBonus} AGI` : ''}`,
+            },
+          ] as const
+        ).map((tile) => {
+          const theme = COMBAT_STAT_THEMES[tile.key];
+          return (
             <button
+              key={tile.key}
               type="button"
-              className="pstats-hint-close readonly-allow"
-              aria-label="Close stat hint"
-              onClick={() => setExpandedCombatStat(null)}
+              className="pcombat-bento-tile rpg-bento-tile readonly-allow"
+              style={
+                {
+                  '--bento-color': theme.color,
+                  '--bento-glow': theme.glow,
+                } as React.CSSProperties
+              }
+              title={`Tap for ${tile.key} details`}
+              onClick={() => setInspectKey({ kind: 'combat', key: tile.key })}
             >
-              ×
+              <div className="pcombat-bento-head">
+                <CombatStatSvg kind={tile.key} size={22} />
+                <span>{tile.key}</span>
+              </div>
+              <strong id={tile.id} className="pcombat-bento-val" style={{ color: theme.color }}>
+                {tile.value}
+              </strong>
+              <small className="pcombat-bento-sub">{tile.sub}</small>
             </button>
-          </div>
-          <p className="pstats-hint-desc">{COMBAT_BENTO_HINTS[expandedCombatStat].summary}</p>
-          {expandedCombatStat === 'MOVE' && (
-            <div className="pstats-hint-meta">
-              Base {moveInfo.base} + AGI +{moveInfo.agiBonus} + {partyFloor}F +{moveInfo.floorBonus}
-              {pMods.bonusSpeedSpaces > 0 ? ` + Passives +${pMods.bonusSpeedSpaces}` : ''} = <strong>{moveInfo.total} Spaces</strong>
-            </div>
-          )}
-        </div>
-      )}
+          );
+        })}
+      </section>
 
       {/* UNANSWERED DM QUESTION ALERT (ONLY WHEN NEEDED) */}
       {activeBeat && unansweredPrompts.length > 0 && (
@@ -417,13 +486,13 @@ export function PlayerStatsTab({
         </div>
       )}
 
-      {/* CONCEPT C: SEGMENTED SUB-TAB BAR */}
-      <div className="pstats-segmented" role="tablist" aria-label="Character Sheet Sections">
+      {/* UNIFIED SUB-TAB BAR (MATCHES ARCANE GRIMOIRE) */}
+      <div className="rpg-spell-tabs" role="tablist" aria-label="Character Sheet Sections">
         <button
           type="button"
           role="tab"
           aria-selected={subTab === 'attributes'}
-          className={`pstats-seg-btn ${subTab === 'attributes' ? 'active' : ''}`}
+          className={`rpg-spell-tab-btn readonly-allow ${subTab === 'attributes' ? 'active' : ''}`}
           onClick={() => setSubTab('attributes')}
         >
           Attributes
@@ -432,24 +501,25 @@ export function PlayerStatsTab({
           type="button"
           role="tab"
           aria-selected={subTab === 'passives'}
-          className={`pstats-seg-btn ${subTab === 'passives' ? 'active' : ''}`}
+          className={`rpg-spell-tab-btn readonly-allow ${subTab === 'passives' ? 'active' : ''}`}
+          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
           onClick={() => setSubTab('passives')}
         >
-          Passives ({ownedPassives.length})
+          <span>Passives ({ownedPassives.length})</span>
           {(passiveTickets > 0 || hasPendingDraw) && <span className="pstats-seg-dot" aria-hidden="true" />}
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={subTab === 'history'}
-          className={`pstats-seg-btn ${subTab === 'history' ? 'active' : ''}`}
+          className={`rpg-spell-tab-btn readonly-allow ${subTab === 'history' ? 'active' : ''}`}
           onClick={() => setSubTab('history')}
         >
           History
         </button>
       </div>
 
-      {/* TAB 1: CONCEPT C ATTRIBUTE ROWS */}
+      {/* TAB 1: JEWEL ATTRIBUTE GRID */}
       {subTab === 'attributes' && (
         <section className="pstats-panel">
           <div className="pstats-section-head">
@@ -483,11 +553,12 @@ export function PlayerStatsTab({
             </div>
           )}
 
-          <div id="p-stats-grid" className="pattr-list">
+          <div id="p-stats-grid" className="rpg-attr-grid">
             {(state.mechanics?.stats || []).map((st) => {
               const score = Number(ch.stats?.[st.key] ?? st.defaultValue ?? 10);
               const mod = computeStatModifier(score, state.mechanics, ch);
               const modStr = mod >= 0 ? `+${mod}` : `${mod}`;
+              const theme = getStatTheme(st.key);
               const statMilestones = milestones
                 .filter((m) => m.statKey === st.key)
                 .sort((a, b) => Number(a.threshold || 0) - Number(b.threshold || 0));
@@ -503,167 +574,91 @@ export function PlayerStatsTab({
                   ? `Awakened: ${latestUnlocked.abilityName}`
                   : '';
 
-              const isExpanded = expandedStatKey === st.key;
-              const hintMeta = STAT_HINT_COPY[st.key] || {
-                title: `${st.name || st.key} (${st.key})`,
-                summary: `Governs ${st.name || st.key} checks and scaling formulas.`,
-              };
-              const derivedNote =
-                st.key === 'VIT'
-                  ? `Currently grants +${score * 2} Max HP from VIT.`
-                  : st.key === 'INT'
-                    ? `Currently grants +${score} Max MP from INT.`
-                    : st.key === 'AGI'
-                      ? `Currently grants +${moveInfo.agiBonus} Move Space${moveInfo.agiBonus === 1 ? '' : 's'} from AGI.`
-                      : null;
+              const canRefund = !isBuildLocked && !(Boolean(ch.statsConfirmed) && unspentPts === 0) && score > 1;
+              const canAllocate = !isBuildLocked && unspentPts > 0;
 
               return (
-                <div key={st.key} className="pattr-item">
-                  <div className={`pattr-row ${msUnlocked ? 'is-awakened' : ''} ${isExpanded ? 'is-expanded' : ''}`}>
-                    <button
-                      type="button"
-                      className="pattr-info-trigger readonly-allow"
-                      aria-expanded={isExpanded}
-                      title={`Tap for ${st.key} & breakthrough hints`}
-                      onClick={() => setExpandedStatKey((cur) => (cur === st.key ? null : st.key))}
-                    >
-                      <div className="pattr-left">
-                        <span className="pattr-key">{st.key}</span>
-                        <strong className="pattr-score">{score}</strong>
-                        <span className="pattr-mod">{modStr}</span>
-                      </div>
-
-                      <div className="pattr-mid">
-                        {msLabel && (
-                          <>
-                            <div className="pattr-ms-label">{msLabel}</div>
-                            <div className="pattr-ms-track">
-                              <div
-                                className={`pattr-ms-fill ${msUnlocked ? 'is-gold' : ''}`}
-                                style={{ width: `${msPct}%` }}
-                              />
-                            </div>
-                          </>
-                        )}
-                      </div>
-
-                      <span className="pattr-chevron" aria-hidden="true">
-                        {isExpanded ? '▾' : '▸'}
-                      </span>
-                    </button>
-
-                    <div className="pattr-actions">
-                      {!isBuildLocked && !(Boolean(ch.statsConfirmed) && unspentPts === 0) && score > 1 && (
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-outline pattr-step-btn readonly-allow"
-                          title="Refund 1 point"
-                          onClick={() => sendAction('allocate_stat', { characterId: ch.id, statKey: st.key, amount: -1 })}
-                        >
-                          -
-                        </button>
-                      )}
-                      {!isBuildLocked && unspentPts > 0 && (
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-gold pattr-step-btn readonly-allow"
-                          title="Spend 1 point"
-                          onClick={() => sendAction('allocate_stat', { characterId: ch.id, statKey: st.key, amount: 1 })}
-                        >
-                          +
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-outline pattr-roll-btn"
-                        onClick={async () => {
-                          const floorNum = Math.max(1, Number(ch.currentFloor || state.map?.currentFloor || 1));
-                          const dc = 10 + Math.floor(floorNum * 1.2);
-                          const res = await sendAction<{ roll?: RollLogEntry }>('roll_dice', {
-                            count: 1,
-                            sides: 20,
-                            modifier: mod,
-                            dc,
-                            label: `${st.key} Check (DC ${dc})`,
-                            rollerName: ch.name,
-                          });
-                          if (res?.roll) {
-                            pushLocalToast({
-                              title: `${st.key} CHECK`,
-                              message: `Rolled ${res.roll.total} vs DC ${dc} (${res.roll.passed ? 'SUCCESS' : 'FAILED'})`,
-                              category: res.roll.passed ? 'loot' : 'warning',
-                            });
-                          }
-                        }}
-                      >
-                        d20{modStr}
-                      </button>
-                    </div>
+                <div
+                  key={st.key}
+                  role="button"
+                  tabIndex={0}
+                  className={`rpg-attr-card readonly-allow ${msUnlocked ? 'is-awakened' : ''}`}
+                  style={
+                    {
+                      '--stat-color': theme.color,
+                      '--stat-glow': theme.glow,
+                      '--stat-bg': theme.bg,
+                    } as React.CSSProperties
+                  }
+                  title={`Tap to inspect ${st.key} & breakthroughs`}
+                  onClick={() => setInspectKey({ kind: 'attribute', key: st.key })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setInspectKey({ kind: 'attribute', key: st.key });
+                    }
+                  }}
+                >
+                  <div className="rpg-attr-top">
+                    <span className="rpg-attr-key" style={{ color: theme.color }}>
+                      {st.key}
+                    </span>
+                    <span className="rpg-attr-mod" style={{ borderColor: theme.color, color: theme.color }}>
+                      {modStr}
+                    </span>
                   </div>
 
-                  {isExpanded && (
-                    <div className="pstats-hint-card" role="region" aria-label={hintMeta.title}>
-                      <div className="pstats-hint-head">
-                        <strong>
-                          {hintMeta.title} • Score {score} ({modStr} mod)
-                        </strong>
-                        <button
-                          type="button"
-                          className="pstats-hint-close readonly-allow"
-                          aria-label={`Close ${st.key} hint`}
-                          onClick={() => setExpandedStatKey(null)}
-                        >
-                          ×
-                        </button>
-                      </div>
-                      <p className="pstats-hint-desc">{hintMeta.summary}</p>
-                      {derivedNote && <div className="pstats-hint-meta">{derivedNote}</div>}
+                  <div className="rpg-attr-hero">
+                    <StatSigilSvg statKey={st.key} size={34} />
+                    <strong className="rpg-attr-score">{score}</strong>
+                  </div>
 
-                      <div className="pstats-ms-section">
-                        <div className="pstats-ms-title">Breakthroughs</div>
-                        {statMilestones.length === 0 ? (
-                          <div className="muted small">No breakthroughs configured for this stat.</div>
-                        ) : (
-                          <div className="pstats-ms-list">
-                            {statMilestones.map((m) => {
-                              const unlocked = score >= Number(m.threshold || 20);
-                              const isNext = !unlocked && nextMs?.id === m.id;
-                              const bonusParts: string[] = [];
-                              if (m.bonusHp) bonusParts.push(`+${m.bonusHp} HP`);
-                              if (m.bonusMp) bonusParts.push(`+${m.bonusMp} MP`);
-                              if (m.bonusAc) bonusParts.push(`+${m.bonusAc} AC`);
-                              if (m.bonusDr) bonusParts.push(`+${m.bonusDr} DR`);
-                              return (
-                                <div
-                                  key={m.id}
-                                  className={`pstats-ms-row ${unlocked ? 'is-unlocked' : isNext ? 'is-next' : ''}`}
-                                >
-                                  <div className="pstats-ms-row-top">
-                                    <span className="pstats-ms-name">
-                                      {m.threshold} {st.key} — {m.abilityName}
-                                    </span>
-                                    <span
-                                      className={`tag ${unlocked ? 'tag-gold' : isNext ? 'tag-cyan' : 'tag-outline'}`}
-                                    >
-                                      {unlocked ? 'UNLOCKED' : isNext ? `NEXT (${score}/${m.threshold})` : 'LOCKED'}
-                                    </span>
-                                  </div>
-                                  {bonusParts.length > 0 && (
-                                    <div className="pstats-ms-bonuses">
-                                      {bonusParts.map((bp) => (
-                                        <span key={bp} className="tag tag-green">{bp}</span>
-                                      ))}
-                                    </div>
-                                  )}
-                                  {m.description && <div className="pstats-ms-desc">{m.description}</div>}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
+                  {msLabel && (
+                    <div className="rpg-attr-ms">
+                      <div className="rpg-attr-ms-label" title={msLabel}>
+                        {msLabel}
+                      </div>
+                      <div className="pattr-ms-track">
+                        <div
+                          className={`pattr-ms-fill ${msUnlocked ? 'is-gold' : ''}`}
+                          style={{
+                            width: `${msPct}%`,
+                            ...(msUnlocked ? {} : { background: `linear-gradient(90deg, ${theme.color}, #e2e8f0)` }),
+                          }}
+                        />
                       </div>
                     </div>
                   )}
+
+                  <div className="rpg-attr-footer" onClick={(e) => e.stopPropagation()}>
+                    {canRefund && (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-outline rpg-attr-step-btn readonly-allow"
+                        title="Refund 1 point"
+                        onClick={() => handleAdjustStat(st.key, -1)}
+                      >
+                        −
+                      </button>
+                    )}
+                    {canAllocate && (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-gold rpg-attr-step-btn readonly-allow"
+                        title="Spend 1 point"
+                        onClick={() => handleAdjustStat(st.key, 1)}
+                      >
+                        +
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-outline rpg-attr-roll-btn"
+                      onClick={() => handleRollStatCheck(st.key, mod)}
+                    >
+                      d20{modStr}
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -739,7 +734,7 @@ export function PlayerStatsTab({
         </section>
       )}
 
-      {/* TAB 2: PASSIVES */}
+      {/* TAB 2: JEWEL PASSIVES */}
       {subTab === 'passives' && (
         <section className="pstats-panel">
           <div className="pstats-section-head">
@@ -788,21 +783,36 @@ export function PlayerStatsTab({
             </div>
           )}
 
-          <div id="p-passives-list" className="list-stack mt-xs">
+          <div id="p-passives-list" className={ownedPassives.length > 0 ? 'rpg-passive-grid mt-xs' : 'list-stack mt-xs'}>
             {ownedPassives.length > 0 ? (
               ownedPassives.map((p) => {
                 const stacks = Number(p.stacks || 1);
-                const multPct = Number(p.multiplierPct || 100);
+                const theme = getPassiveTierTheme(p.tier);
                 return (
-                  <div key={p.id} className="item-card small">
-                    <div className="item-card-top">
-                      <strong>
-                        {p.name} <span className={`tag ${tierClass(p.tier)}`}>{p.tier}</span>
-                        {stacks > 1 && <span className="tag tag-gold">&times;{stacks} ({multPct}%)</span>}
-                      </strong>
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="rpg-passive-tile readonly-allow"
+                    style={
+                      {
+                        borderColor: theme.color,
+                        background: `radial-gradient(circle at 50% 24%, ${theme.glow}, rgba(8, 13, 25, 0.94) 72%)`,
+                      } as React.CSSProperties
+                    }
+                    onClick={() => setInspectKey({ kind: 'passive', id: p.id })}
+                  >
+                    <div className="rpg-spell-tile-top">
+                      <span className="rpg-spell-tile-el" style={{ color: theme.color }}>
+                        {p.tier}
+                      </span>
+                      {stacks > 1 && <span className="rpg-passive-stack-badge">&times;{stacks}</span>}
                     </div>
-                    <div className="small muted">{p.description}</div>
-                  </div>
+                    <div className="rpg-spell-tile-icon">
+                      <PassiveSigilSvg tier={p.tier} size={38} />
+                    </div>
+                    <div className="rpg-spell-tile-name">{p.name}</div>
+                    <div className="rpg-passive-tile-sub">{p.description}</div>
+                  </button>
                 );
               })
             ) : (
@@ -855,8 +865,16 @@ export function PlayerStatsTab({
           <div id="p-system-feed" className="feed-list">
             {feedItems.length > 0 ? (
               feedItems.map((f) => (
-                <div key={f.id} className={`feed-entry ${f.kind}`}>
-                  {f.text}
+                <div key={f.id} className={`rpg-feed-entry ${f.kind}`}>
+                  <div className="rpg-feed-meta">
+                    <span className={`tag ${f.kind === 'combat' ? 'tag-crimson' : 'tag-cyan'}`}>
+                      {f.kind === 'combat' ? 'COMBAT' : 'SYSTEM'}
+                    </span>
+                    <span className="muted" style={{ fontSize: '0.68rem' }}>
+                      {f.ts ? f.ts.slice(11, 16) : ''}
+                    </span>
+                  </div>
+                  <div className="rpg-feed-text">{f.text}</div>
                 </div>
               ))
             ) : (
@@ -865,6 +883,13 @@ export function PlayerStatsTab({
           </div>
         </section>
       )}
+
+      <StatInspectorModal
+        inspected={inspectedTarget}
+        onClose={() => setInspectKey(null)}
+        onRollStat={(statKey, mod) => void handleRollStatCheck(statKey, mod)}
+        onAdjustStat={handleAdjustStat}
+      />
     </div>
   );
 }

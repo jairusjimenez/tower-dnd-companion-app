@@ -1,10 +1,26 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { computeStatModifier, type RollLogEntry } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 import { DiceTrayStage } from '../common/DiceTrayStage';
+import { SegmentedBar } from '../common/SegmentedBar';
+
+type PartySubTab = 'party' | 'dice';
+
+const SLOT_LABELS: Record<string, string> = {
+  mainHand: 'Weapon',
+  offHand: 'Off-Hand',
+  head: 'Head',
+  body: 'Body',
+  boots: 'Boots',
+  relic: 'Relic',
+};
 
 export function DmPartyTab() {
   const { state, sendAction, pushLocalToast, setDmCharModalId } = useVtt();
+
+  const [partyViewTab, setPartyViewTab] = useState<PartySubTab>('party');
+  const [expandedCharIds, setExpandedCharIds] = useState<Record<string, boolean>>({});
+  const [massBusy, setMassBusy] = useState(false);
 
   const [diceCount, setDiceCount] = useState(1);
   const [diceSides, setDiceSides] = useState(20);
@@ -14,20 +30,48 @@ export function DmPartyTab() {
   const [diceSecret, setDiceSecret] = useState(true);
   const [lastRoll, setLastRoll] = useState<RollLogEntry | null>(null);
 
-  const [dmPrivateNotes, setDmPrivateNotes] = useState(state?.notes?.dmPrivate || '');
-  const [sharedQuests, setSharedQuests] = useState(state?.notes?.sharedQuests || '');
-  const [notesDirty, setNotesDirty] = useState(false);
-
-  useEffect(() => {
-    if (!notesDirty && state?.notes) {
-      setDmPrivateNotes(state.notes.dmPrivate || '');
-      setSharedQuests(state.notes.sharedQuests || '');
-    }
-  }, [notesDirty, state?.notes?.dmPrivate, state?.notes?.sharedQuests]);
-
   if (!state) return null;
 
   const chars = Object.values(state.characters || {});
+
+  const toggleDetails = (charId: string) => {
+    setExpandedCharIds((prev) => ({ ...prev, [charId]: !prev[charId] }));
+  };
+
+  const handlePartyMassHeal = async (kind: 'hp' | 'mp') => {
+    if (massBusy || chars.length === 0) return;
+    setMassBusy(true);
+    try {
+      const updates = kind === 'hp' ? { hpDelta: 10 } : { mpDelta: 5 };
+      await Promise.all(
+        chars.map((c) => sendAction('update_character', { characterId: c.id, updates })),
+      );
+      pushLocalToast({
+        title: kind === 'hp' ? 'PARTY HEALED' : 'PARTY MANA RESTORED',
+        message: kind === 'hp'
+          ? `Restored +10 HP to all ${chars.length} Adventurer(s).`
+          : `Restored +5 MP to all ${chars.length} Adventurer(s).`,
+        category: 'info',
+      });
+    } finally {
+      setMassBusy(false);
+    }
+  };
+
+  const handlePartyMassXp = async () => {
+    if (massBusy || chars.length === 0) return;
+    setMassBusy(true);
+    try {
+      await sendAction('grant_xp', { characterId: 'all', xp: 50 });
+      pushLocalToast({
+        title: 'PARTY XP GRANTED',
+        message: `Awarded +50 XP to all ${chars.length} Adventurer(s).`,
+        category: 'info',
+      });
+    } finally {
+      setMassBusy(false);
+    }
+  };
 
   const rollDmDice = async (sides: number) => {
     const res = await sendAction<{ roll?: RollLogEntry }>('roll_dice', {
@@ -50,199 +94,379 @@ export function DmPartyTab() {
   };
 
   return (
-    <div className="two-col">
-      <div className="col stack">
-        <div className="panel">
-          <div className="panel-header"><h3>Party Characters Inspector</h3></div>
-          <div id="dm-party-list" className="list-stack">
-            {chars.map((c) => {
-              const equipEntries = Object.entries(c.equipment || {}).filter(([, item]) => Boolean(item));
-              const invList = c.inventory || [];
-              return (
-                <div key={c.id} className="item-card">
-                  <div className="item-card-top">
-                    <strong>
-                      {c.name} (Lv {c.level}
-                      {c.className ? ` ${c.className}` : ''})
-                    </strong>
-                    <span>
-                      HP {c.hp}/{c.maxHp} • MP {c.mp}/{c.maxMp} • AC {c.ac} • DR {c.dr || 0}
-                    </span>
-                  </div>
-                  <div className="muted small">
-                    XP {c.xp || 0}/{c.xpToNext || c.level * 100} • Pts {c.unspentStatPoints || 0} • Favor {c.favor || 0} • {c.currency?.gold || 0}G • {c.currency?.manaStones || 0} Stones
-                  </div>
-                  <div className="stat-pills">
-                    {Object.entries(c.stats || {}).map(([k, v]) => {
-                      const mod = computeStatModifier(Number(v), state.mechanics, c);
-                      return (
-                        <span key={k} className="stat-pill">
-                          {k}: <b>{v}</b> ({mod >= 0 ? `+${mod}` : mod})
-                        </span>
-                      );
-                    })}
-                  </div>
-                  <div className="small mt-xs"><b>Equipment:</b></div>
-                  <div className="stat-pills">
-                    {equipEntries.length > 0 ? (
-                      equipEntries.map(([slot, item]) => (
-                        <span key={slot} className="stat-pill">
-                          <b>{slot}:</b> {typeof item === 'string' ? item : item?.name || 'Equipped'}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="muted small">None equipped</span>
-                    )}
-                  </div>
-                  <details className="sub-details mt-xs">
-                    <summary className="small">Inventory ({invList.length})</summary>
-                    <ul className="small" style={{ margin: '4px 0 0 16px', padding: 0 }}>
-                      {invList.length > 0 ? (
-                        invList.map((it) => (
-                          <li key={it.id}>
-                            <b>{it.name}</b>{' '}
-                            <span className="muted small">
-                              ({it.category || 'item'}
-                              {it.qty > 1 ? ` ×${it.qty}` : ''}
-                              {it.damageDice ? ` • ${it.damageDice}` : ''})
-                            </span>
-                          </li>
-                        ))
-                      ) : (
-                        <li className="muted small">Empty inventory</li>
-                      )}
-                    </ul>
-                  </details>
-                  <div className="btn-row mt-xs">
-                    <button type="button" className="btn btn-xs btn-outline" onClick={() => setDmCharModalId(c.id)}>
-                      View Character
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-purple"
-                      onClick={() => sendAction('grant_xp', { characterId: c.id, xp: 50 })}
-                    >
-                      +50 XP
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-gold"
-                      onClick={() => sendAction('deity_action', { subAction: 'grant_favor', characterId: c.id, delta: 1 })}
-                    >
-                      +1 Favor
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-cyan"
-                      onClick={() => sendAction('update_character', { characterId: c.id, updates: { hpDelta: 10 } })}
-                    >
-                      +10 HP
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="panel">
-          <div className="panel-header"><h3>DM &amp; Party Notes</h3></div>
-          <form
-            id="dm-notes-form"
-            className="stack-form"
-            onSubmit={async (ev) => {
-              ev.preventDefault();
-              const res = await sendAction('update_notes', { dmPrivate: dmPrivateNotes, sharedQuests });
-              if (res) {
-                setNotesDirty(false);
-                pushLocalToast({ title: 'NOTES SAVED', message: 'DM & Shared Quest notes saved.', category: 'info' });
-              }
-            }}
-          >
-            <label>
-              <span>Shared Party Objectives</span>
-              <textarea
-                rows={3}
-                value={sharedQuests}
-                onChange={(e) => {
-                  setNotesDirty(true);
-                  setSharedQuests(e.target.value);
-                }}
-              />
-            </label>
-            <label>
-              <span>DM Private Secrets (Hidden from Players)</span>
-              <textarea
-                rows={3}
-                value={dmPrivateNotes}
-                onChange={(e) => {
-                  setNotesDirty(true);
-                  setDmPrivateNotes(e.target.value);
-                }}
-              />
-            </label>
-            <button type="submit" className="btn btn-cyan btn-sm">Save Notes</button>
-          </form>
-        </div>
+    <div className="dm-party-shell">
+      <div className="rpg-spell-tabs dm-party-mobile-tabs" role="tablist" aria-label="DM Party Views">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={partyViewTab === 'party'}
+          className={`rpg-spell-tab-btn readonly-allow ${partyViewTab === 'party' ? 'active' : ''}`}
+          onClick={() => setPartyViewTab('party')}
+        >
+          Party ({chars.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={partyViewTab === 'dice'}
+          className={`rpg-spell-tab-btn readonly-allow ${partyViewTab === 'dice' ? 'active' : ''}`}
+          onClick={() => setPartyViewTab('dice')}
+        >
+          🎲 Dice Tray
+        </button>
       </div>
 
-      <div className="panel">
-        <div className="panel-header">
-          <h3>DM Dice Tray (Public or Secret up to d100)</h3>
-          <span className="tag tag-gold">D&amp;D Set + d100</span>
+      <div className="dm-party-layout">
+        <div className={`dm-party-col ${partyViewTab !== 'party' ? 'is-mobile-hidden' : ''}`}>
+          <div className="panel card-glow-cyan">
+            <div className="panel-header">
+              <h3>Party Adventurers ({chars.length})</h3>
+              <span className="tag tag-cyan">Live Vitals</span>
+            </div>
+
+            {chars.length > 0 && (
+              <div className="dm-party-mass-bar">
+                <button
+                  type="button"
+                  className="btn btn-xs btn-cyan"
+                  disabled={massBusy}
+                  onClick={() => void handlePartyMassHeal('hp')}
+                >
+                  💚 Heal All +10
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  disabled={massBusy}
+                  onClick={() => void handlePartyMassHeal('mp')}
+                >
+                  💧 Mana All +5
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-purple"
+                  disabled={massBusy}
+                  onClick={() => void handlePartyMassXp()}
+                >
+                  ✨ Party +50 XP
+                </button>
+              </div>
+            )}
+
+            <div id="dm-party-list" className="list-stack">
+              {chars.length === 0 ? (
+                <div className="muted small">No Adventurers have joined this campaign yet.</div>
+              ) : (
+                chars.map((c) => {
+                  const equipEntries = Object.entries(c.equipment || {}).filter(([, item]) => Boolean(item));
+                  const invList = c.inventory || [];
+                  const xpTarget = Math.max(1, c.xpToNext || c.level * 100);
+                  const hpPct = c.maxHp > 0 ? Math.max(0, Math.min(100, (c.hp / c.maxHp) * 100)) : 0;
+                  const mpPct = c.maxMp > 0 ? Math.max(0, Math.min(100, (c.mp / c.maxMp) * 100)) : 0;
+                  const xpPct = Math.max(0, Math.min(100, ((c.xp || 0) / xpTarget) * 100));
+                  const isExpanded = Boolean(expandedCharIds[c.id]);
+                  const activeEffCount = (c.activeEffects || []).length;
+
+                  return (
+                    <div key={c.id} className="dm-adv-card">
+                      <div className="dm-adv-head">
+                        <div className="dm-adv-identity">
+                          {c.portraitUrl ? (
+                            <img src={c.portraitUrl} alt={c.name} className="dm-adv-avatar" />
+                          ) : (
+                            <div className="dm-adv-avatar dm-adv-avatar-fallback" aria-hidden="true">
+                              {c.name.slice(0, 1).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="dm-adv-title-col">
+                            <strong>{c.name}</strong>
+                            <span className="muted small">
+                              Lv {c.level} {c.className || 'Adventurer'}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="dm-adv-badges">
+                          <span className="tag tag-cyan">AC {c.ac}</span>
+                          <span className="tag tag-outline">DR {c.dr || 0}</span>
+                          {(c.unspentStatPoints || 0) > 0 && (
+                            <span className="tag tag-gold">{c.unspentStatPoints} Pts</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="dm-adv-vitals">
+                        <div className="dm-adv-vital-item">
+                          <div className="dm-adv-vital-label">
+                            <span>HP</span>
+                            <strong>
+                              {c.hp}/{c.maxHp}
+                            </strong>
+                          </div>
+                          <SegmentedBar
+                            pct={hpPct}
+                            maxValue={c.maxHp}
+                            kind="hp"
+                            fillKind="hp"
+                            critical={hpPct > 0 && hpPct <= 25}
+                          />
+                        </div>
+                        <div className="dm-adv-vital-item">
+                          <div className="dm-adv-vital-label">
+                            <span>MP</span>
+                            <strong>
+                              {c.mp}/{c.maxMp}
+                            </strong>
+                          </div>
+                          <SegmentedBar pct={mpPct} maxValue={c.maxMp} kind="mp" fillKind="mp" />
+                        </div>
+                      </div>
+
+                      <div className="dm-adv-xp-row">
+                        <div className="dm-adv-vital-label">
+                          <span>XP</span>
+                          <span>
+                            {c.xp || 0}/{xpTarget}
+                          </span>
+                        </div>
+                        <SegmentedBar pct={xpPct} maxValue={xpTarget} kind="xp" fillKind="xp" />
+                      </div>
+
+                      <div className="dm-adv-resource-strip">
+                        <span>🪙 {c.currency?.gold || 0}G</span>
+                        <span>💎 {c.currency?.manaStones || 0} Stones</span>
+                        <span>✨ Favor {c.favor || 0}</span>
+                        {activeEffCount > 0 && (
+                          <span className="tag tag-purple">{activeEffCount} Effect{activeEffCount > 1 ? 's' : ''}</span>
+                        )}
+                      </div>
+
+                      <div className="dm-adv-actions">
+                        <div className="dm-adv-primary-row">
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-outline"
+                            onClick={() => setDmCharModalId(c.id)}
+                          >
+                            View Sheet
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-outline"
+                            aria-expanded={isExpanded}
+                            onClick={() => toggleDetails(c.id)}
+                          >
+                            {isExpanded ? 'Hide Details ▴' : `Stats, Gear & Bag (${invList.length}) ▾`}
+                          </button>
+                        </div>
+
+                        <div className="dm-adv-quick-grid">
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-danger-outline"
+                            onClick={() => sendAction('update_character', { characterId: c.id, updates: { hpDelta: -5 } })}
+                          >
+                            -5 HP
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-cyan"
+                            onClick={() => sendAction('update_character', { characterId: c.id, updates: { hpDelta: 10 } })}
+                          >
+                            +10 HP
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-purple"
+                            onClick={() => sendAction('grant_xp', { characterId: c.id, xp: 50 })}
+                          >
+                            +50 XP
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-gold"
+                            onClick={() => sendAction('deity_action', { subAction: 'grant_favor', characterId: c.id, delta: 1 })}
+                          >
+                            +1 Favor
+                          </button>
+                        </div>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="dm-adv-details">
+                          <div className="dm-party-stat-grid">
+                            {Object.entries(c.stats || {}).map(([k, v]) => {
+                              const mod = computeStatModifier(Number(v), state.mechanics, c);
+                              return (
+                                <div key={k} className="dm-party-stat-cell">
+                                  <span className="muted">{k}</span>
+                                  <strong>
+                                    {v} <small>({mod >= 0 ? `+${mod}` : mod})</small>
+                                  </strong>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          <div className="small mt-xs">
+                            <b>Equipped Gear</b>
+                          </div>
+                          <div className="stat-pills">
+                            {equipEntries.length > 0 ? (
+                              equipEntries.map(([slot, item]) => (
+                                <span key={slot} className="stat-pill">
+                                  <b>{SLOT_LABELS[slot] || slot}:</b>{' '}
+                                  {typeof item === 'string' ? item : item?.name || 'Equipped'}
+                                </span>
+                              ))
+                            ) : (
+                              <span className="muted small">None equipped</span>
+                            )}
+                          </div>
+
+                          <div className="small mt-xs">
+                            <b>Inventory ({invList.length})</b>
+                          </div>
+                          <ul className="dm-adv-inv-list">
+                            {invList.length > 0 ? (
+                              invList.map((it) => (
+                                <li key={it.id}>
+                                  <b>{it.name}</b>{' '}
+                                  <span className="muted small">
+                                    ({it.category || 'item'}
+                                    {it.qty > 1 ? ` ×${it.qty}` : ''}
+                                    {it.damageDice ? ` • ${it.damageDice}` : ''})
+                                  </span>
+                                </li>
+                              ))
+                            ) : (
+                              <li className="muted small">Empty inventory</li>
+                            )}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
         </div>
-        <div className="dice-grid" id="dm-dice-buttons">
-          {[4, 6, 8, 10, 12, 20, 100].map((s) => (
-            <button
-              key={s}
-              type="button"
-              className={`die-btn ${s === 100 ? 'die-d100' : ''}`}
-              onClick={() => {
-                setDiceSides(s);
-                rollDmDice(s);
+
+        <div className={`dm-party-col ${partyViewTab !== 'dice' ? 'is-mobile-hidden' : ''}`}>
+          <div className="panel card-glow-gold">
+            <div className="panel-header">
+              <h3>DM Dice Tray</h3>
+              <div className="dm-dice-visibility-toggle" role="group" aria-label="Roll Visibility">
+                <button
+                  type="button"
+                  className={`chip-btn ${diceSecret ? 'active' : ''}`}
+                  onClick={() => setDiceSecret(true)}
+                >
+                  🔒 Secret
+                </button>
+                <button
+                  type="button"
+                  className={`chip-btn ${!diceSecret ? 'active' : ''}`}
+                  onClick={() => setDiceSecret(false)}
+                >
+                  👁️ Public
+                </button>
+              </div>
+            </div>
+
+            <div className="dice-grid" id="dm-dice-buttons">
+              {[4, 6, 8, 10, 12, 20, 100].map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  className={`die-btn ${s === 100 ? 'die-d100' : ''}`}
+                  onClick={() => {
+                    setDiceSides(s);
+                    rollDmDice(s);
+                  }}
+                >
+                  d{s}
+                </button>
+              ))}
+            </div>
+
+            <DiceTrayStage
+              id="dm-dice-sim-stage"
+              roll={lastRoll}
+              placeholder="Tap a quick die above or roll custom dice below."
+            />
+
+            <form
+              id="dm-dice-form"
+              className="stack-form mt-sm"
+              onSubmit={(ev) => {
+                ev.preventDefault();
+                rollDmDice(Math.max(1, Math.min(100, diceSides)));
               }}
             >
-              d{s}
-            </button>
-          ))}
-        </div>
+              <div className="dm-dice-inputs">
+                <label>
+                  <span>Count</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={diceCount}
+                    onChange={(e) => setDiceCount(Number(e.target.value || 1))}
+                  />
+                </label>
+                <label>
+                  <span>Sides (1–100)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={diceSides}
+                    onChange={(e) => setDiceSides(Number(e.target.value || 20))}
+                  />
+                </label>
+                <label>
+                  <span>Modifier</span>
+                  <input
+                    type="number"
+                    value={diceMod}
+                    onChange={(e) => setDiceMod(Number(e.target.value || 0))}
+                  />
+                </label>
+                <label>
+                  <span>Target DC</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={diceDc}
+                    onChange={(e) => setDiceDc(Number(e.target.value || 0))}
+                  />
+                </label>
+              </div>
+              <input
+                type="text"
+                placeholder="Roll Label (e.g. Secret Ambush Check)"
+                value={diceLabel}
+                onChange={(e) => setDiceLabel(e.target.value)}
+              />
+              <button type="submit" className="btn btn-gold">
+                {diceSecret ? '🔒 Roll Secret DM Dice' : '👁️ Roll Public DM Dice'}
+              </button>
+            </form>
 
-        <DiceTrayStage
-          id="dm-dice-sim-stage"
-          roll={lastRoll}
-          placeholder="Tap a quick die above or roll custom dice below."
-        />
-
-        <form
-          id="dm-dice-form"
-          className="stack-form mt-sm"
-          onSubmit={(ev) => {
-            ev.preventDefault();
-            rollDmDice(Math.max(1, Math.min(100, diceSides)));
-          }}
-        >
-          <div className="grid-4">
-            <label><span>Count</span><input type="number" min={1} max={30} value={diceCount} onChange={(e) => setDiceCount(Number(e.target.value || 1))} /></label>
-            <label><span>Sides (1–100)</span><input type="number" min={1} max={100} value={diceSides} onChange={(e) => setDiceSides(Number(e.target.value || 20))} /></label>
-            <label><span>Modifier</span><input type="number" value={diceMod} onChange={(e) => setDiceMod(Number(e.target.value || 0))} /></label>
-            <label><span>Target DC</span><input type="number" min={0} max={100} value={diceDc} onChange={(e) => setDiceDc(Number(e.target.value || 0))} /></label>
-          </div>
-          <input type="text" placeholder="Roll Label (e.g. Secret Ambush Check)" value={diceLabel} onChange={(e) => setDiceLabel(e.target.value)} />
-          <label className="checkbox-row">
-            <input type="checkbox" checked={diceSecret} onChange={(e) => setDiceSecret(e.target.checked)} />
-            <span>Secret DM Roll (DM Eyes Only — hidden from Players)</span>
-          </label>
-          <button type="submit" className="btn btn-gold">Roll DM Dice</button>
-        </form>
-
-        <div className="panel-subheader mt-md"><span>All Dice Rolls (Incl. Secret)</span></div>
-        <div id="dm-roll-log" className="feed-list">
-          {(state.rollLog || []).map((r) => (
-            <div key={r.id} className={`feed-entry ${r.isSecret ? 'secret' : ''}`}>
-              {r.isSecret && <span className="tag tag-gold">SECRET </span>}
-              <strong>{r.rollerName}</strong> rolled <b>{r.formula}</b> ({r.label}) = <b>{r.total}</b>
+            <div className="panel-subheader mt-md">
+              <span>All Dice Rolls (Incl. Secret)</span>
             </div>
-          ))}
+            <div id="dm-roll-log" className="feed-list">
+              {(state.rollLog || []).map((r) => (
+                <div key={r.id} className={`feed-entry ${r.isSecret ? 'secret' : ''}`}>
+                  {r.isSecret && <span className="tag tag-gold">SECRET </span>}
+                  <strong>{r.rollerName}</strong> rolled <b>{r.formula}</b> ({r.label}) = <b>{r.total}</b>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
     </div>

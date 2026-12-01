@@ -680,7 +680,7 @@ export function PlayerCombatHud({
                 type="button"
                 id="btn-beat-run-ai-dm"
                 className="btn btn-sm btn-purple pcombat-endturn-fab"
-                onClick={() => sendAction('initiative_action', { subAction: 'run_ai_dm' })}
+                onClick={() => sendAction('initiative_action', { subAction: 'run_ai_dm', beatId: beat.id })}
               >
                 Run AI Turn
               </button>
@@ -693,7 +693,7 @@ export function PlayerCombatHud({
                 onClick={async () => {
                   setSheet('none');
                   setSelectedSpell(null);
-                  await sendAction('initiative_action', { subAction: 'end_turn', characterId });
+                  await sendAction('initiative_action', { subAction: 'end_turn', characterId, beatId: beat.id });
                   pushLocalToast({ title: 'TURN ENDED', message: 'Passed turn to the next combatant.', category: 'info' });
                 }}
               >
@@ -988,7 +988,7 @@ export function PlayerCombatHud({
                             id="btn-beat-init-roll-self"
                             className="btn btn-xs btn-cyan"
                             onClick={() =>
-                              sendAction('initiative_action', { subAction: 'player_roll_initiative', characterId })
+                              sendAction('initiative_action', { subAction: 'player_roll_initiative', characterId, beatId: beat.id })
                             }
                           >
                             Roll Initiative

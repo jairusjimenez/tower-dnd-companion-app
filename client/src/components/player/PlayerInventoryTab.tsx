@@ -1,34 +1,56 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
-  PLAYER_ATTACK_AREAS,
-  UNIT_EFFECT_KINDS,
-  UNIT_EFFECT_META,
-  formatMonsterAttackArea,
+  ITEM_TIER_META,
+  extractEnchantLevel,
   getEquippedTotals,
   isStatsAndEquipmentLocked,
+  resolveItemDisplayTier,
   type Character,
-  type UnitEffectKind,
+  type InventoryItem,
 } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 import { DiabloEquipmentGrid } from '../common/DiabloEquipmentGrid';
 import { InventoryItemSvg } from '../common/EquipmentIcons';
+import { ItemInspectorModal, type InspectedArsenalItem } from '../modals/ItemInspectorModal';
 
 export function PlayerInventoryTab({ ch }: { ch: Character }) {
   const { state, sendAction, pushLocalToast, setTradeItemId, setPendingConsumableUse } = useVtt();
-  const [invFilter, setInvFilter] = useState<'all' | 'weapon' | 'armor' | 'consumable' | 'relic'>('all');
+  const [invFilter, setInvFilter] = useState<'all' | 'weapon' | 'armor' | 'consumable' | 'material' | 'relic'>('all');
+  const [inspected, setInspected] = useState<InspectedArsenalItem | null>(null);
+
+  // Visually merge duplicate material stacks sharing the same normalized name
+  const mergedInventory = useMemo(() => {
+    const out: InventoryItem[] = [];
+    const matMap = new Map<string, number>();
+    for (const raw of ch.inventory || []) {
+      const cat = String(raw.category || '').toLowerCase();
+      if (cat === 'material') {
+        const key = raw.name.trim().toLowerCase();
+        const existingIdx = matMap.get(key);
+        if (existingIdx !== undefined) {
+          out[existingIdx] = {
+            ...out[existingIdx],
+            qty: Number(out[existingIdx].qty || 1) + Number(raw.qty || 1),
+          };
+          continue;
+        }
+        matMap.set(key, out.length);
+      }
+      out.push(raw);
+    }
+    return out;
+  }, [ch.inventory]);
 
   if (!state) return null;
 
   const isBuildLocked = isStatsAndEquipmentLocked(state);
   const totals = getEquippedTotals(ch);
-  const eqTotalsParts = [
-    isBuildLocked ? 'Locked (Active Story Beat)' : '',
-    `+${totals.armorAc} Armor Class`,
-    `+${totals.armorDr} Damage Reduction`,
-    totals.attackBonus ? `+${totals.attackBonus} Attack` : '',
-  ].filter(Boolean);
 
-  const invItems = (ch.inventory || []).filter((i) => invFilter === 'all' || i.category === invFilter);
+  const invItems = mergedInventory.filter((i) => {
+    if (invFilter === 'all') return true;
+    if (invFilter === 'consumable') return i.category === 'consumable' || i.category === 'potion';
+    return i.category === invFilter;
+  });
   const minCells = Math.max(8, Math.ceil(invItems.length / 4) * 4);
   const emptyCellsCount = Math.max(0, minCells - invItems.length);
 
@@ -36,102 +58,52 @@ export function PlayerInventoryTab({ ch }: { ch: Character }) {
     <div className="two-col">
       <div className="panel card-glow-gold">
         <div className="panel-header">
-          <h3>Equipped Gear</h3>
-          <span id="p-bag-equip-totals" className="tag tag-gold">
-            {eqTotalsParts.join(' • ')}
-          </span>
+          <h3>Equipped Arsenal</h3>
+          <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+            {isBuildLocked && (
+              <span className="tag tag-gold" title="Cannot swap gear while a story beat is active">
+                Locked (Active Beat)
+              </span>
+            )}
+            <span className="small muted">Tap slot to inspect</span>
+          </div>
         </div>
-        <div id="p-bag-equip-grid" className="d2-equip-grid">
+
+        {/* Bold AC / DR / ATK Stat Medallions */}
+        <div id="p-bag-equip-totals" className="rpg-loadout-stats">
+          <div className="rpg-loadout-stat">
+            <span className="rpg-loadout-stat-val" style={{ color: '#7dd3fc' }}>
+              +{totals.armorAc}
+            </span>
+            <span className="rpg-loadout-stat-lbl">Armor Class</span>
+          </div>
+          <div className="rpg-loadout-stat">
+            <span className="rpg-loadout-stat-val" style={{ color: '#6ee7b7' }}>
+              +{totals.armorDr}
+            </span>
+            <span className="rpg-loadout-stat-lbl">Dmg Reduction</span>
+          </div>
+          <div className="rpg-loadout-stat">
+            <span className="rpg-loadout-stat-val" style={{ color: '#fde047' }}>
+              +{totals.attackBonus}
+            </span>
+            <span className="rpg-loadout-stat-lbl">Weapon Hit</span>
+          </div>
+        </div>
+
+        <div id="p-bag-equip-grid">
           <DiabloEquipmentGrid
             equipment={ch.equipment}
-            showActions
+            character={ch}
             locked={isBuildLocked}
-            onUnequip={(slot) => sendAction('equipment_action', { characterId: ch.id, subAction: 'unequip', slot })}
+            onSelectSlot={(slot, item) => setInspected({ source: 'equipped', slot, item })}
           />
         </div>
-        {ch.equipment?.mainHand && (
-          <div className="item-card mt-xs" style={{ padding: '8px 10px' }}>
-            <div className="small" style={{ fontWeight: 700, marginBottom: '4px' }}>
-              Main Hand Attack Area ({ch.equipment.mainHand.name})
-            </div>
-            <div className="btn-row" style={{ flexWrap: 'wrap', gap: '6px' }}>
-              <select
-                aria-label="Main Hand Weapon Attack Area"
-                disabled={isBuildLocked}
-                value={ch.equipment.mainHand.attackArea || 'single'}
-                onChange={(e) =>
-                  sendAction('equipment_action', {
-                    characterId: ch.id,
-                    subAction: 'update_area',
-                    slot: 'mainHand',
-                    attackArea: e.target.value,
-                  })
-                }
-                style={{ width: 'auto', minHeight: '26px', padding: '2px 6px', fontSize: '0.75rem' }}
-              >
-                {PLAYER_ATTACK_AREAS.map((a) => (
-                  <option key={a} value={a}>
-                    {formatMonsterAttackArea(a)}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Main Hand Weapon Area Size Modifier"
-                disabled={isBuildLocked}
-                value={ch.equipment.mainHand.attackAreaModifier ?? 0}
-                onChange={(e) =>
-                  sendAction('equipment_action', {
-                    characterId: ch.id,
-                    subAction: 'update_area',
-                    slot: 'mainHand',
-                    attackAreaModifier: Number(e.target.value),
-                  })
-                }
-                style={{ width: 'auto', minHeight: '26px', padding: '2px 6px', fontSize: '0.75rem' }}
-              >
-                {[-2, -1, 0, 1, 2, 3, 4].map((m) => (
-                  <option key={m} value={m}>
-                    Mod: {m > 0 ? `+${m}` : m} Sp
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Main Hand Weapon On-Hit Effect"
-                disabled={isBuildLocked}
-                value={ch.equipment.mainHand.effectSpec?.kind || ''}
-                onChange={(e) => {
-                  const kind = e.target.value as UnitEffectKind | '';
-                  sendAction('equipment_action', {
-                    characterId: ch.id,
-                    subAction: 'update_area',
-                    slot: 'mainHand',
-                    effectSpec: kind
-                      ? {
-                          kind,
-                          potency: kind === 'stun' ? 1 : 3,
-                          duration: kind === 'stun' ? 1 : 2,
-                          target: UNIT_EFFECT_META[kind].defaultTarget,
-                        }
-                      : null,
-                  });
-                }}
-                style={{ width: 'auto', minHeight: '26px', padding: '2px 6px', fontSize: '0.75rem' }}
-              >
-                <option value="">On-Hit Effect: None</option>
-                {UNIT_EFFECT_KINDS.map((k) => (
-                  <option key={k} value={k}>
-                    {UNIT_EFFECT_META[k].label} ({UNIT_EFFECT_META[k].category})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        )}
       </div>
 
       <div className="panel card-glow-cyan">
         <div className="panel-header">
-          <h3>Inventory</h3>
+          <h3>Backpack</h3>
           <div className="currency-pills">
             <span className="pill-gold">
               Gold: <b id="p-gold-val">{ch.currency?.gold ?? 0}</b>
@@ -160,6 +132,7 @@ export function PlayerInventoryTab({ ch }: { ch: Character }) {
               { key: 'weapon', label: 'Weapons' },
               { key: 'armor', label: 'Armor' },
               { key: 'consumable', label: 'Potions' },
+              { key: 'material', label: 'Materials' },
               { key: 'relic', label: 'Relics' },
             ] as const
           ).map((f) => (
@@ -174,69 +147,59 @@ export function PlayerInventoryTab({ ch }: { ch: Character }) {
           ))}
         </div>
 
-        <div id="p-inventory-list" className="d2-inv-grid mt-sm">
+        <div id="p-inventory-list" className="rpg-bag-grid mt-sm">
           {invItems.map((it) => {
-            const isEquippable = it.category !== 'consumable' && it.category !== 'skill_book';
+            const tier = resolveItemDisplayTier(it);
+            const tierMeta = ITEM_TIER_META[tier];
+            const enchant = extractEnchantLevel(it);
             return (
-              <div
+              <button
                 key={it.id}
-                className="d2-inv-cell filled"
-                title={`${it.name}${it.notes ? ` — ${it.notes}` : ''}`}
+                type="button"
+                className={`rpg-bag-tile tier-${tierMeta.cssKey}`}
+                title={`${it.name} (${tier}) — Tap to inspect`}
+                onClick={() => setInspected({ source: 'inventory', item: it })}
               >
-                <span className="d2-inv-qty">×{it.qty || 1}</span>
-                <div className="d2-inv-icon">
-                  <InventoryItemSvg item={it} />
+                <div className="rpg-rarity-bar" style={{ background: tierMeta.color }} />
+                <span className="rpg-bag-qty">×{it.qty || 1}</span>
+                <div
+                  className="rpg-icon-socket"
+                  style={{
+                    borderColor: tierMeta.color,
+                    boxShadow: `0 0 12px ${tierMeta.glow}, inset 0 2px 8px rgba(0,0,0,0.9)`,
+                  }}
+                >
+                  <InventoryItemSvg item={it} tier={tier} />
+                  {enchant > 0 && <span className="rpg-enchant-pip">+{enchant}</span>}
                 </div>
-                <div className="d2-slot-name">{it.name}</div>
-                <div className="d2-slot-meta">
-                  {it.category || 'item'}
-                  {it.damageDice ? ` • ${it.damageDice}` : ''}
-                  {it.drBonus ? ` • +${it.drBonus} DR` : ''}
+                <div className="rpg-bag-name" style={{ color: tierMeta.color }}>
+                  {it.name}
                 </div>
-                <div className="btn-row mt-xs" style={{ justifyContent: 'center' }}>
-                  {it.category === 'consumable' && (
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-cyan"
-                      onClick={() => setPendingConsumableUse({ characterId: ch.id, item: it })}
-                    >
-                      Use
-                    </button>
-                  )}
-                  {isEquippable && (
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-gold"
-                      disabled={isBuildLocked}
-                      title={isBuildLocked ? 'Locked while session and story beat are active' : undefined}
-                      onClick={() => sendAction('equipment_action', { characterId: ch.id, subAction: 'equip', itemId: it.id })}
-                    >
-                      Equip
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-outline"
-                    onClick={() => {
-                      const others = Object.values(state.characters || {}).filter((o) => o.id !== ch.id);
-                      if (!others.length) {
-                        pushLocalToast({ title: 'NO PLAYERS', message: 'No other players available to trade with.', category: 'warning' });
-                        return;
-                      }
-                      setTradeItemId(it.id);
-                    }}
-                  >
-                    Trade
-                  </button>
-                </div>
-              </div>
+              </button>
             );
           })}
-          {Array.from({ length: emptyCellsCount }, (_, i) => (
-            <div key={`empty-${i}`} className="d2-inv-cell empty" />
+          {Array.from({ length: emptyCellsCount }).map((_, idx) => (
+            <div key={`empty-${idx}`} className="rpg-bag-tile empty" aria-hidden="true" />
           ))}
         </div>
       </div>
+
+      <ItemInspectorModal
+        inspected={inspected}
+        locked={isBuildLocked}
+        onClose={() => setInspected(null)}
+        onEquip={(itemId) => sendAction('equipment_action', { characterId: ch.id, subAction: 'equip', itemId })}
+        onUnequip={(slot) => sendAction('equipment_action', { characterId: ch.id, subAction: 'unequip', slot })}
+        onUse={(item) => setPendingConsumableUse({ characterId: ch.id, item })}
+        onTrade={(itemId) => {
+          const others = Object.values(state.characters || {}).filter((o) => o.id !== ch.id);
+          if (!others.length) {
+            pushLocalToast({ title: 'NO PLAYERS', message: 'No other players available to trade with.', category: 'warning' });
+            return;
+          }
+          setTradeItemId(itemId);
+        }}
+      />
     </div>
   );
 }

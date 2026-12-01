@@ -122,8 +122,8 @@ export function DmCharModal() {
           <div className="col stack">
             <div className="panel">
               <div className="panel-subheader"><span>Equipped Gear</span></div>
-              <div className="d2-equip-grid">
-                <DiabloEquipmentGrid equipment={ch.equipment} />
+              <div>
+                <DiabloEquipmentGrid equipment={ch.equipment} character={ch} />
               </div>
             </div>
 

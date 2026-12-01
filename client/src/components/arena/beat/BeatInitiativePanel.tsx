@@ -50,7 +50,7 @@ export function BeatInitiativePanel({
                         type="button"
                         id="btn-beat-init-prev"
                         className="btn btn-xs btn-outline"
-                        onClick={() => sendAction('initiative_action', { subAction: 'prev_turn' })}
+                        onClick={() => sendAction('initiative_action', { subAction: 'prev_turn', beatId: beat.id })}
                       >
                         Prev
                       </button>
@@ -58,7 +58,7 @@ export function BeatInitiativePanel({
                         type="button"
                         id="btn-beat-init-next"
                         className="btn btn-xs btn-cyan"
-                        onClick={() => sendAction('initiative_action', { subAction: 'next_turn' })}
+                        onClick={() => sendAction('initiative_action', { subAction: 'next_turn', beatId: beat.id })}
                       >
                         Next Turn
                       </button>
@@ -66,7 +66,7 @@ export function BeatInitiativePanel({
                         type="button"
                         id="btn-beat-init-roll-all"
                         className="btn btn-xs btn-gold"
-                        onClick={() => sendAction('initiative_action', { subAction: 'roll_all' })}
+                        onClick={() => sendAction('initiative_action', { subAction: 'roll_all', beatId: beat.id })}
                       >
                         Roll All
                       </button>
@@ -78,7 +78,7 @@ export function BeatInitiativePanel({
                           type="button"
                           id="btn-beat-run-ai-dm"
                           className="btn btn-xs btn-purple"
-                          onClick={() => sendAction('initiative_action', { subAction: 'run_ai_dm' })}
+                          onClick={() => sendAction('initiative_action', { subAction: 'run_ai_dm', beatId: beat.id })}
                         >
                           Run AI Monster Turn
                         </button>
@@ -87,7 +87,7 @@ export function BeatInitiativePanel({
                         type="button"
                         id="btn-beat-init-roll-self"
                         className="btn btn-xs btn-cyan"
-                        onClick={() => sendAction('initiative_action', { subAction: 'player_roll_initiative', characterId: session.characterId })}
+                        onClick={() => sendAction('initiative_action', { subAction: 'player_roll_initiative', characterId: session.characterId, beatId: beat.id })}
                       >
                         Roll Initiative
                       </button>

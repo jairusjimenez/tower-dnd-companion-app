@@ -322,6 +322,7 @@ export function getInitialState(): GameState {
         shrineUnlocked: false,
         buildings: [],
         residents: [],
+        playerPositions: {},
         restedCharacterIdsByBeat: {},
         createdAt: new Date().toISOString(),
       },

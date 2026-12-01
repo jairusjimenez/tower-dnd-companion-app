@@ -1,4 +1,4 @@
-import type { FilteredGameState, MapToken, StoryBeat, UserRole } from '@shared/index';
+import { getTerrainEffectRule, type FilteredGameState, type MapToken, type StoryBeat, type UserRole } from '@shared/index';
 
 export function getScaledCanvasCell(
   canvas: HTMLCanvasElement,
@@ -58,16 +58,21 @@ export function findBeatTokenAt(
 ): Partial<MapToken> | null {
   if (!beat?.arena) return null;
   const { x, y } = getScaledCanvasCell(canvas, clientX, clientY, axisPad, cellPx);
+  const tile = (beat.arena.terrain || []).find((t) => t.x === x && t.y === y);
   const tok = (beat.arena.tokens || []).find((t) => t.x === x && t.y === y);
-  if (tok) return tok;
+  if (tok) return tile ? { ...tok, terrainType: tile.type } : tok;
   const chest = (beat.arena.chests || []).find((c) => c.x === x && c.y === y);
   if (chest) {
+    const kindLabel =
+      chest.kind && chest.kind !== 'standard'
+        ? ` [${chest.jammed ? 'JAMMED' : chest.kind.toUpperCase()}]`
+        : '';
     return {
       id: chest.id,
       type: 'chest',
       name: chest.opened
         ? `${chest.name} (Opened)`
-        : `${chest.name}${role === 'dm' && chest.gold ? ` (${chest.gold}G)` : ' — Tap to Open'}`,
+        : `${chest.name}${kindLabel}${role === 'dm' && chest.gold ? ` (${chest.gold}G)` : ' — Tap to Open'}`,
       hp: null,
     };
   }
@@ -80,14 +85,15 @@ export function findBeatTokenAt(
       hp: null,
     };
   }
-  const tile = (beat.arena.terrain || []).find((t) => t.x === x && t.y === y);
   if (tile) {
-    const labels: Record<string, string> = {
-      tree: 'Tree (Impassable)',
-      rock: 'Boulder / Rock (Impassable)',
-      water: 'Deep Water (Impassable)',
+    const rule = getTerrainEffectRule(tile.type);
+    return {
+      id: `terrain-${x}-${y}`,
+      type: 'terrain',
+      name: rule ? rule.label : String(tile.type || 'Terrain'),
+      terrainType: tile.type,
+      hp: null,
     };
-    return { id: `terrain-${x}-${y}`, type: 'terrain', name: labels[tile.type] || 'Impassable Terrain', hp: null };
   }
   return null;
 }

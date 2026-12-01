@@ -1,6 +1,6 @@
-# The Tower — DnD Companion App (`v0.9`)
+# The Tower — DnD Companion App (`v1.0`)
 
-A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** virtual tabletop and companion app built with **Full-Stack TypeScript, React 18 (Vite), and Fastify**, synchronized live across Dungeon Masters and Players via **Server-Sent Events (SSE)**.
+A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** virtual tabletop and companion app built with **Full-Stack TypeScript, React 18 (Vite), and Fastify**, synchronized live across Dungeon Masters and Adventurers via **Server-Sent Events (SSE)**.
 
 ![The Tower Login Screen](docs/images/login.png)
 
@@ -11,6 +11,20 @@ A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** vi
 | Mobile-First Player Dashboard | DM Sanctum — Story Beats Orchestrator |
 | :---: | :---: |
 | ![Player Dashboard](docs/images/player-dashboard.png) | ![DM Story Beats](docs/images/dm-story-beats.png) |
+
+### Version 1.0 Showcase — Biome Cities, Mobile DM Forges, Special Chests & Tower Laws
+| 2D Walkable Biome City District | Mobile Treasure Forge & Catalog |
+| :---: | :---: |
+| ![Biome City District](docs/images/v10-city-district.jpg) | ![Treasure Forge & Catalog](docs/images/v10-treasure-forge.jpg) |
+
+| Special Dungeon Chests & Reveal Modal | Rules, Active Tower Laws & Constellations |
+| :---: | :---: |
+| ![Chest Reveal Modal](docs/images/v10-chest-reveal.jpg) | ![Rules & Tower Laws](docs/images/v10-rules-tower-laws.jpg) |
+
+### Painted Biome Arenas & City Districts (`client/public/assets/`)
+| Forest Biome Arena | Volcanic Biome Arena | Royal Court District | Market Plaza District |
+| :---: | :---: | :---: | :---: |
+| ![Forest Arena](client/public/assets/arenas/arena-forest.jpg) | ![Volcanic Arena](client/public/assets/arenas/arena-volcanic.jpg) | ![Royal Court](client/public/assets/district-royal-court.jpg) | ![Market Plaza](client/public/assets/district-market-plaza.jpg) |
 
 ### Story Beat Tactical Arena Map (`20×20` Default, Biomes, Terrain, NPCs & Chests)
 ![Story Beat Tactical Arena Map](docs/images/beat-map.png)
@@ -26,7 +40,7 @@ A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** vi
 
 ---
 
-## What's Implemented (`Version 0.9`)
+## What's Implemented (`Version 1.0`)
 
 ### 1. Security, Signed Cookie Sessions & RBAC Onboarding
 - **Two-Step Authentication (`The Tower — DnD Companion App`)**: Clean glassmorphic **Username or Email -> Password** login flow with **no mock accounts or demo quick-login shortcuts**.
@@ -113,8 +127,36 @@ A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** vi
 
 ### 11. Tower Settlement Building, NPC Recruitment & Workshops (`Version 0.9`)
 - **0-Building Start & Beat-Gated Construction (`Town` Tab)**: Parties start with **0 buildings** at `Camp Zero — First Clearing`. Adventurers co-fund workshops with Gold & Mana Stones, then complete **1 / 2 / 3 Story or Combat Beats** (`Lv 1 = 1 Beat`, `Lv 2 = 2 Beats`, `Lv 3 = 3 Beats`) for construction to finish automatically.
-- **In-Beat NPC Recruitment & Crafting**: Flag beat NPCs as **Recruitable** (`Blacksmith`, `Alchemist`, `Enchanter`, `Innkeeper`, `Oracle`); players invite them during beats via `NpcDialogueModal`, then craft Lv 1–3 weapons/armor using monster material drops at the **Blacksmith Forge**, brew potions at the **Alchemist Lab**, enchant gear at the **Arcane Study**, or rest at the **Sanctuary Inn**.
+- **In-Beat NPC Recruitment & Crafting**: Flag beat NPCs as **Recruitable** (`Blacksmith`, `Alchemist`, `Enchanter`, `Innkeeper`, `Oracle`); Adventurers invite them during beats via `NpcDialogueModal`, then craft Lv 1–3 weapons/armor using monster material drops at the **Blacksmith Forge**, brew potions at the **Alchemist Lab**, enchant gear at the **Arcane Study**, or rest at the **Sanctuary Inn**.
 - **Multi-Party Visiting & Locked Deity Shrine**: Registered players from other hosted parties can visit settlements with **Visitors Allowed**, while the **Shrine of the Spire** stays locked (`shrineUnlocked: false`) until the DM unlocks it in **DM Sanctum → Towns**.
+
+### 12. Biome Cities, Walkable 2D Districts, Politics & Royal Commissions (`Version 1.0`)
+- **Multi-City Floors & 2D Walkable Districts (`SettlementMapCanvas`)**: Supports multiple Biome Cities per floor with painted 2D districts (**Royal Court**, **Artisan Quarter**, **Market Plaza**, **Guild Ward**), responsive mobile camera scaling, locked district guards, and dynamic city economy pricing.
+- **Royalty, Noble Factions, Petitions & Cross-City Ripples**: Create cities from natural-language prompts (`cityCrafter.ts`), manage Noble Factions & Royal Commissions linked to Story Beats, craft biome-specific recipes, and propagate reputation/political ripples across cities.
+
+### 13. Painted Tactical Terrain, Elemental Combos & Beat-Scoped Combat (`Version 1.0`)
+- **Painted Arena Backdrops & Sprites**: High-res painted biome arenas (`Forest`, `Volcanic`, `Frost`, `Desert`, `Dungeon`, `Shinsu`) with transparent painted props (`Tree`, `Boulder`, `Bridge`, `Brush`, `Cliff`) and smooth medallion walk motion (`walkMotion.ts`).
+- **Tactical Terrain Rules & Elemental Combos (`terrainEffects.ts`)**: `Bridge`, `Cliff`, and `Brush` elevation/cover mechanics plus live elemental terrain combos (e.g., Fire + Brush ignition, Water + Lightning conductivity).
+- **Beat-Scoped Combat Turns & DM Combat HUD (`DmCombatHud`, `beatCombatSync.ts`)**: Per-beat initiative snapshots, 1-tap AI Auto-Turn toggle, single-monster auto-act, and multi-group Beat Composer (`beatCrafter.ts`) with automatic roster synthesis.
+
+### 14. Mobile-First DM Forges & 6 Special Dungeon Chests (`Version 1.0`)
+- **Unified Mobile Forge Pattern**: Redesigned **Monsters**, **NPCs**, **Treasures**, and **Chests** tabs into mobile-first 3-tab shells with pill-badge stat cards, 1-tap prompt/random manifestation (`monsterCrafter.ts`, `npcCrafter.ts`, `treasureCrafter.ts`), and instant Beat/City quick-deploy.
+- **6 Special Dungeon Chest Types (`ChestChallengeModal` & `DmChestsTab`)**:
+  - **🔒 Locked Chest:** Stat check (`AGI`/`STR`/`INT`/`PER`/`LUCK`) within 3 tries — 3rd failed attempt triggers a trap (HP damage + Poison) and jams shut until DM re-seals.
+  - **🩸 Bloody Chest:** Sacrifice HP (clamped `>= 1 HP`) or MP for **+1 Tier upgraded loot**.
+  - **👾 Mimic Chest:** Disguised as a Standard chest to Adventurers (`filterState.ts`); transforms into a live floor-scaled **Tower Mimic** monster token when opened.
+  - **🎲 Fate / Gamble Chest:** `LUCK` roll — win for **+1 Tier & 1.5× Gold**, lose for half Gold and no items.
+  - **☠️ Trapped Chest:** Disarm (`PER`/`AGI`) for **+25% Gold**, or pry open and take trap damage + debuff (`poison` / `burn` / `slow`).
+  - **🤝 Twin-Seal Co-op Chest:** Requires 2+ Adventurers to channel; shares loot across all signers.
+- **Dramatic Chest Reveal & Audio (`ChestRevealModal`, `chestAudio.ts`)**: Tier-scaled suspense shake, particle bursts, and Web Audio chime/fanfare synthesis.
+
+### 15. Tower Laws, Constellation Sponsor System, Recap Studio & Session Gateway (`Version 1.0`)
+- **Rules & Deities — Constellation Sponsor System (`DmRulesTab`)**:
+  - **1-Tap Ruleset Presets** (*Tower System*, *Classic 5e*, *Gritty Hardcore*) and **6 Live Server-Enforced Tower Laws** (`Blood Moon`, `Mana Surge`, `Mana Drought`, `Glass Cannon`, `Iron Bastion`, `Blessed Spire`) displayed as glowing pills on both DM and Adventurer HUDs.
+  - **Automatic Favor Tiers** (*Acolyte 1.0×* → *Devotee 1.25×* → *Champion 1.5×* → *Avatar 2.0×*) scaling Miracle power, **Constellation Whispers & Gifts** (`+Favor` / `+Gold`), **Active Divine Edicts**, **Divine Wrath** curses, **Deity Forge + Auto-Generator**, and a Floor 1 Patron Deity unlock toggle.
+- **Invites & Log — Live DM Command & Recap Studio (`DmSessionTab`, `DmChroniclePanel`)**:
+  - 3-tab mobile hub (`Chronicle`, `Invites`, `Broadcast & Log`) with tagged Table-Talk notes, **1-Tap Session MVP Awards** (`+XP / +Gold / +Favor` synced into Narrator Director's Notes), **Copy Invite Link**, inline **Character Reassignment**, **1-Tap Broadcast Presets**, and a **Unified Searchable Log** (`Activity`, `Chronicle`, `Dice Rolls`).
+- **Session Gateway Control Deck (`DmSessionModal`)**: Glowing Live/Paused readiness card, **Copy Join Link**, **1-Tap Pause Banner Presets**, sleek session-increment toggle switch, and **Save Title & Banner** without disrupting live/paused state.
 
 ---
 
@@ -141,22 +183,23 @@ dnd-vtt/
 │   ├── auth/                   # scrypt passwords & HMAC-SHA256 HttpOnly cookie sessions
 │   ├── routes/                 # /health, /api/auth/*, /api/state, /api/events, /api/action
 │   ├── actions/                # Zod-validated handlers (session, combat, character, item, map, story)
-│   ├── services/               # dice, art, deities, aiDm & shared state mutation helpers
+│   ├── services/               # dice, art, deities, aiDm, narrator, crafters (beat/city/monster/npc/spell/treasure), terrainEffects
 │   ├── realtime/               # Role- & character-filtered SSE broadcaster
 │   └── store/                  # initialState, filterState/per-player masking, JsonStateRepository
 ├── client/                     # React + Vite frontend
+│   ├── public/assets/          # Painted biome arenas, walkable city districts, portraits & terrain sprites
 │   ├── index.html
 │   ├── vite.config.ts / tsconfig.json
 │   └── src/
 │       ├── main.tsx / App.tsx
 │       ├── context/            # VttContext (cookie bootstrap, SSE sync, toasts, modals)
 │       ├── services/           # apiFetch & sendGameAction
-│       ├── utils/              # npcInteraction (Move & Interact reachability)
-│       ├── canvas/             # Scaled canvas coordinates & Tower / Beat arena renderers
-│       ├── components/         # auth/, onboarding/, player/, dm/, arena/ (PlayerCombatHud), modals/, common/
-│       └── styles/             # base.css, login.css, layout.css, game.css, index.css
+│       ├── utils/              # npcInteraction, chestAudio
+│       ├── canvas/             # Scaled canvas coordinates, walkMotion, arenaFx, Tower/Beat/Settlement renderers
+│       ├── components/         # auth/, onboarding/, player/, dm/, arena/ (PlayerCombatHud, DmCombatHud), modals/, common/
+│       └── styles/             # base.css, login.css, layout.css, game.css, modules/ (dm-mobile.css, combat-modals.css, ...)
 ├── tests/
-│   └── integration.test.ts     # 18 unit, persistence, RBAC & full campaign integration suites
+│   └── integration.test.ts     # 39 unit, persistence, RBAC, Biome Cities, Forges, Special Chests & Constellation suites
 ├── package.json / tsconfig.base.json / tsconfig.server.json
 ├── Dockerfile                  # Multi-stage Node 20 Alpine production build
 ├── render.yaml                 # Render Web Service blueprint
@@ -167,7 +210,7 @@ dnd-vtt/
 
 ## Balance: "Tower-Hard Ascent" Curve
 
-Climbers start fragile and every early fight is tense, then power compounds as they climb. All tuning numbers live in [`shared/balance.ts`](shared/balance.ts) (single source of truth for server enforcement and client previews). These defaults apply to **new campaigns** (use **Reset** in the DM Sanctum to start fresh); existing saves keep their stored formulas.
+Adventurers start fragile and every early fight is tense, then power compounds as they climb. All tuning numbers live in [`shared/balance.ts`](shared/balance.ts) (single source of truth for server enforcement and client previews). These defaults apply to **new campaigns** (use **Reset** in the DM Sanctum to start fresh); existing saves keep their stored formulas.
 
 | Lever | Early game (Lv 1) | Growth |
 | :--- | :--- | :--- |
@@ -209,7 +252,7 @@ npm run dev:client
 npm run typecheck
 npm test
 ```
-(`npm test` runs `tsx tests/integration.test.ts` across all 18 suites: shared rules/determinism, `JsonStateRepository` atomic persistence & backup recovery, HttpOnly cookie RBAC & security headers, per-player Observe masking, NPC proximity, and full DM/Player campaign workflows.)
+(`npm test` runs `tsx tests/integration.test.ts` across all 39 suites: shared rules/determinism, `JsonStateRepository` atomic persistence & backup recovery, HttpOnly cookie RBAC & security headers, per-player Observe masking, tactical terrain & elemental combos, Biome Cities & politics, DM Forges, 6 Special Dungeon Chests, Tower Laws & Constellations, and Session Chronicle MVP Studio.)
 
 ---
 

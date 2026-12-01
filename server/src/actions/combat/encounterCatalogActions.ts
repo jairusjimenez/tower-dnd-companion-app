@@ -1,42 +1,203 @@
 import crypto from 'node:crypto';
 import {
+  CHEST_KINDS,
   CHEST_TIERS,
   CHEST_TIER_LOOT_TABLES,
   MONSTER_ATTACK_AREAS,
+  NPC_ICON_IDS,
   TOKEN_ICON_META,
   UNIT_EFFECT_META,
   clampAttackAreaModifier,
   computePassiveModifiers,
+  getChestDefaultsForFloor,
   inferDefaultAttackAreaForMonster,
+  inferNpcIconId,
+  inferSettlementRoleFromLabel,
+  isTerrainImpassable,
   getDefaultLootTableForMonster,
   getDefaultSkillsForMonster,
+  rollChestLoot,
+  scaleMonsterForFloor,
+  scaleTreasureForFloor,
   type AttackArea,
   type Character,
+  type ChestKind,
+  type ChestLootSummary,
   type ChestTier,
+  type CityRoyalty,
+  type MapChest,
+  type MapToken,
   type Monster,
   type MonsterAttackArea,
   type MonsterSkill,
+  type NpcIconId,
+  type SettlementNpcRole,
   type TokenIconId,
   type UnitEffectKind,
   type UnitEffectSpec,
 } from '../../../../shared';
 import { rollDiceServer } from '../../services/dice';
+import { syncCombatToBeat } from '../../services/beatCombatSync';
+import {
+  generateRandomFloorMonster,
+  manifestMonsterFromPrompt,
+  type MonsterArchetypeId,
+} from '../../services/monsterCrafter';
+import {
+  generateRandomFloorNpc,
+  manifestNpcFromPrompt,
+  type NpcArchetypeId,
+} from '../../services/npcCrafter';
+import {
+  generateRandomFloorTreasure,
+  manifestTreasureFromPrompt,
+  type TreasureArchetypeId,
+} from '../../services/treasureCrafter';
 import {
   applyUnitEffect,
   commitState,
+  createInventoryItem,
+  logPlayerHistory,
   pushSystemToast,
+  recordChronicleEvent,
   syncCharacterDerived,
   syncMonsterDerived,
 } from '../../services/gameHelpers';
+import { ensureBeatArena } from '../../store/initialState';
 import {
   type ActionRequestContext,
   type ActionResult,
 } from '../types';
+import { spawnMonsterAction } from './monsterActions';
 
-export function bestiaryAction(ctx: ActionRequestContext, payload: Record<string, unknown>): ActionResult {
+export async function bestiaryAction(ctx: ActionRequestContext, payload: Record<string, unknown>): Promise<ActionResult> {
   if (ctx.role !== 'dm') return { status: 403, error: 'Only the Dungeon Master can edit the Monster Bestiary.' };
   const sub = String(payload.subAction || '');
   ctx.state.bestiary = ctx.state.bestiary || [];
+
+  if (sub === 'manifest_monster') {
+    const floor = Math.max(1, Math.min(100, Math.trunc(Number(payload.floor) || 1)));
+    const floorObj = (ctx.state.map?.floors || []).find((f) => Number(f.number) === floor);
+    const themeId = String(payload.themeId || floorObj?.theme || 'forest').trim() || 'forest';
+    const archetype = typeof payload.archetype === 'string' ? (payload.archetype as MonsterArchetypeId) : undefined;
+    const draft = await manifestMonsterFromPrompt({
+      prompt: typeof payload.prompt === 'string' ? payload.prompt : '',
+      archetype,
+      floor,
+      themeId,
+      skipAi: Boolean(payload.skipAi),
+    });
+    return { ok: true, draft };
+  }
+
+  if (sub === 'random_floor_monster') {
+    const floor = Math.max(1, Math.min(100, Math.trunc(Number(payload.floor) || 1)));
+    const floorObj = (ctx.state.map?.floors || []).find((f) => Number(f.number) === floor);
+    const themeId = String(payload.themeId || floorObj?.theme || 'forest').trim() || 'forest';
+    const archetype = typeof payload.archetype === 'string' ? (payload.archetype as MonsterArchetypeId) : undefined;
+    const draft = generateRandomFloorMonster({ floor, themeId, archetype });
+    return { ok: true, draft };
+  }
+
+  if (sub === 'quick_spawn_to_beat') {
+    const bestiaryId = String(payload.bestiaryId || '');
+    const bestiaryEntry = ctx.state.bestiary.find((b) => b.id === bestiaryId);
+    if (!bestiaryEntry) return { status: 404, error: 'Bestiary monster not found.' };
+
+    const beat = payload.beatId
+      ? (ctx.state.storyBeats || []).find((b) => b.id === String(payload.beatId))
+      : (ctx.state.storyBeats || [])
+          .slice()
+          .reverse()
+          .find((b) => b.presented && b.status === 'active' && b.beatType !== 'narration');
+    if (!beat || beat.beatType === 'narration') {
+      return { status: 400, error: 'No active combat beat found to spawn into.' };
+    }
+
+    beat.arena = beat.arena || { cols: 20, rows: 20, biome: 'forest', terrain: [], tokens: [], chests: [] };
+    beat.arena.tokens = beat.arena.tokens || [];
+    beat.encounters = beat.encounters || [];
+
+    const cols = beat.arena.cols || 20;
+    const rows = beat.arena.rows || 20;
+    const qty = Math.max(1, Math.min(8, Math.trunc(Number(payload.qty) || 1)));
+    const floor = Math.max(1, Number(beat.floor || 1));
+    const scaled = scaleMonsterForFloor(bestiaryEntry, floor);
+    const existingWithBase = beat.arena.tokens.filter(
+      (t) => t.type === 'monster' && t.name.replace(/\s+#\d+$/, '').toLowerCase() === bestiaryEntry.name.toLowerCase(),
+    ).length;
+
+    const occupied = new Set<string>([
+      ...beat.arena.tokens.map((t) => `${t.x},${t.y}`),
+      ...(beat.arena.chests || []).map((c) => `${c.x},${c.y}`),
+      ...(beat.arena.terrain || []).filter((t) => isTerrainImpassable(t)).map((t) => `${t.x},${t.y}`),
+    ]);
+
+    const findOpenCell = (startIdx: number): { x: number; y: number } => {
+      for (let y = 2; y < rows; y += 1) {
+        for (let offset = 0; offset < cols; offset += 1) {
+          const x = (Math.floor(cols / 2) - 2 + startIdx * 2 + offset) % cols;
+          const safeX = (x + cols) % cols;
+          const key = `${safeX},${y}`;
+          if (!occupied.has(key)) {
+            occupied.add(key);
+            return { x: safeX, y };
+          }
+        }
+      }
+      return { x: Math.min(cols - 1, 2 + startIdx), y: 2 };
+    };
+
+    const spawned: Monster[] = [];
+    for (let i = 0; i < qty; i += 1) {
+      const idxNum = existingWithBase + i + 1;
+      const monName = qty > 1 || existingWithBase > 0 ? `${bestiaryEntry.name} #${idxNum}` : bestiaryEntry.name;
+      const pos = findOpenCell(i);
+      const spec = {
+        name: monName,
+        floor,
+        maxHp: scaled.maxHp,
+        ac: scaled.ac,
+        dr: scaled.dr,
+        rangeSpaces: bestiaryEntry.rangeSpaces,
+        iconId: bestiaryEntry.iconId,
+        attackArea: bestiaryEntry.attackArea,
+        attackAreaModifier: bestiaryEntry.attackAreaModifier,
+        attackFormula: scaled.attackFormula,
+        damageFormula: scaled.damageFormula,
+        healFormula: bestiaryEntry.healFormula,
+        effectSpec: bestiaryEntry.effectSpec,
+        dropsChest: bestiaryEntry.dropsChest,
+        chestTier: bestiaryEntry.chestTier,
+        skills: bestiaryEntry.skills,
+        startX: pos.x + 1,
+        startY: pos.y + 1,
+      };
+      const spawnRes = spawnMonsterAction(ctx, spec);
+      const spawnedMon = spawnRes.monster as Monster | undefined;
+      if (spawnedMon) {
+        spawned.push(spawnedMon);
+        beat.encounters.push(spec);
+        beat.arena.tokens.push({
+          id: spawnedMon.id,
+          name: spawnedMon.name,
+          type: 'monster',
+          x: pos.x,
+          y: pos.y,
+          color: '#ef4444',
+          hp: spawnedMon.hp,
+          maxHp: spawnedMon.maxHp,
+          hiddenFromPlayers: Boolean(spawnedMon.hiddenFromPlayers),
+          label: spawnedMon.name.split(/\s+/).map((w) => w[0]).join('').toUpperCase().slice(0, 2) || 'MN',
+          ...(spawnedMon.iconId ? { iconId: spawnedMon.iconId } : {}),
+        });
+      }
+    }
+
+    syncCombatToBeat(ctx.state, beat.id);
+    commitState(ctx);
+    return { ok: true, beatId: beat.id, spawned };
+  }
 
   if (sub === 'add' || sub === 'update') {
     const name = String(payload.name || '').trim().slice(0, 60);
@@ -132,10 +293,42 @@ export function bestiaryAction(ctx: ActionRequestContext, payload: Record<string
   return { status: 400, error: `Unknown bestiary subAction: ${sub}` };
 }
 
+const VALID_SETTLEMENT_ROLES: SettlementNpcRole[] = [
+  'blacksmith',
+  'alchemist',
+  'enchanter',
+  'innkeeper',
+  'oracle',
+  'villager',
+];
+
 export function npcAction(ctx: ActionRequestContext, payload: Record<string, unknown>): ActionResult {
   if (ctx.role !== 'dm') return { status: 403, error: 'Only the Dungeon Master can edit the NPC Roster.' };
   const sub = String(payload.subAction || '');
   ctx.state.npcRoster = ctx.state.npcRoster || [];
+
+  if (sub === 'manifest_npc_draft') {
+    const rawOrigin = String(payload.origin || '');
+    const origin = ['Manhwa', 'D&D', 'Custom'].includes(rawOrigin)
+      ? (rawOrigin as 'Manhwa' | 'D&D' | 'Custom')
+      : undefined;
+    const rawArch = String(payload.archetype || '');
+    const archetype = ['guide', 'artisan', 'noble', 'mentor', 'guardian', 'quest_giver'].includes(rawArch)
+      ? (rawArch as NpcArchetypeId)
+      : undefined;
+    const draft = manifestNpcFromPrompt({
+      prompt: typeof payload.prompt === 'string' ? payload.prompt : '',
+      floor: Number(payload.floor || 1),
+      archetype,
+      origin,
+    });
+    return { ok: true, draft };
+  }
+
+  if (sub === 'random_floor_npc') {
+    const draft = generateRandomFloorNpc(Number(payload.floor || 1));
+    return { ok: true, draft };
+  }
 
   if (sub === 'add' || sub === 'update') {
     const name = String(payload.name || '').trim().slice(0, 60);
@@ -143,8 +336,19 @@ export function npcAction(ctx: ActionRequestContext, payload: Record<string, unk
     const existingIdx = sub === 'update' ? ctx.state.npcRoster.findIndex((n) => n.id === String(payload.id || '')) : -1;
     if (sub === 'update' && existingIdx === -1) return { status: 404, error: 'NPC entry not found.' };
 
+    const role = String(payload.role || 'Ally').trim().slice(0, 60) || 'Ally';
     const rawOrigin = String(payload.origin || 'Custom');
     const origin = (['Manhwa', 'D&D', 'Custom'].includes(rawOrigin) ? rawOrigin : 'Custom') as 'Manhwa' | 'D&D' | 'Custom';
+    const rawIconId = String(payload.iconId || '').trim() as NpcIconId;
+    const iconId: NpcIconId = (NPC_ICON_IDS as readonly string[]).includes(rawIconId)
+      ? rawIconId
+      : inferNpcIconId(name, role);
+    const recruitable = Boolean(payload.recruitable);
+    const rawSetRole = String(payload.settlementRole || '').trim() as SettlementNpcRole;
+    const settlementRole: SettlementNpcRole = VALID_SETTLEMENT_ROLES.includes(rawSetRole)
+      ? rawSetRole
+      : inferSettlementRoleFromLabel(role);
+
     const rawStats = (payload.stats && typeof payload.stats === 'object' ? payload.stats : {}) as Record<string, unknown>;
     const stats = {
       STR: Math.max(1, Math.trunc(Number(rawStats.STR ?? 10))),
@@ -159,8 +363,9 @@ export function npcAction(ctx: ActionRequestContext, payload: Record<string, unk
     const entry = {
       id: sub === 'update' ? String(payload.id) : `npc-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
       name,
-      role: String(payload.role || 'Ally').trim().slice(0, 60),
+      role,
       origin,
+      iconId,
       level: Math.max(1, Math.trunc(Number(payload.level || 1))),
       firstAppearedFloor,
       stats,
@@ -168,12 +373,166 @@ export function npcAction(ctx: ActionRequestContext, payload: Record<string, unk
       ac: Math.max(1, Math.trunc(Number(payload.ac || 13))),
       story: String(payload.story || '').trim().slice(0, 400),
       dialogue: String(payload.dialogue || '').trim().slice(0, 240),
+      recruitable,
+      settlementRole,
       appearances: prevAppearances.length > 0 ? prevAppearances : [{ floor: firstAppearedFloor, beatTitle: `${firstAppearedFloor}F Roster Entry` }],
     };
     if (sub === 'update') ctx.state.npcRoster[existingIdx] = entry;
     else ctx.state.npcRoster.unshift(entry);
     commitState(ctx);
     return { ok: true, entry, npcRoster: ctx.state.npcRoster };
+  }
+
+  if (sub === 'deploy_to_settlement') {
+    const npc = ctx.state.npcRoster.find((n) => n.id === String(payload.id || ''));
+    if (!npc) return { status: 404, error: 'NPC entry not found.' };
+    const settlements = ctx.state.settlements || [];
+    const settlement = payload.settlementId
+      ? settlements.find((s) => s.id === String(payload.settlementId))
+      : settlements[0];
+    if (!settlement) return { status: 404, error: 'Target settlement or city not found.' };
+
+    const isCity = settlement.kind === 'city';
+    const districtId = payload.districtId
+      ? String(payload.districtId)
+      : isCity
+        ? settlement.districts?.[0]?.id
+        : undefined;
+    const asRoyalty = Boolean(payload.asRoyalty) && isCity;
+
+    if (asRoyalty) {
+      settlement.royalties = settlement.royalties || [];
+      const dup = settlement.royalties.some((r) => r.name.toLowerCase() === npc.name.toLowerCase());
+      if (!dup) {
+        const royalty: CityRoyalty = {
+          id: `roy-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          name: npc.name,
+          title: npc.role || 'Noble',
+          role: 'noble',
+          disposition: 'friendly',
+          dialogue: npc.dialogue || `Greetings, Adventurers. Welcome to ${settlement.name}.`,
+          districtId: districtId || settlement.districts?.[0]?.id || 'dist-royal',
+          iconId: npc.iconId || 'quest_giver',
+        };
+        settlement.royalties.push(royalty);
+      }
+      pushSystemToast(ctx, {
+        title: 'ROYALTY ASSIGNED!',
+        message: `${npc.name} joined ${settlement.name}'s Royal Court!`,
+        category: 'loot',
+      });
+      recordChronicleEvent(ctx.state, {
+        floor: settlement.floor || npc.firstAppearedFloor || 1,
+        category: 'npc',
+        actor: 'Dungeon Master',
+        target: npc.name,
+        summary: `Assigned ${npc.name} (${npc.role}) to ${settlement.name}'s Royal Court.`,
+      });
+    } else {
+      settlement.residents = settlement.residents || [];
+      const dup = settlement.residents.some((r) => r.name.toLowerCase() === npc.name.toLowerCase());
+      if (!dup) {
+        const role = npc.settlementRole || inferSettlementRoleFromLabel(npc.role);
+        settlement.residents.push({
+          id: `res-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          name: npc.name,
+          role,
+          ...(districtId ? { districtId } : {}),
+          iconId: npc.iconId || inferNpcIconId(npc.name, npc.role),
+          dialogue: npc.dialogue || `Ready to serve Adventurers in ${settlement.name}!`,
+          recruitedBy: 'Dungeon Master',
+          recruitedFloor: npc.firstAppearedFloor || 1,
+          recruitedAt: new Date().toISOString(),
+        });
+      }
+      pushSystemToast(ctx, {
+        title: 'NPC DEPLOYED TO CITY!',
+        message: `${npc.name} now resides in ${settlement.name}!`,
+        category: 'loot',
+      });
+      recordChronicleEvent(ctx.state, {
+        floor: settlement.floor || npc.firstAppearedFloor || 1,
+        category: 'npc',
+        actor: 'Dungeon Master',
+        target: npc.name,
+        summary: `Assigned ${npc.name} (${npc.role}) to ${settlement.name}.`,
+      });
+    }
+
+    commitState(ctx);
+    return { ok: true, settlement, npc };
+  }
+
+  if (sub === 'deploy_to_beat') {
+    const npc = ctx.state.npcRoster.find((n) => n.id === String(payload.id || ''));
+    if (!npc) return { status: 404, error: 'NPC entry not found.' };
+    const beats = ctx.state.storyBeats || [];
+    const beat = payload.beatId
+      ? beats.find((b) => b.id === String(payload.beatId))
+      : beats.find((b) => b.presented && b.status !== 'resolved') || beats.find((b) => b.status === 'active');
+    if (!beat) return { status: 404, error: 'No active or matching Story Beat found to deploy into.' };
+
+    const arena = ensureBeatArena(beat, ctx.state.characters);
+    const occupied = new Set(arena.tokens.map((t) => `${t.x},${t.y}`));
+    let spawnX = Math.max(0, Math.floor(arena.cols / 2));
+    let spawnY = Math.max(0, Math.floor(arena.rows / 3));
+    outer: for (let r = 0; r < 6; r++) {
+      for (let dx = -r; dx <= r; dx++) {
+        for (let dy = -r; dy <= r; dy++) {
+          const cx = Math.max(0, Math.min(arena.cols - 1, spawnX + dx));
+          const cy = Math.max(0, Math.min(arena.rows - 1, spawnY + dy));
+          if (!occupied.has(`${cx},${cy}`)) {
+            spawnX = cx;
+            spawnY = cy;
+            break outer;
+          }
+        }
+      }
+    }
+
+    const iconId = npc.iconId || inferNpcIconId(npc.name, npc.role);
+    const settlementRole = npc.settlementRole || inferSettlementRoleFromLabel(npc.role);
+    const token: MapToken = {
+      id: `npc-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+      name: npc.name,
+      iconId,
+      npcRole: npc.role,
+      dialogue: npc.dialogue || `Greetings, Adventurers. Speak with ${npc.name}.`,
+      rewardType: 'none',
+      recruitable: Boolean(npc.recruitable),
+      settlementRole,
+      type: 'npc',
+      x: spawnX,
+      y: spawnY,
+      color: '#10b981',
+      hp: npc.maxHp,
+      maxHp: npc.maxHp,
+      label: npc.name.split(/\s+/).map((w) => w[0]).join('').toUpperCase().slice(0, 2) || 'NP',
+    };
+    arena.tokens.push(token);
+
+    npc.appearances = npc.appearances || [];
+    if (!npc.appearances.some((a) => a.beatId === beat.id)) {
+      npc.appearances.push({ floor: beat.floor, beatTitle: beat.title, beatId: beat.id });
+    }
+
+    pushSystemToast(ctx, {
+      title: 'NPC DROPPED INTO BEAT!',
+      message: `${npc.name} appeared in "${beat.title}" (${beat.floor}F)!`,
+      category: 'info',
+    });
+    recordChronicleEvent(ctx.state, {
+      floor: beat.floor,
+      beatId: beat.id,
+      beatTitle: beat.title,
+      category: 'npc',
+      actor: 'Dungeon Master',
+      target: npc.name,
+      summary: `Placed ${npc.name} (${npc.role}) into "${beat.title}" (${beat.floor}F).`,
+    });
+
+    commitState(ctx);
+    return { ok: true, token, beat, npc };
   }
 
   if (sub === 'remove') {
@@ -190,6 +549,32 @@ export function treasureAction(ctx: ActionRequestContext, payload: Record<string
   if (ctx.role !== 'dm') return { status: 403, error: 'Only the Dungeon Master can edit the Treasure Catalog.' };
   const sub = String(payload.subAction || '');
   ctx.state.treasureCatalog = ctx.state.treasureCatalog || [];
+
+  if (sub === 'manifest_treasure_draft') {
+    const rawOrigin = String(payload.origin || '');
+    const origin = ['Manhwa', 'D&D', 'Custom'].includes(rawOrigin)
+      ? (rawOrigin as 'Manhwa' | 'D&D' | 'Custom')
+      : undefined;
+    const rawTier = String(payload.tier || '');
+    const tier = CHEST_TIERS.includes(rawTier as ChestTier) ? (rawTier as ChestTier) : undefined;
+    const rawArch = String(payload.archetype || '');
+    const archetype = ['melee_weapon', 'ranged_weapon', 'armor', 'relic', 'skill_book', 'consumable'].includes(rawArch)
+      ? (rawArch as TreasureArchetypeId)
+      : undefined;
+    const draft = manifestTreasureFromPrompt({
+      prompt: typeof payload.prompt === 'string' ? payload.prompt : '',
+      floor: Number(payload.floor || 1),
+      archetype,
+      tier,
+      origin,
+    });
+    return { ok: true, draft };
+  }
+
+  if (sub === 'random_floor_treasure') {
+    const draft = generateRandomFloorTreasure(Number(payload.floor || 1));
+    return { ok: true, draft };
+  }
 
   if (sub === 'add' || sub === 'update') {
     const name = String(payload.name || '').trim().slice(0, 60);
@@ -225,6 +610,122 @@ export function treasureAction(ctx: ActionRequestContext, payload: Record<string
     return { ok: true, entry, treasureCatalog: ctx.state.treasureCatalog };
   }
 
+  if (sub === 'grant_to_character') {
+    const treasure = ctx.state.treasureCatalog.find((t) => t.id === String(payload.id || ''));
+    if (!treasure) return { status: 404, error: 'Treasure entry not found.' };
+    const targetFloor = Math.max(1, Math.trunc(Number(payload.floor || treasure.floorLevel || 1)));
+    const scaled = scaleTreasureForFloor(treasure, targetFloor);
+    const charId = String(payload.characterId || '');
+    const recipients: Character[] =
+      charId === 'all'
+        ? Object.values(ctx.state.characters)
+        : ctx.state.characters[charId]
+          ? [ctx.state.characters[charId]]
+          : [];
+    if (recipients.length === 0) return { status: 404, error: 'Target Adventurer not found.' };
+
+    for (const ch of recipients) {
+      ch.inventory = ch.inventory || [];
+      const item = createInventoryItem({
+        name: scaled.name,
+        category: scaled.category,
+        slot: scaled.slot || '',
+        qty: 1,
+        tier: scaled.tier,
+        attackBonus: scaled.attackBonus,
+        damageDice: scaled.damageDice,
+        acBonus: scaled.acBonus,
+        drBonus: scaled.drBonus,
+        healHp: scaled.category === 'consumable' ? Math.max(15, scaled.floorLevel * 10) : 0,
+        notes: scaled.notes || '',
+      });
+      ch.inventory.push(item);
+      syncCharacterDerived(ctx, ch.id);
+      logPlayerHistory(ctx.state, ch.id, 'loot', `Received ${scaled.tier} ${scaled.name} (${targetFloor}F) from DM`);
+    }
+
+    const whoLabel = recipients.length > 1 ? 'the Party' : recipients[0].name;
+    pushSystemToast(ctx, {
+      title: 'TREASURE GRANTED!',
+      message: `Awarded ${scaled.tier} ${scaled.name} (${targetFloor}F) to ${whoLabel}!`,
+      category: 'loot',
+    });
+    recordChronicleEvent(ctx.state, {
+      floor: targetFloor,
+      category: 'loot',
+      actor: 'Dungeon Master',
+      target: whoLabel,
+      summary: `Granted ${scaled.tier} ${scaled.name} (${targetFloor}F) to ${whoLabel}.`,
+    });
+    commitState(ctx);
+    return { ok: true, grantedCount: recipients.length, itemName: scaled.name, tier: scaled.tier };
+  }
+
+  if (sub === 'drop_chest_to_beat') {
+    const treasure = ctx.state.treasureCatalog.find((t) => t.id === String(payload.id || ''));
+    if (!treasure) return { status: 404, error: 'Treasure entry not found.' };
+    const beats = ctx.state.storyBeats || [];
+    const beat = payload.beatId
+      ? beats.find((b) => b.id === String(payload.beatId))
+      : beats.find((b) => b.presented && b.status !== 'resolved') || beats.find((b) => b.status === 'active');
+    if (!beat) return { status: 404, error: 'No active Story Beat found to drop chest into.' };
+
+    const arena = ensureBeatArena(beat, ctx.state.characters);
+    const targetFloor = Math.max(1, Math.trunc(Number(payload.floor || beat.floor || treasure.floorLevel || 1)));
+    const scaled = scaleTreasureForFloor(treasure, targetFloor);
+
+    const occupied = new Set([
+      ...arena.tokens.map((t) => `${t.x},${t.y}`),
+      ...(arena.chests || []).map((c) => `${c.x},${c.y}`),
+    ]);
+    let spawnX = Math.max(0, Math.floor(arena.cols / 2));
+    let spawnY = Math.max(0, Math.floor(arena.rows / 3));
+    outer: for (let r = 0; r < 6; r++) {
+      for (let dx = -r; dx <= r; dx++) {
+        for (let dy = -r; dy <= r; dy++) {
+          const cx = Math.max(0, Math.min(arena.cols - 1, spawnX + dx));
+          const cy = Math.max(0, Math.min(arena.rows - 1, spawnY + dy));
+          if (!occupied.has(`${cx},${cy}`)) {
+            spawnX = cx;
+            spawnY = cy;
+            break outer;
+          }
+        }
+      }
+    }
+
+    const chest: MapChest = {
+      id: `chest-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+      name: `${scaled.tier} ${scaled.name} Chest`,
+      tier: scaled.tier,
+      x: spawnX,
+      y: spawnY,
+      gold: scaled.scaledGold,
+      manaStones: scaled.scaledManaStones,
+      itemName: scaled.name,
+      itemCategory: scaled.category,
+      opened: false,
+    };
+    arena.chests = arena.chests || [];
+    arena.chests.push(chest);
+
+    pushSystemToast(ctx, {
+      title: 'TREASURE CHEST DROPPED!',
+      message: `Dropped ${chest.name} into "${beat.title}" (${beat.floor}F)!`,
+      category: 'loot',
+    });
+    recordChronicleEvent(ctx.state, {
+      floor: beat.floor,
+      beatId: beat.id,
+      beatTitle: beat.title,
+      category: 'loot',
+      actor: 'Dungeon Master',
+      summary: `Placed ${chest.name} (${scaled.scaledGold}G, ${scaled.scaledManaStones} Stones) in "${beat.title}".`,
+    });
+    commitState(ctx);
+    return { ok: true, chest, beat };
+  }
+
   if (sub === 'remove') {
     const id = String(payload.id || '');
     ctx.state.treasureCatalog = ctx.state.treasureCatalog.filter((t) => t.id !== id);
@@ -238,11 +739,209 @@ export function treasureAction(ctx: ActionRequestContext, payload: Record<string
 export function chestCatalogAction(ctx: ActionRequestContext, payload: Record<string, unknown>): ActionResult {
   if (ctx.role !== 'dm') return { status: 403, error: 'Only the Dungeon Master can edit the Chest Catalog.' };
   const sub = String(payload.subAction || 'update_tier');
+
+  if (sub === 'reseal_placed_chest') {
+    const beat = (ctx.state.storyBeats || []).find((b) => b.id === String(payload.beatId || ''));
+    if (!beat?.arena) return { status: 404, error: 'Story Beat arena not found.' };
+    const chest = (beat.arena.chests || []).find((c) => c.id === String(payload.chestId || ''));
+    if (!chest) return { status: 404, error: 'Placed chest not found.' };
+    chest.opened = false;
+    chest.jammed = false;
+    chest.lockAttemptsUsed = 0;
+    chest.trapDisarmed = false;
+    chest.coopSigners = [];
+    chest.mimicTriggered = false;
+    chest.lastLootSummary = undefined;
+    pushSystemToast(ctx, {
+      title: 'CHEST RE-SEALED',
+      message: `${chest.name} in "${beat.title}" is sealed again!`,
+      category: 'loot',
+    });
+    commitState(ctx);
+    return { ok: true, chest, beat };
+  }
+
+  if (sub === 'remove_placed_chest') {
+    const beat = (ctx.state.storyBeats || []).find((b) => b.id === String(payload.beatId || ''));
+    if (!beat?.arena) return { status: 404, error: 'Story Beat arena not found.' };
+    const chestId = String(payload.chestId || '');
+    beat.arena.chests = (beat.arena.chests || []).filter((c) => c.id !== chestId);
+    commitState(ctx);
+    return { ok: true, beat };
+  }
+
   const rawTier = String(payload.tier || 'Common');
   if (!CHEST_TIERS.includes(rawTier as ChestTier)) {
     return { status: 400, error: `Invalid chest tier: ${rawTier}` };
   }
   const tier = rawTier as ChestTier;
+
+  if (sub === 'spawn_tier_chest_to_beat') {
+    const beats = ctx.state.storyBeats || [];
+    const beat = payload.beatId
+      ? beats.find((b) => b.id === String(payload.beatId))
+      : beats.find((b) => b.presented && b.status !== 'resolved') || beats.find((b) => b.status === 'active');
+    if (!beat) return { status: 404, error: 'No active Story Beat found to drop chest into.' };
+
+    const arena = ensureBeatArena(beat, ctx.state.characters);
+    const targetFloor = Math.max(1, Math.trunc(Number(payload.floor || beat.floor || 1)));
+    const defaults = getChestDefaultsForFloor(tier, targetFloor, ctx.state.chestCatalog);
+
+    const occupied = new Set([
+      ...arena.tokens.map((t) => `${t.x},${t.y}`),
+      ...(arena.chests || []).map((c) => `${c.x},${c.y}`),
+    ]);
+    let spawnX = Math.max(0, Math.floor(arena.cols / 2));
+    let spawnY = Math.max(0, Math.floor(arena.rows / 3));
+    outer: for (let r = 0; r < 6; r++) {
+      for (let dx = -r; dx <= r; dx++) {
+        for (let dy = -r; dy <= r; dy++) {
+          const cx = Math.max(0, Math.min(arena.cols - 1, spawnX + dx));
+          const cy = Math.max(0, Math.min(arena.rows - 1, spawnY + dy));
+          if (!occupied.has(`${cx},${cy}`)) {
+            spawnX = cx;
+            spawnY = cy;
+            break outer;
+          }
+        }
+      }
+    }
+
+    const rawKind = String(payload.kind || 'standard') as ChestKind;
+    const kind: ChestKind = CHEST_KINDS.includes(rawKind) ? rawKind : 'standard';
+    const rawStat = String(payload.lockStat || 'AGI');
+    const lockStat = (['STR', 'AGI', 'VIT', 'INT', 'PER', 'LUCK'].includes(rawStat) ? rawStat : 'AGI') as MapChest['lockStat'];
+    const rawTrap = String(payload.trapEffect || 'poison');
+    const trapEffect = (['poison', 'burn', 'slow'].includes(rawTrap) ? rawTrap : 'poison') as MapChest['trapEffect'];
+
+    const chest: MapChest = {
+      id: `chest-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+      name: String(payload.name || defaults.name).trim().slice(0, 60) || defaults.name,
+      tier,
+      kind,
+      ...(kind === 'locked' || kind === 'fate' || kind === 'trapped'
+        ? {
+            lockStat: kind === 'fate' ? 'LUCK' : lockStat,
+            lockDc: Math.max(2, Math.min(35, Math.trunc(Number(payload.lockDc || 10 + targetFloor)))),
+          }
+        : {}),
+      ...(kind === 'locked' ? { lockAttemptsUsed: 0, lockMaxAttempts: 3, jammed: false } : {}),
+      ...(kind === 'trapped' ? { trapEffect, trapDisarmed: false } : {}),
+      ...(kind === 'bloody'
+        ? {
+            ...(payload.bloodHpCost !== undefined && payload.bloodHpCost !== '' && Number(payload.bloodHpCost) > 0
+              ? { bloodHpCost: Math.max(1, Math.trunc(Number(payload.bloodHpCost))) }
+              : {}),
+            ...(payload.bloodMpCost !== undefined && payload.bloodMpCost !== '' && Number(payload.bloodMpCost) > 0
+              ? { bloodMpCost: Math.max(1, Math.trunc(Number(payload.bloodMpCost))) }
+              : {}),
+          }
+        : {}),
+      ...(kind === 'coop'
+        ? {
+            coopRequired: Math.max(2, Math.trunc(Number(payload.coopRequired || 2))),
+            coopSigners: [],
+          }
+        : {}),
+      x: spawnX,
+      y: spawnY,
+      gold:
+        payload.gold !== undefined && payload.gold !== ''
+          ? Math.max(0, Math.trunc(Number(payload.gold)))
+          : defaults.gold,
+      manaStones:
+        payload.manaStones !== undefined && payload.manaStones !== ''
+          ? Math.max(0, Math.trunc(Number(payload.manaStones)))
+          : defaults.manaStones,
+      itemName: String(payload.itemName || '').trim().slice(0, 80),
+      itemCategory: String(payload.itemCategory || '').trim().slice(0, 32),
+      opened: false,
+    };
+    arena.chests = arena.chests || [];
+    arena.chests.push(chest);
+
+    pushSystemToast(ctx, {
+      title: 'CHEST DROPPED IN BEAT!',
+      message: `Dropped ${chest.name} into "${beat.title}" (${beat.floor}F)!`,
+      category: 'loot',
+    });
+    recordChronicleEvent(ctx.state, {
+      floor: beat.floor,
+      beatId: beat.id,
+      beatTitle: beat.title,
+      category: 'loot',
+      actor: 'Dungeon Master',
+      summary: `Placed ${chest.name} (${chest.gold}G, ${chest.manaStones} Stones) in "${beat.title}".`,
+    });
+    commitState(ctx);
+    return { ok: true, chest, beat };
+  }
+
+  if (sub === 'award_tier_chest') {
+    const targetFloor = Math.max(1, Math.trunc(Number(payload.floor || 1)));
+    const charId = String(payload.characterId || '');
+    const recipients: Character[] =
+      charId === 'all'
+        ? Object.values(ctx.state.characters)
+        : ctx.state.characters[charId]
+          ? [ctx.state.characters[charId]]
+          : [];
+    if (recipients.length === 0) return { status: 404, error: 'Target Adventurer not found.' };
+
+    let repSummary: ChestLootSummary | null = null;
+    for (const ch of recipients) {
+      const rolled = rollChestLoot(tier, targetFloor, () => crypto.randomInt(0, 10000) / 10000, ctx.state.chestCatalog);
+      ch.currency = ch.currency || { gold: 0, manaStones: 0 };
+      ch.currency.gold = Number(ch.currency.gold || 0) + rolled.gold;
+      ch.currency.manaStones = Number(ch.currency.manaStones || 0) + rolled.manaStones;
+      ch.inventory = ch.inventory || [];
+      for (const drop of rolled.items) {
+        ch.inventory.push(
+          createInventoryItem({
+            name: drop.itemName,
+            category: drop.category,
+            tier: drop.tier || tier,
+            qty: 1,
+            notes: drop.notes || `Rolled from ${tier} Treasure Chest (${targetFloor}F)`,
+          }),
+        );
+      }
+      syncCharacterDerived(ctx, ch.id);
+      logPlayerHistory(
+        ctx.state,
+        ch.id,
+        'loot',
+        `Opened ${tier} Treasure Chest (${targetFloor}F): +${rolled.gold}G, +${rolled.manaStones} Stones, ${rolled.items.map((i) => i.itemName).join(', ')}`,
+      );
+      if (!repSummary) {
+        repSummary = {
+          chestId: `dm-award-${Date.now().toString(36)}`,
+          chestName: `${tier} Treasure Chest`,
+          tier,
+          openerName: recipients.length > 1 ? 'The Party' : ch.name,
+          goldGained: rolled.gold,
+          manaStonesGained: rolled.manaStones,
+          items: rolled.items.map((d) => ({ name: d.itemName, category: d.category, tier: d.tier || tier, notes: d.notes })),
+        };
+      }
+    }
+
+    const whoLabel = recipients.length > 1 ? 'the Party' : recipients[0].name;
+    pushSystemToast(ctx, {
+      title: 'CHEST AWARDED!',
+      message: `Rolled & awarded ${tier} Treasure Chest (${targetFloor}F) to ${whoLabel}!`,
+      category: 'loot',
+    });
+    recordChronicleEvent(ctx.state, {
+      floor: targetFloor,
+      category: 'loot',
+      actor: 'Dungeon Master',
+      target: whoLabel,
+      summary: `Awarded ${tier} Treasure Chest (${targetFloor}F) to ${whoLabel}.`,
+    });
+    commitState(ctx);
+    return { ok: true, awardedCount: recipients.length, summary: repSummary };
+  }
 
   if (sub === 'reset_tier') {
     const def = CHEST_TIER_LOOT_TABLES[tier];

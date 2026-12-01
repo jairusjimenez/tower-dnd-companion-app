@@ -22,10 +22,28 @@ STYLE & VOICE:
 STRICT FACTUAL FIDELITY:
 - ONLY narrate events, rolls, crits, misses, fumbles, spells, NPCs, loot, choices, and table notes present in the Session Chronicle or DM Director's Notes.
 - NEVER invent character deaths, fake loot, fake spells, or made-up plot twists that did not happen.
-- Dramatize the real numbers and moments (Nat 20s, Nat 1s, friendly fire, cover penalties, Parry/Block/Dodge clashes, Q&A decisions) faithfully and hilariously.`;
+- Dramatize the real numbers and moments (Nat 20s, Nat 1s, ARCANE INVERSIONS where an Adventurer tried to craft a heal/utility spell and got a violent damage spell instead, friendly fire, cover penalties, Parry/Block/Dodge clashes, chaotic gear swaps or potion chugs, Q&A decisions) faithfully and hilariously.`;
 
 export function getSessionEntries(state: GameState, sessionNumber: number): SessionChronicleEntry[] {
   return (state.sessionChronicle || []).filter((e) => e.sessionNumber === sessionNumber);
+}
+
+export function formatSessionActionLogAppendix(state: GameState, sessionNumber: number): string {
+  const entries = getSessionEntries(state, sessionNumber);
+  if (entries.length === 0) return '';
+  const lines: string[] = [
+    '',
+    '---',
+    '',
+    `## Appendix: Raw Session #${sessionNumber} Action Log (${entries.length} Events)`,
+  ];
+  for (const e of entries) {
+    const time = e.timestamp.slice(11, 19);
+    const ctxTag = e.beatTitle ? `[${e.floor}F • ${e.beatTitle}]` : `[${e.floor}F]`;
+    lines.push(`- \`${time}\` ${ctxTag} **(${e.category.toUpperCase()})** ${e.summary}`);
+    if (e.details) lines.push(`  > ${e.details.replace(/\r?\n/g, ' ')}`);
+  }
+  return lines.join('\n');
 }
 
 export function formatSessionChronicleMarkdown(

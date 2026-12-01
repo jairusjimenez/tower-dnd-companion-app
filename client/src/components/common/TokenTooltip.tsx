@@ -1,5 +1,18 @@
-import { UNIT_EFFECT_META, type ActiveUnitEffect, type UnitEffectKind } from '@shared/index';
+import {
+  UNIT_EFFECT_META,
+  getTerrainEffectRule,
+  type ActiveUnitEffect,
+  type TerrainCategory,
+  type UnitEffectKind,
+} from '@shared/index';
 import { useVtt } from '../../context/VttContext';
+
+const TERRAIN_CATEGORY_LABELS: Record<TerrainCategory, string> = {
+  hazard: 'Hazard',
+  buff: 'Boon & Cover',
+  move: 'Movement',
+  cover: 'Obstacle',
+};
 
 interface GroupedEffect {
   kind: UnitEffectKind;
@@ -58,25 +71,31 @@ export function TokenTooltip() {
   const liveMon = tok.type === 'monster' ? state?.monsters?.find((m) => m.id === tok.id) : undefined;
   const liveChar = tok.type === 'player' && tok.id ? state?.characters?.[tok.id] : undefined;
 
+  const terrainRule = getTerrainEffectRule(tok.terrainType);
+  const isTerrainTok = tok.type === 'terrain';
+  const isPropTok = tok.type === 'chest' || tok.type === 'rest';
+
   const hpText = tok.hp !== null && tok.hp !== undefined && tok.maxHp
     ? `${tok.hp}/${tok.maxHp} HP`
     : 'Token';
   const monObservedHpText = liveMon?.observedByViewer && liveMon.hp !== null && liveMon.maxHp
     ? ` • ${liveMon.hp}/${liveMon.maxHp} HP`
     : '';
-  const subLabel = tok.npcRole
-    ? ` • ${tok.npcRole}`
-    : tok.type === 'monster'
-      ? isDm
-        ? ` • ${hpText}`
-        : monObservedHpText
-      : tok.type === 'player'
+  const subLabel = isTerrainTok
+    ? ''
+    : tok.npcRole
+      ? ` • ${tok.npcRole}`
+      : tok.type === 'monster'
         ? isDm
           ? ` • ${hpText}`
-          : liveChar
-            ? ` • Lv ${liveChar.level}`
-            : ''
-        : '';
+          : monObservedHpText
+        : tok.type === 'player'
+          ? isDm
+            ? ` • ${hpText}`
+            : liveChar
+              ? ` • Lv ${liveChar.level}`
+              : ''
+          : '';
 
   const effects: ActiveUnitEffect[] =
     tok.type === 'monster'
@@ -91,10 +110,16 @@ export function TokenTooltip() {
   const groupedDebuffs = groupEffectsByKind(debuffs);
 
   const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1024;
-  const clampedX = Math.max(136, Math.min(viewportW - 136, x));
-  const flipBelow = y < 115;
+  const clampedX = Math.max(150, Math.min(viewportW - 150, x));
+  const flipBelow = y < 180;
 
-  const typeClass = tok.type === 'monster' ? 'monster' : tok.type === 'npc' ? 'npc' : '';
+  const typeClass = isTerrainTok
+    ? `terrain-${terrainRule?.category || 'cover'}`
+    : tok.type === 'monster'
+      ? 'monster'
+      : tok.type === 'npc'
+        ? 'npc'
+        : '';
 
   return (
     <div
@@ -104,38 +129,63 @@ export function TokenTooltip() {
       role="tooltip"
     >
       <div className="token-tooltip-head">
-        <strong>{tok.name}</strong>
+        <strong>{terrainRule && isTerrainTok ? terrainRule.label : tok.name}</strong>
+        {isTerrainTok && terrainRule && (
+          <span className={`token-tooltip-category-pill is-${terrainRule.category}`}>
+            {TERRAIN_CATEGORY_LABELS[terrainRule.category]}
+          </span>
+        )}
         {subLabel && <span className="token-tooltip-sub">{subLabel}</span>}
       </div>
 
-      {groupedBuffs.length > 0 && (
-        <div className="token-tooltip-group">
-          <span className="token-tooltip-group-label is-buff">BUFFS ({buffs.length})</span>
-          <div className="token-tooltip-pills">
-            {groupedBuffs.map((g) => (
-              <span key={g.kind} className="tag tag-green small">
-                {renderGroupedPillLabel(g)}
-              </span>
-            ))}
-          </div>
+      {isTerrainTok ? (
+        terrainRule ? (
+          <div className="token-tooltip-terrain-desc">{terrainRule.playerDescription}</div>
+        ) : (
+          <div className="token-tooltip-empty">Tactical terrain obstacle.</div>
+        )
+      ) : isPropTok ? (
+        <div className="token-tooltip-empty">
+          {tok.type === 'chest' ? 'Loot chest on the battlemap' : 'Post-combat recovery spot'}
         </div>
-      )}
+      ) : (
+        <>
+          {terrainRule && (
+            <div className="token-tooltip-terrain-bar">
+              <strong>On {terrainRule.label}:</strong> {terrainRule.playerDescription}
+            </div>
+          )}
 
-      {groupedDebuffs.length > 0 && (
-        <div className="token-tooltip-group">
-          <span className="token-tooltip-group-label is-debuff">DEBUFFS ({debuffs.length})</span>
-          <div className="token-tooltip-pills">
-            {groupedDebuffs.map((g) => (
-              <span key={g.kind} className="tag tag-crimson small">
-                {renderGroupedPillLabel(g)}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
+          {groupedBuffs.length > 0 && (
+            <div className="token-tooltip-group">
+              <span className="token-tooltip-group-label is-buff">BUFFS ({buffs.length})</span>
+              <div className="token-tooltip-pills">
+                {groupedBuffs.map((g) => (
+                  <span key={g.kind} className="tag tag-green small">
+                    {renderGroupedPillLabel(g)}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
 
-      {buffs.length === 0 && debuffs.length === 0 && (
-        <div className="token-tooltip-empty">No active buffs or debuffs</div>
+          {groupedDebuffs.length > 0 && (
+            <div className="token-tooltip-group">
+              <span className="token-tooltip-group-label is-debuff">DEBUFFS ({debuffs.length})</span>
+              <div className="token-tooltip-pills">
+                {groupedDebuffs.map((g) => (
+                  <span key={g.kind} className="tag tag-crimson small">
+                    {renderGroupedPillLabel(g)}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {buffs.length === 0 && debuffs.length === 0 && (
+            <div className="token-tooltip-empty">No active buffs or debuffs</div>
+          )}
+        </>
       )}
     </div>
   );

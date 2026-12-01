@@ -4,8 +4,51 @@ export type SessionStatus = 'active' | 'stopped' | 'paused';
 export type SpellElement = 'Fire' | 'Earth' | 'Wind' | 'Water' | 'Light' | 'Dark';
 export type EquipmentSlot = 'mainHand' | 'offHand' | 'head' | 'body' | 'boots' | 'relic';
 export type ArenaBiome = string;
-export type TerrainType = 'tree' | 'rock' | 'boulder' | 'water' | 'crystal' | 'pillar' | 'lava' | 'ice';
-export const VALID_TERRAIN_TYPES: TerrainType[] = ['tree', 'rock', 'boulder', 'water', 'crystal', 'pillar', 'lava', 'ice'];
+export type TerrainType =
+  | 'tree'
+  | 'rock'
+  | 'boulder'
+  | 'water'
+  | 'crystal'
+  | 'pillar'
+  | 'lava'
+  | 'ice'
+  | 'cliff'
+  | 'bridge'
+  | 'brush'
+  | 'high_ground'
+  | 'mud'
+  | 'web'
+  | 'wind_gust'
+  | 'thorns'
+  | 'poison_mist'
+  | 'spike_trap'
+  | 'mana_rune'
+  | 'sanctuary'
+  | 'shadow_veil';
+export const VALID_TERRAIN_TYPES: TerrainType[] = [
+  'tree',
+  'rock',
+  'boulder',
+  'water',
+  'crystal',
+  'pillar',
+  'lava',
+  'ice',
+  'cliff',
+  'bridge',
+  'brush',
+  'high_ground',
+  'mud',
+  'web',
+  'wind_gust',
+  'thorns',
+  'poison_mist',
+  'spike_trap',
+  'mana_rune',
+  'sanctuary',
+  'shadow_veil',
+];
 export type PassiveTier =
   | 'Normal'
   | 'Advanced'
@@ -28,7 +71,7 @@ export type UnitEffectKind =
   | 'slow'
   | 'stun';
 
-import type { TokenIconId } from './tokenIcons';
+import type { NpcIconId, TokenIconId } from './tokenIcons';
 
 export interface UnitEffectSpec {
   kind: UnitEffectKind;
@@ -63,6 +106,8 @@ export interface EquipmentItem {
   effectSpec?: UnitEffectSpec | null;
   drBonus: number;
   acBonus: number;
+  tier?: ChestTier;
+  enchantLevel?: number;
   artUrl?: string;
   notes?: string;
 }
@@ -87,6 +132,8 @@ export interface InventoryItem {
   effectSpec?: UnitEffectSpec | null;
   drBonus?: number;
   acBonus?: number;
+  tier?: ChestTier;
+  enchantLevel?: number;
   artUrl?: string;
   notes?: string;
 }
@@ -108,6 +155,9 @@ export interface Spell {
   scalesWithLevel?: boolean;
   actionType: 'Action' | 'Reaction' | string;
   explanation: string;
+  resonanceTier?: ChestTier;
+  craftPrompt?: string;
+  arcaneInversion?: boolean;
 }
 
 export interface SpellCraftLimits {
@@ -346,6 +396,7 @@ export interface Character {
   speed: number;
   speedSpaces: number;
   currentFloor?: number;
+  customSpellsCrafted?: number;
   patronDeityId: string;
   favor: number;
   inspiration: boolean;
@@ -525,6 +576,7 @@ export interface NpcEntry {
   name: string;
   role: string;
   origin?: 'Manhwa' | 'D&D' | 'Custom';
+  iconId?: NpcIconId;
   level: number;
   firstAppearedFloor: number;
   stats: Record<string, number>;
@@ -588,6 +640,7 @@ export interface MapToken {
   hasCastSpellThisTurn?: boolean;
   attacksUsedThisTurn?: number;
   activeEffects?: ActiveUnitEffect[];
+  terrainType?: string;
   // NPC-specific metadata
   npcRole?: string;
   dialogue?: string;
@@ -603,10 +656,25 @@ export interface MapToken {
   recruitedToSettlementId?: string;
 }
 
+export type ChestKind = 'standard' | 'locked' | 'bloody' | 'mimic' | 'fate' | 'trapped' | 'coop';
+
 export interface MapChest {
   id: string;
   name: string;
   tier?: ChestTier;
+  kind?: ChestKind;
+  lockStat?: 'STR' | 'AGI' | 'VIT' | 'INT' | 'PER' | 'LUCK';
+  lockDc?: number;
+  lockAttemptsUsed?: number;
+  lockMaxAttempts?: number;
+  jammed?: boolean;
+  bloodHpCost?: number;
+  bloodMpCost?: number;
+  trapEffect?: 'poison' | 'burn' | 'slow';
+  trapDisarmed?: boolean;
+  coopSigners?: string[];
+  coopRequired?: number;
+  mimicTriggered?: boolean;
   x: number;
   y: number;
   gold: number;
@@ -787,6 +855,12 @@ export interface CombatVictoryRecord {
   itemsLooted: Array<{ name: string; category: string; tier?: string }>;
 }
 
+export interface BeatCombatSnapshot {
+  round: number;
+  turnIndex: number;
+  combatants: Combatant[];
+}
+
 export interface StoryBeat {
   id: string;
   order: number;
@@ -800,6 +874,7 @@ export interface StoryBeat {
   xpReward: number;
   maxRounds?: number;
   aiDmEnabled?: boolean;
+  savedCombat?: BeatCombatSnapshot | null;
   defeatSummary?: CombatDefeatRecord | null;
   defeatedLog?: MonsterDefeatSummary[];
   victorySummary?: CombatVictoryRecord | null;
@@ -822,6 +897,28 @@ export interface Deity {
   miracleRangeSpaces: number;
   favorCost: number;
   sourceDocUrl?: string;
+  curseName?: string;
+  curseEffect?: string;
+  icon?: string;
+}
+
+export type TowerLawId =
+  | 'blood_moon'
+  | 'mana_surge'
+  | 'mana_drought'
+  | 'glass_cannon'
+  | 'iron_bastion'
+  | 'blessed_spire';
+
+export interface ActiveDivineEdict {
+  deityId: string;
+  deityName: string;
+  domain: string;
+  title: string;
+  summary: string;
+  bonusDamage?: number;
+  bonusDr?: number;
+  activatedAt: string;
 }
 
 export interface FloorConfig {
@@ -965,6 +1062,9 @@ export interface MechanicsConfig {
   resourceName: string;
   showExactMonsterHpToPlayers: boolean;
   statMilestones: StatMilestone[];
+  activeLaws?: TowerLawId[];
+  unlockDeitiesOnFloor1?: boolean;
+  activeDivineEdict?: ActiveDivineEdict | null;
 }
 
 export interface RollLogEntry {
@@ -1045,7 +1145,38 @@ export interface GameNotes {
   sharedQuests: string;
 }
 
-export type ArenaFxKind = 'melee' | 'ranged' | 'spell' | 'heal' | 'buff';
+export type ArenaFxKind =
+  | 'melee'
+  | 'ranged'
+  | 'spell'
+  | 'heal'
+  | 'buff'
+  | 'parry'
+  | 'block'
+  | 'dodge'
+  | 'reaction_spell'
+  | 'take_hit';
+
+export type ArenaFxPopupTone =
+  | 'hit'
+  | 'crit'
+  | 'miss'
+  | 'heal'
+  | 'mp'
+  | 'parry'
+  | 'block'
+  | 'dodge'
+  | 'ward'
+  | 'warn';
+
+export interface ArenaFxUnitPopup {
+  x: number;
+  y: number;
+  tokenId?: string;
+  badge?: string;
+  value?: string;
+  tone: ArenaFxPopupTone;
+}
 
 export interface ArenaFxEvent {
   id: string;
@@ -1060,10 +1191,15 @@ export interface ArenaFxEvent {
   element?: string;
   damage?: number;
   heal?: number;
+  counterDamage?: number;
+  stunned?: boolean;
+  bleed?: boolean;
+  mitigationPct?: number;
   crit?: boolean;
   miss?: boolean;
   friendlyFire?: boolean;
   label?: string;
+  unitPopups?: ArenaFxUnitPopup[];
 }
 
 export interface GameState {
@@ -1090,6 +1226,7 @@ export interface GameState {
     active: boolean;
     round: number;
     turnIndex: number;
+    activeBeatId?: string | null;
     combatants: Combatant[];
   };
   notes: GameNotes;
@@ -1107,10 +1244,91 @@ export interface GameState {
 
 export type SettlementBuildingType = 'forge' | 'alchemy_lab' | 'arcane_study' | 'inn' | 'shrine';
 export type SettlementNpcRole = 'blacksmith' | 'alchemist' | 'enchanter' | 'innkeeper' | 'oracle' | 'villager';
+export type SettlementKind = 'camp' | 'city';
+export type CityDistrictKind = 'royal_court' | 'artisan_quarter' | 'market_plaza' | 'guild_ward' | 'residential';
+export type CityRoyaltyRole = 'monarch' | 'noble' | 'advisor' | 'warlord' | 'guildmaster';
+export type CityDisposition = 'allied' | 'friendly' | 'neutral' | 'hostile';
+export type CityStandingTier = 'Hostile' | 'Wary' | 'Neutral' | 'Honored' | 'Exalted';
+export type CityProsperity = 'Struggling' | 'Stable' | 'Prosperous' | 'Opulent';
+export type CityRelationStatus = 'allied' | 'neutral' | 'rival' | 'at_war';
+
+export interface CityDistrict {
+  id: string;
+  name: string;
+  kind: CityDistrictKind;
+  description: string;
+  unlocked: boolean;
+}
+
+export interface CityRoyalty {
+  id: string;
+  name: string;
+  title: string;
+  house?: string;
+  role: CityRoyaltyRole;
+  disposition: CityDisposition;
+  dialogue: string;
+  districtId: string;
+  iconId?: TokenIconId;
+}
+
+export interface CityDecree {
+  id: string;
+  title: string;
+  effectText: string;
+  taxDeltaPct?: number;
+  priceDeltaPct?: number;
+  issuedAt: string;
+}
+
+export interface CityEconomy {
+  taxRatePct: number;
+  treasuryGold: number;
+  standing: number;
+  standingTier: CityStandingTier;
+  prosperity: CityProsperity;
+  activeDecree?: CityDecree | null;
+}
+
+export interface CityRelation {
+  targetSettlementId: string;
+  status: CityRelationStatus;
+  note?: string;
+}
+
+export type CityFactionStance = 'loyalist' | 'mercantile' | 'militarist' | 'mystic';
+
+export interface CityFaction {
+  id: string;
+  name: string;
+  leaderName: string;
+  stance: CityFactionStance;
+  influence: number; // 0 to 100
+  agenda: string;
+}
+
+export interface CityQuest {
+  id: string;
+  title: string;
+  giverName: string;
+  giverType: 'royalty' | 'npc' | 'board';
+  districtId?: string;
+  questType: 'royal_commission' | 'bounty' | 'delivery' | 'diplomacy';
+  summary: string;
+  targetSettlementId?: string;
+  linkedBeatId?: string;
+  rewardGold: number;
+  rewardXp: number;
+  rewardStanding: number;
+  status: 'available' | 'accepted' | 'completed' | 'failed';
+  acceptedBy?: string[];
+  createdAt: string;
+}
 
 export interface SettlementBuilding {
   id: string;
   type: SettlementBuildingType;
+  districtId?: string;
   level: number;
   targetLevel: number;
   status: 'funding' | 'under_construction' | 'active' | 'upgrading';
@@ -1128,6 +1346,7 @@ export interface SettlementResident {
   id: string;
   name: string;
   role: SettlementNpcRole;
+  districtId?: string;
   iconId?: TokenIconId;
   dialogue?: string;
   recruitedBy?: string;
@@ -1137,14 +1356,38 @@ export interface SettlementResident {
   sourceTokenId?: string;
 }
 
+export interface SettlementPlayerToken {
+  characterId: string;
+  name: string;
+  districtId?: string;
+  x: number;
+  y: number;
+  path?: Array<{ x: number; y: number }>;
+  movedAt: string;
+  isVisitor?: boolean;
+  insideBuilding?: SettlementBuildingType | null;
+}
+
 export interface Settlement {
   id: string;
   name: string;
   ownerPartyName: string;
   allowVisitors: boolean;
   shrineUnlocked: boolean;
+  kind?: SettlementKind;
+  floor?: number;
+  biome?: string;
+  cultureTag?: string;
+  summary?: string;
+  districts?: CityDistrict[];
+  royalties?: CityRoyalty[];
+  economy?: CityEconomy;
+  relations?: CityRelation[];
+  factions?: CityFaction[];
+  quests?: CityQuest[];
   buildings: SettlementBuilding[];
   residents: SettlementResident[];
+  playerPositions?: Record<string, SettlementPlayerToken>;
   restedCharacterIdsByBeat?: Record<string, string[]>;
   createdAt: string;
 }
@@ -1157,6 +1400,9 @@ export type ChronicleCategory =
   | 'spell'
   | 'reaction'
   | 'loot'
+  | 'gear'
+  | 'dice'
+  | 'town'
   | 'npc'
   | 'level_up'
   | 'passive'

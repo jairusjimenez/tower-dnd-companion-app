@@ -6,3 +6,4 @@ data/.session-secret
 .DS_Store
 *.log
 *.pem
+app script keys.txt

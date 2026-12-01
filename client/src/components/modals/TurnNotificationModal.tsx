@@ -11,23 +11,32 @@ interface TurnNotice {
 }
 
 export function TurnNotificationModal() {
-  const { session, state, activeBeatDetailId } = useVtt();
+  const {
+    session,
+    state,
+    activeBeatDetailId,
+    arenaFxBusy,
+    attackRollRequest,
+    combatClashOpen,
+    defeatedMonster,
+  } = useVtt();
   const [notice, setNotice] = useState<TurnNotice | null>(null);
   const lastTurnKeyRef = useRef<string | null>(null);
 
   const isDm = session?.role === 'dm';
   const myCharId = session?.characterId || null;
 
-  // Determine the current combat story beat (either the beat currently open in View Beat, or the active presented combat beat)
-  const currentBeat = state
-    ? (activeBeatDetailId ? (state.storyBeats || []).find((b) => b.id === activeBeatDetailId) : undefined) ||
-      (state.storyBeats || []).slice().reverse().find((b) => b.presented && b.status === 'active' && b.beatType !== 'narration') ||
-      (state.storyBeats || []).slice().reverse().find((b) => b.presented && b.beatType !== 'narration')
-    : undefined;
+  // Scope strictly to the beat currently open in View Beat (never pop up outside beats)
+  const currentBeat =
+    state && activeBeatDetailId
+      ? (state.storyBeats || []).find((b) => b.id === activeBeatDetailId)
+      : undefined;
 
   const isCombatBeat = Boolean(
     currentBeat &&
       currentBeat.beatType !== 'narration' &&
+      currentBeat.status !== 'resolved' &&
+      currentBeat.status !== 'failed' &&
       ((currentBeat.arena?.tokens || []).some((t) => t.type === 'monster') || (currentBeat.encounters || []).length > 0),
   );
 
@@ -37,13 +46,23 @@ export function TurnNotificationModal() {
       ? combat.combatants[combat.turnIndex] || combat.combatants[0]
       : undefined;
 
+  const beatHasActiveCombatant = Boolean(
+    activeCombatant &&
+      (!currentBeat?.arena?.tokens?.length ||
+        currentBeat.arena.tokens.some((t) => t.id === activeCombatant.id)),
+  );
+
   const turnKey =
     activeCombatant && combat
       ? `${combat.round || 1}-${combat.turnIndex || 0}-${activeCombatant.id}`
       : null;
 
   useEffect(() => {
-    if (!session || !state || !isCombatBeat || !activeCombatant || !turnKey || !currentBeat) return;
+    if (!session || !state || !activeBeatDetailId || !currentBeat || !isCombatBeat) {
+      setNotice(null);
+      return;
+    }
+    if (!activeCombatant || !beatHasActiveCombatant || !turnKey) return;
 
     if (lastTurnKeyRef.current === turnKey) return;
     lastTurnKeyRef.current = turnKey;
@@ -72,9 +91,34 @@ export function TurnNotificationModal() {
         floor: currentBeat.floor || 1,
       });
     }
-  }, [session, state, isCombatBeat, activeCombatant, turnKey, currentBeat, isDm, myCharId, combat?.round]);
+  }, [
+    session,
+    state,
+    activeBeatDetailId,
+    isCombatBeat,
+    activeCombatant,
+    beatHasActiveCombatant,
+    turnKey,
+    currentBeat,
+    isDm,
+    myCharId,
+    combat?.round,
+  ]);
 
-  if (!session || !state || !notice || activeBeatDetailId) return null;
+  if (
+    !session ||
+    !state ||
+    !activeBeatDetailId ||
+    !currentBeat ||
+    !isCombatBeat ||
+    !notice ||
+    arenaFxBusy ||
+    Boolean(attackRollRequest) ||
+    combatClashOpen ||
+    Boolean(defeatedMonster)
+  ) {
+    return null;
+  }
 
   const isMonsterTurn = notice.combatantType === 'monster';
   const borderColor = isMonsterTurn ? '#ef4444' : '#38bdf8';

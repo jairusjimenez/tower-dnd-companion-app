@@ -1,6 +1,7 @@
-import { computeActiveEffectModifiers, computeReachableMoveCells } from '../../../shared';
+import { computeActiveEffectModifiers, computeReachableMoveCells, getTerrainEffectRule } from '../../../shared';
 import type { ActionRequestContext, ActionResult } from '../actions/types';
 import { commitState, pushSystemToast } from './gameHelpers';
+import { applyTerrainOnEnter } from './terrainEffects';
 
 export interface AiDmHandlers {
   initiativeAction: (ctx: ActionRequestContext, payload: Record<string, unknown>) => ActionResult;
@@ -10,11 +11,20 @@ export interface AiDmHandlers {
 export function runAiDmTurns(
   ctx: ActionRequestContext,
   handlers: AiDmHandlers,
-  options?: { advanceCurrentMonsterFirst?: boolean },
+  options?: {
+    advanceCurrentMonsterFirst?: boolean;
+    singleMonsterOnly?: boolean;
+    beatId?: string;
+    allowManualOverride?: boolean;
+  },
 ): void {
-  const beat = (ctx.state.storyBeats || []).find(
-    (b) => b.aiDmEnabled && b.beatType !== 'narration' && b.status !== 'resolved' && b.status !== 'failed',
-  );
+  const beat = (ctx.state.storyBeats || []).find((b) => {
+    if (b.beatType === 'narration' || b.status === 'resolved' || b.status === 'failed') return false;
+    if (options?.beatId && options?.allowManualOverride) {
+      return b.id === options.beatId;
+    }
+    return Boolean(b.aiDmEnabled);
+  });
   if (!beat || !beat.arena) return;
   if ((ctx.state.pendingReactions || []).length > 0) return;
 
@@ -27,7 +37,9 @@ export function runAiDmTurns(
     }
   }
 
-  const maxSteps = Math.max(2, (ctx.state.combat.combatants || []).length + 1);
+  const maxSteps = options?.singleMonsterOnly
+    ? 1
+    : Math.max(2, (ctx.state.combat.combatants || []).length + 1);
   for (let step = 0; step < maxSteps; step++) {
     if (ctx.state.combat.combatants.length === 0) break;
     if (beat.status === 'failed' || beat.status === 'resolved') break;
@@ -88,13 +100,23 @@ export function runAiDmTurns(
       let bestCell: { x: number; y: number } | null = null;
       let bestCheb = bestDist;
       let bestManh = Math.abs(nearestPlayer.x - monTok.x) + Math.abs(nearestPlayer.y - monTok.y);
+      let bestIsHazard = true;
+      const hazardKeys = new Set(
+        (beat.arena.terrain || [])
+          .filter((t) => getTerrainEffectRule(t.type)?.category === 'hazard' && t.type !== 'water' && t.type !== 'ice')
+          .map((t) => `${t.x},${t.y}`),
+      );
       for (const c of reachable.cells) {
         if (occupied.has(`${c.x},${c.y}`)) continue;
+        const isHaz = hazardKeys.has(`${c.x},${c.y}`);
         const cheb = Math.max(Math.abs(nearestPlayer.x - c.x), Math.abs(nearestPlayer.y - c.y));
         const manh = Math.abs(nearestPlayer.x - c.x) + Math.abs(nearestPlayer.y - c.y);
-        if (cheb < bestCheb || (cheb === bestCheb && manh < bestManh)) {
+        const betterSafe = bestCell !== null && bestIsHazard && !isHaz && cheb <= bestCheb;
+        const closer = cheb < bestCheb || (cheb === bestCheb && manh < bestManh && (!isHaz || bestIsHazard));
+        if (betterSafe || closer) {
           bestCheb = cheb;
           bestManh = manh;
+          bestIsHazard = isHaz;
           bestCell = c;
         }
       }
@@ -102,6 +124,7 @@ export function runAiDmTurns(
         monTok.x = bestCell.x;
         monTok.y = bestCell.y;
         monTok.hasMovedThisTurn = true;
+        applyTerrainOnEnter(dmCtx, beat, monTok);
         pushSystemToast(dmCtx, {
           title: `AI DM — ${mon.name}`,
           message: `${mon.name} advances to (${bestCell.x + 1}, ${bestCell.y + 1}) toward ${nearestPlayer.name}.`,

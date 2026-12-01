@@ -16,6 +16,7 @@ import {
   scaleMonsterSkillForFloor,
   spaceDistanceBetweenPoints,
   type AttackArea,
+  type ArenaFxUnitPopup,
   type ChestTier,
   type Monster,
   type MonsterAttackArea,
@@ -40,6 +41,7 @@ import {
   syncCharacterDerived,
   syncMonsterDerived,
 } from '../../services/gameHelpers';
+import { getUnitTerrainCombatModifiers, type UnitTerrainCombatModifiers } from '../../services/terrainEffects';
 import {
   type ActionRequestContext,
   type ActionResult,
@@ -349,13 +351,16 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
   let monRangedEval: RangedShotEvaluation | null = null;
   let fxMonPos: { x: number; y: number } | null = null;
   let fxTgtPos: { x: number; y: number } | null = null;
-  const effectiveRange = Math.max(1, Number(mon.rangeSpaces || 1));
+  let monTerrainMods: UnitTerrainCombatModifiers | null = null;
+  let effectiveRange = Math.max(1, Number(mon.rangeSpaces || 1));
   if (hostBeat?.arena) {
     const monTok = hostBeat.arena.tokens.find((t) => t.id === mon.id);
     const tgtTok = hostBeat.arena.tokens.find((t) => t.id === targetChar.id);
     if (monTok && tgtTok) {
       fxMonPos = { x: monTok.x, y: monTok.y };
       fxTgtPos = { x: tgtTok.x, y: tgtTok.y };
+      monTerrainMods = getUnitTerrainCombatModifiers(hostBeat.arena, monTok.x, monTok.y, effectiveRange >= 2 || Boolean(usedSkill));
+      effectiveRange += monTerrainMods.rangedRangeBonus;
       const dist = spaceDistanceBetweenPoints(monTok.x, monTok.y, tgtTok.x, tgtTok.y);
       if (dist > effectiveRange) {
         return {
@@ -418,7 +423,7 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
         diceTotal: Math.max(1, Number(payload.customDamage)),
       }
     : rollDiceServer({ formula: dmgFormulaToRoll });
-  const effectiveMonDmg = Math.max(1, dmgRoll.total + monEffMods.dmgDelta);
+  const effectiveMonDmg = Math.max(1, dmgRoll.total + monEffMods.dmgDelta + (monTerrainMods?.dmgBonus || 0));
 
   const strikeLabel = usedSkill ? `${mon.name} [${usedSkill.name}]` : mon.name;
   const isAoe = targetChars.length > 1;
@@ -432,10 +437,17 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
   const rollHitVs = (tc: typeof targetChar) => {
     const tMods = computePassiveModifiers(tc);
     const tEffMods = computeActiveEffectModifiers(tc.activeEffects);
+    const tcTok = hostBeat?.arena?.tokens?.find((t) => t.id === tc.id);
+    const tcTerrainMods = hostBeat?.arena && tcTok
+      ? getUnitTerrainCombatModifiers(hostBeat.arena, tcTok.x, tcTok.y, effectiveRange >= 2 || Boolean(usedSkill))
+      : null;
     const hitPenalty = (tMods.auraEnemyHitPenalty || 0) + (monRangedEval?.totalHitPenalty || 0);
     const hitRoll = rollDiceServer({ formula: atkFormula });
-    const effectiveHitTotal = hitRoll.total + monEffMods.hitDelta - hitPenalty;
-    const targetAc = Math.max(1, Number(tc.ac || 12) + tEffMods.acDelta);
+    const effectiveHitTotal = hitRoll.total + monEffMods.hitDelta + (monTerrainMods?.hitBonus || 0) - hitPenalty;
+    const targetAc = Math.max(
+      1,
+      Number(tc.ac || 12) + tEffMods.acDelta + (tcTerrainMods?.acDelta || 0) + (tcTerrainMods?.rangedAcBonus || 0),
+    );
     const attackNatural = hitRoll.rolls?.[0] ?? hitRoll.diceTotal ?? 10;
     const attackHit = hitRoll.isCrit || (!hitRoll.isFumble && effectiveHitTotal >= targetAc);
     return {
@@ -501,16 +513,27 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
         const ffSummary = `MONSTER FRIENDLY FIRE (NAT 1)! ${strikeLabel}'s fumbled ranged shot struck ${ffMon.name} for ${ffDmg} damage (${ffMon.hp}/${ffMon.maxHp} HP left)!`;
         if (hostBeat && fxMonPos) {
           const ffMonTok = (hostBeat.arena?.tokens || []).find((t) => t.id === ffMon.id);
+          const ffTo = ffMonTok ? { x: ffMonTok.x, y: ffMonTok.y } : (fxTgtPos || fxMonPos);
           pushArenaFx(ctx.state, {
             beatId: hostBeat.id,
             kind: 'ranged',
             attackerId: mon.id,
             targetId: ffMon.id,
             from: fxMonPos,
-            to: ffMonTok ? { x: ffMonTok.x, y: ffMonTok.y } : (fxTgtPos || fxMonPos),
+            to: ffTo,
             damage: ffDmg,
             friendlyFire: true,
             label: 'FRIENDLY FIRE!',
+            unitPopups: [
+              {
+                x: ffTo.x,
+                y: ffTo.y,
+                tokenId: ffMon.id,
+                badge: 'FRIENDLY FIRE',
+                value: `-${ffDmg}`,
+                tone: 'warn',
+              },
+            ],
           });
         }
         pushSystemToast(ctx, {
@@ -646,6 +669,14 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
   });
   ctx.state.combatLog = ctx.state.combatLog.slice(0, 50);
   if (hostBeat && fxMonPos && fxTgtPos) {
+    const unitPopups: ArenaFxUnitPopup[] = results.map((r) => {
+      const tTok = (hostBeat.arena?.tokens || []).find((t) => t.id === r.characterId);
+      const tx = tTok ? tTok.x : fxTgtPos.x;
+      const ty = tTok ? tTok.y : fxTgtPos.y;
+      return r.evaded
+        ? { x: tx, y: ty, tokenId: r.characterId, badge: 'EVADED', tone: 'dodge' as const }
+        : { x: tx, y: ty, tokenId: r.characterId, badge: 'HIT', value: `-${r.dmgTaken}`, tone: 'hit' as const };
+    });
     pushArenaFx(ctx.state, {
       beatId: hostBeat.id,
       kind: effectiveRange >= 2 ? 'ranged' : 'melee',
@@ -656,6 +687,7 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
       affectedCells: affectedCells.length ? affectedCells : undefined,
       damage: results[0]?.dmgTaken ?? effectiveMonDmg,
       miss: results[0]?.evaded,
+      unitPopups,
     });
     recordChronicleEvent(ctx.state, {
       beatId: hostBeat.id,

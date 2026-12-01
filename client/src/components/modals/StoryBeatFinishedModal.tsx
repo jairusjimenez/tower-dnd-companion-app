@@ -11,6 +11,9 @@ export function StoryBeatFinishedModal() {
     setActiveBeatDetailId,
     activePromptModal,
     defeatedMonster,
+    arenaFxBusy,
+    attackRollRequest,
+    combatClashOpen,
     closeAllGameplayModals,
   } = useVtt();
   const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>({});
@@ -27,7 +30,10 @@ export function StoryBeatFinishedModal() {
       beat.status === 'resolved' &&
       !dismissedIds[beat.id] &&
       !activePromptModal &&
-      !defeatedMonster,
+      !defeatedMonster &&
+      !arenaFxBusy &&
+      !attackRollRequest &&
+      !combatClashOpen,
   );
 
   useEffect(() => {

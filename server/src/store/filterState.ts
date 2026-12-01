@@ -188,7 +188,10 @@ export function filterStateForRole(
             return isDm || !t.hiddenFromPlayers;
           })
           .map((t) => (!isDm && t.type === 'monster' && !observedSet.has(t.id) ? { ...t, hp: null, maxHp: null } : t));
-        const mapped = { ...b, arena: { ...arena, tokens: arenaTokens } };
+        const arenaChests = (arena.chests || []).map((c) =>
+          !isDm && c.kind === 'mimic' ? { ...c, kind: 'standard' as const, mimicTriggered: undefined } : c,
+        );
+        const mapped = { ...b, arena: { ...arena, tokens: arenaTokens, chests: arenaChests } };
         return isDm ? mapped : { ...mapped, dmSecret: null };
       }),
     systemMessages: filteredMessages,

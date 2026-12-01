@@ -3,10 +3,10 @@ import {
   CHEST_TIERS,
   FLOOR_THEMES,
   NPC_ICON_IDS,
+  TERRAIN_EFFECT_META,
   TOKEN_ICON_META,
   VALID_TERRAIN_TYPES,
   generateArenaTerrainFromPrompt,
-  generateThemedStoryBeat,
   getArenaCellPx,
   getChestDefaultsForFloor,
   getFloorThemeLabel,
@@ -15,10 +15,13 @@ import {
   type ArenaTerrainTile,
   type BeatEncounterSpec,
   type BeatTreasureSpec,
+  type BestiaryEntry,
   type ChestTier,
+  type NpcEntry,
   type NpcIconId,
   type StoryPromptBranch,
   type TerrainType,
+  type TreasureEntry,
 } from '@shared/index';
 import { getScaledCanvasCell } from '../../canvas/coordinates';
 import {
@@ -30,6 +33,61 @@ import {
 import { useVtt } from '../../context/VttContext';
 import { StoryFlowchartView } from '../common/StoryFlowchartView';
 import { TokenIconSvg } from '../common/TokenIconSvg';
+
+type BeatPresetId = 'ambush' | 'boss' | 'camp_npc' | 'choice' | 'treasure';
+type CustomizeSection = 'settings' | 'monsters' | 'npcs' | 'loot' | 'map' | 'questions';
+
+interface PresetOption {
+  id: BeatPresetId;
+  icon: string;
+  label: string;
+  beatType: 'combat' | 'narration';
+  placeholder: string;
+  getDefaults: (floor: number) => { xpReward: number; maxRounds: number };
+}
+
+const BEAT_PRESETS: PresetOption[] = [
+  {
+    id: 'ambush',
+    icon: '⚔️',
+    label: 'Ambush',
+    beatType: 'combat',
+    placeholder: 'e.g. 2 goblins ambush at a mossy river bridge with a locked rare chest...',
+    getDefaults: (f) => ({ xpReward: 60 + f * 40, maxRounds: 20 }),
+  },
+  {
+    id: 'boss',
+    icon: '👑',
+    label: 'Boss',
+    beatType: 'combat',
+    placeholder: 'e.g. Floor Guardian blocks the obsidian gate with lava fissures...',
+    getDefaults: (f) => ({ xpReward: 120 + f * 60, maxRounds: 25 }),
+  },
+  {
+    id: 'camp_npc',
+    icon: '🔥',
+    label: 'Camp / NPC',
+    beatType: 'narration',
+    placeholder: 'e.g. A wounded scout rests by a flickering campfire with floor rumors...',
+    getDefaults: (f) => ({ xpReward: 40 + f * 20, maxRounds: 20 }),
+  },
+  {
+    id: 'choice',
+    icon: '❓',
+    label: 'Choice / Riddle',
+    beatType: 'narration',
+    placeholder: 'e.g. Twin rune doors ask Adventurers to choose between shadow and light...',
+    getDefaults: (f) => ({ xpReward: 50 + f * 25, maxRounds: 20 }),
+  },
+  {
+    id: 'treasure',
+    icon: '📦',
+    label: 'Treasure Room',
+    beatType: 'combat',
+    placeholder: 'e.g. A vault guarded by a stone golem with an epic chest...',
+    getDefaults: (f) => ({ xpReward: 60 + f * 30, maxRounds: 20 }),
+  },
+];
 
 interface StagedNpc {
   name: string;
@@ -68,6 +126,19 @@ const TERRAIN_CHIP_STYLES: Record<TerrainType, { label: string; color: string; b
   pillar: { label: 'Pillar', color: '#e2e8f0', border: 'rgba(203,213,225,0.65)' },
   lava: { label: 'Lava', color: '#fb923c', border: 'rgba(234,88,12,0.7)' },
   ice: { label: 'Ice', color: '#bae6fd', border: 'rgba(14,165,233,0.7)' },
+  cliff: { label: 'Cliff Wall', color: '#d4d4d8', border: 'rgba(161,161,170,0.75)' },
+  bridge: { label: 'Bridge', color: '#fbbf24', border: 'rgba(217,119,6,0.75)' },
+  brush: { label: 'Brush (2×)', color: '#86efac', border: 'rgba(34,197,94,0.65)' },
+  high_ground: { label: 'High Ground', color: '#fde047', border: 'rgba(234,179,8,0.7)' },
+  mud: { label: 'Mud (3×)', color: '#d97706', border: 'rgba(180,83,9,0.7)' },
+  web: { label: 'Spider Web', color: '#e2e8f0', border: 'rgba(203,213,225,0.7)' },
+  wind_gust: { label: 'Wind Gust', color: '#bae6fd', border: 'rgba(56,189,248,0.7)' },
+  thorns: { label: 'Thorns', color: '#fca5a5', border: 'rgba(220,38,38,0.7)' },
+  poison_mist: { label: 'Poison Mist', color: '#4ade80', border: 'rgba(22,163,74,0.7)' },
+  spike_trap: { label: 'Spike Trap', color: '#f87171', border: 'rgba(239,68,68,0.75)' },
+  mana_rune: { label: 'Mana Rune', color: '#c084fc', border: 'rgba(168,85,247,0.75)' },
+  sanctuary: { label: 'Sanctuary', color: '#fde68a', border: 'rgba(16,185,129,0.75)' },
+  shadow_veil: { label: 'Shadow Veil', color: '#a78bfa', border: 'rgba(109,40,217,0.75)' },
 };
 
 interface DraftBranchConfig {
@@ -106,18 +177,81 @@ const DEFAULT_DRAFT_BRANCH: DraftBranchConfig = {
   combatMonsterQty: 2,
 };
 
-export function DmStoryTab() {
+interface DraftNewRosterEntries {
+  monsters: BestiaryEntry[];
+  npcs: NpcEntry[];
+  treasures: TreasureEntry[];
+}
+
+const EMPTY_NEW_ROSTER: DraftNewRosterEntries = { monsters: [], npcs: [], treasures: [] };
+
+interface ManifestedDraftResponse {
+  draft?: {
+    beatType: 'combat' | 'narration';
+    preset: BeatPresetId;
+    title: string;
+    floor: number;
+    xpReward: number;
+    maxRounds: number;
+    gridSize: number;
+    narration: string;
+    dmSecret: string;
+    biome: string;
+    terrainPrompt: string;
+    terrain: ArenaTerrainTile[];
+    encounters: BeatEncounterSpec[];
+    npcs: StagedNpc[];
+    chests: DraftChest[];
+    treasures: BeatTreasureSpec[];
+    newRosterEntries?: DraftNewRosterEntries;
+    promptQuestion?: string;
+    promptOptions?: string[];
+    promptBranches?: StoryPromptBranch[];
+  };
+  usedAi?: boolean;
+}
+
+export function DmStoryTab({
+  initialCreateFloor = null,
+  onConsumeInitialCreateFloor,
+}: {
+  initialCreateFloor?: number | null;
+  onConsumeInitialCreateFloor?: () => void;
+} = {}) {
   const { state, sendAction, pushLocalToast, setActiveBeatDetailId, setActiveBeatMapId, setActivePromptModal } = useVtt();
 
   const [lootTarget, setLootTarget] = useState('all');
+  const [storyViewTab, setStoryViewTab] = useState<'beats' | 'create'>('beats');
 
-  // + New Story Beat (Narration & Player Q&A — No Combat)
-  const [narTitle, setNarTitle] = useState('');
-  const [narFloor, setNarFloor] = useState(1);
-  const [narXpReward, setNarXpReward] = useState(50);
-  const [narText, setNarText] = useState('');
-  const [narSecret, setNarSecret] = useState('');
-  const [narPresentNow, setNarPresentNow] = useState(false);
+  // Unified + Create Composer state
+  const [activePreset, setActivePreset] = useState<BeatPresetId>('ambush');
+  const [beatType, setBeatType] = useState<'combat' | 'narration'>('combat');
+  const [scenePrompt, setScenePrompt] = useState('');
+  const [manifesting, setManifesting] = useState(false);
+  const [manifestBanner, setManifestBanner] = useState('');
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [customizeSection, setCustomizeSection] = useState<CustomizeSection>('settings');
+
+  // Core beat fields
+  const [title, setTitle] = useState('');
+  const [floor, setFloor] = useState(1);
+  const [xpReward, setXpReward] = useState(100);
+  const [maxRounds, setMaxRounds] = useState(20);
+  const [gridSize, setGridSize] = useState(20);
+  const [narration, setNarration] = useState('');
+  const [dmSecret, setDmSecret] = useState('');
+  const [presentNow, setPresentNow] = useState(false);
+
+  useEffect(() => {
+    if (initialCreateFloor && initialCreateFloor >= 1) {
+      setFloor(initialCreateFloor);
+      setMonFloor(initialCreateFloor);
+      setStoryViewTab('create');
+      onConsumeInitialCreateFloor?.();
+    }
+  }, [initialCreateFloor, onConsumeInitialCreateFloor]);
+
+  // Q&A & Branching state
   const [narQuestion, setNarQuestion] = useState('');
   const [narTarget, setNarTarget] = useState('all');
   const [narOptionDraft, setNarOptionDraft] = useState('');
@@ -129,16 +263,6 @@ export function DmStoryTab() {
   >([]);
   const [liveAskInputs, setLiveAskInputs] = useState<Record<string, { question: string; target: string; optionsText: string }>>({});
   const [openFlowchartBeatIds, setOpenFlowchartBeatIds] = useState<Record<string, boolean>>({});
-
-  // + New Combat Story Beat Form
-  const [title, setTitle] = useState('');
-  const [floor, setFloor] = useState(3);
-  const [xpReward, setXpReward] = useState(100);
-  const [maxRounds, setMaxRounds] = useState(20);
-  const [gridSize, setGridSize] = useState(20);
-  const [narration, setNarration] = useState('');
-  const [dmSecret, setDmSecret] = useState('');
-  const [presentNow, setPresentNow] = useState(false);
 
   // Staged monsters
   const [stagedMonsters, setStagedMonsters] = useState<BeatEncounterSpec[]>([]);
@@ -154,6 +278,52 @@ export function DmStoryTab() {
   const [monX, setMonX] = useState('');
   const [monY, setMonY] = useState('');
 
+  // Staged NPCs
+  const [stagedNpcs, setStagedNpcs] = useState<StagedNpc[]>([]);
+  const [npcName, setNpcName] = useState('');
+  const [npcRole, setNpcRole] = useState('');
+  const [npcIconId, setNpcIconId] = useState<NpcIconId | ''>('');
+  const [npcX, setNpcX] = useState('');
+  const [npcY, setNpcY] = useState('');
+  const [npcDialogue, setNpcDialogue] = useState('');
+  const [npcRewardType, setNpcRewardType] = useState('none');
+  const [npcRewardName, setNpcRewardName] = useState('');
+  const [npcRewardXp, setNpcRewardXp] = useState(50);
+
+  // Staged Treasures & Chests
+  const [stagedTreasures, setStagedTreasures] = useState<BeatTreasureSpec[]>([]);
+  const [draftNewRoster, setDraftNewRoster] = useState<DraftNewRosterEntries>(EMPTY_NEW_ROSTER);
+  const [saveNewRosterEntries, setSaveNewRosterEntries] = useState(true);
+  const [trName, setTrName] = useState('');
+  const [trCat, setTrCat] = useState('relic');
+  const [trGold, setTrGold] = useState(100);
+  const [trStones, setTrStones] = useState(2);
+  const [trDmg, setTrDmg] = useState('');
+
+  const [draftBiome, setDraftBiome] = useState('forest');
+  const [draftPrompt, setDraftPrompt] = useState('');
+  const [draftTerrain, setDraftTerrain] = useState<ArenaTerrainTile[]>([]);
+  const [draftChests, setDraftChests] = useState<DraftChest[]>([]);
+  const [draftChestTier, setDraftChestTier] = useState<ChestTier>('Common');
+  const [chestFormName, setChestFormName] = useState('Common Chest');
+  const [chestFormGold, setChestFormGold] = useState(25);
+  const [chestFormStones, setChestFormStones] = useState(0);
+  const [chestFormItem, setChestFormItem] = useState('');
+  const [chestFormX, setChestFormX] = useState('');
+  const [chestFormY, setChestFormY] = useState('');
+
+  const [draftPlayerPositions, setDraftPlayerPositions] = useState<Record<string, { x: number; y: number }>>({});
+  const [draftTool, setDraftTool] = useState<DraftTool | null>(null);
+  const [draftHoverCell, setDraftHoverCell] = useState<{ x: number; y: number } | null>(null);
+  const [draftHint, setDraftHint] = useState('Select a token, chest, or terrain tool above, then tap a grid cell.');
+  const [draftSpriteTick, setDraftSpriteTick] = useState(0);
+  const draftCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const chars = Object.values(state?.characters || {});
+  const unlockedFloors = [...(state?.map?.floors || [])].sort((a, b) => a.number - b.number);
+  const activeFloorObj = unlockedFloors.find((f) => Number(f.number) === Number(floor)) || unlockedFloors[0];
+  const activeFloorTheme = activeFloorObj?.theme || 'forest';
+
   const applyMonsterFloorScale = (targetFloor: number, presetId = selectedPresetId) => {
     const f = Math.max(1, Math.min(100, Math.trunc(Number(targetFloor) || 1)));
     const preset = (state?.bestiary || []).find((b) => b.id === presetId);
@@ -167,6 +337,167 @@ export function DmStoryTab() {
     setMonDr(scaled.dr);
     setMonAtk(scaled.attackFormula);
     setMonDmg(scaled.damageFormula);
+  };
+
+  const applyChestTierScale = (tier: ChestTier, targetFloor = floor) => {
+    const def = getChestDefaultsForFloor(tier, targetFloor, state?.chestCatalog);
+    setDraftChestTier(tier);
+    setChestFormName(def.name);
+    setChestFormGold(def.gold);
+    setChestFormStones(def.manaStones);
+  };
+
+  useEffect(() => {
+    if (unlockedFloors.length > 0 && !unlockedFloors.some((f) => Number(f.number) === Number(floor))) {
+      const first = unlockedFloors[0];
+      setFloor(first.number);
+      setDraftBiome(first.theme || 'forest');
+      applyMonsterFloorScale(first.number);
+    }
+  }, [unlockedFloors.length]);
+
+  useEffect(() => {
+    if (!draftTool && chars[0]) {
+      setDraftTool({ kind: 'player', id: chars[0].id });
+    }
+    if (chars.length > 0) {
+      setDraftPlayerPositions((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        const startX = Math.max(0, Math.floor(gridSize / 2) - Math.floor(chars.length / 2));
+        const startY = Math.max(0, gridSize - 4);
+        chars.forEach((ch, idx) => {
+          if (!next[ch.id]) {
+            next[ch.id] = { x: Math.min(gridSize - 1, startX + idx * 2), y: startY };
+            changed = true;
+          } else {
+            const cx = Math.min(gridSize - 1, next[ch.id].x);
+            const cy = Math.min(gridSize - 1, next[ch.id].y);
+            if (cx !== next[ch.id].x || cy !== next[ch.id].y) {
+              next[ch.id] = { x: cx, y: cy };
+              changed = true;
+            }
+          }
+        });
+        return changed ? next : prev;
+      });
+    }
+  }, [chars.length, gridSize]);
+
+  useEffect(() => {
+    const canvas = draftCanvasRef.current;
+    if (!canvas || !state?.characters) return;
+    const cellPx = getArenaCellPx(gridSize, 'draft');
+    const axisPad = 0;
+    const w = axisPad + gridSize * cellPx;
+    const h = axisPad + gridSize * cellPx;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const bumpSprites = () => setDraftSpriteTick((v) => v + 1);
+    drawArenaBackground(ctx, draftBiome, axisPad, gridSize, gridSize, cellPx, w, h, bumpSprites);
+
+    if (draftHoverCell && draftHoverCell.x >= 0 && draftHoverCell.x < gridSize && draftHoverCell.y >= 0 && draftHoverCell.y < gridSize) {
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+      ctx.fillRect(axisPad + draftHoverCell.x * cellPx, axisPad + draftHoverCell.y * cellPx, cellPx, cellPx);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(axisPad + draftHoverCell.x * cellPx + 0.5, axisPad + draftHoverCell.y * cellPx + 0.5, cellPx - 1, cellPx - 1);
+    }
+
+    drawArenaTerrainLayer(ctx, draftTerrain, axisPad, cellPx, draftBiome, gridSize, gridSize, bumpSprites);
+
+    for (const c of draftChests) {
+      drawChestIcon(ctx, { opened: false, tier: c.tier }, axisPad + c.x * cellPx + cellPx / 2, axisPad + c.y * cellPx + cellPx / 2, cellPx);
+    }
+
+    const r = Math.max(7, Math.floor(cellPx * 0.4));
+    for (const ch of chars) {
+      const pos = draftPlayerPositions[ch.id];
+      if (!pos) continue;
+      drawTokenAvatar(
+        ctx,
+        { id: ch.id, name: ch.name, type: 'player', label: ch.name.slice(0, 2).toUpperCase(), color: '#38bdf8' },
+        axisPad + pos.x * cellPx + cellPx / 2,
+        axisPad + pos.y * cellPx + cellPx / 2,
+        r,
+        draftTool?.kind === 'player' && draftTool.id === ch.id,
+        state.characters,
+      );
+    }
+
+    const startX = Math.max(0, Math.floor(gridSize / 2) - Math.floor(chars.length / 2));
+    stagedMonsters.forEach((m, idx) => {
+      const mx = m.startX ? Number(m.startX) - 1 : Math.min(gridSize - 1, startX + idx * 2);
+      const my = m.startY ? Number(m.startY) - 1 : Math.min(gridSize - 1, 3);
+      drawTokenAvatar(
+        ctx,
+        { id: `draft-mon-${idx}`, name: m.name, type: 'monster', label: m.name.slice(0, 2).toUpperCase(), color: '#ef4444' },
+        axisPad + mx * cellPx + cellPx / 2,
+        axisPad + my * cellPx + cellPx / 2,
+        r,
+        draftTool?.kind === 'monster' && draftTool.index === idx,
+        state.characters,
+      );
+    });
+
+    stagedNpcs.forEach((n, idx) => {
+      const nx = n.startX ? Number(n.startX) - 1 : Math.min(gridSize - 1, 2 + idx * 2);
+      const ny = n.startY ? Number(n.startY) - 1 : Math.min(gridSize - 1, Math.floor(gridSize / 2));
+      drawTokenAvatar(
+        ctx,
+        { id: `draft-npc-${idx}`, name: n.name, type: 'npc', label: n.name.slice(0, 2).toUpperCase(), color: '#10b981' },
+        axisPad + nx * cellPx + cellPx / 2,
+        axisPad + ny * cellPx + cellPx / 2,
+        r,
+        draftTool?.kind === 'npc' && draftTool.index === idx,
+        state.characters,
+      );
+    });
+  }, [
+    state?.characters,
+    gridSize,
+    draftBiome,
+    draftTerrain,
+    draftChests,
+    draftPlayerPositions,
+    draftTool,
+    draftHoverCell,
+    stagedMonsters,
+    stagedNpcs,
+    storyViewTab,
+    beatType,
+    customizeOpen,
+    customizeSection,
+    draftSpriteTick,
+  ]);
+
+  if (!state) return null;
+
+  const activePresetMeta = BEAT_PRESETS.find((p) => p.id === activePreset) || BEAT_PRESETS[0];
+
+  const handleSelectPreset = (presetId: BeatPresetId) => {
+    const meta = BEAT_PRESETS.find((p) => p.id === presetId);
+    if (!meta) return;
+    setActivePreset(meta.id);
+    setBeatType(meta.beatType);
+    const defs = meta.getDefaults(floor);
+    setXpReward(defs.xpReward);
+    setMaxRounds(defs.maxRounds);
+    if (meta.beatType === 'narration' && (customizeSection === 'monsters' || customizeSection === 'map')) {
+      setCustomizeSection('questions');
+    }
+  };
+
+  const handleSwitchBeatType = (nextType: 'combat' | 'narration') => {
+    setBeatType(nextType);
+    if (nextType === 'narration' && (customizeSection === 'monsters' || customizeSection === 'map')) {
+      setCustomizeSection('questions');
+    }
   };
 
   const handleAutoGenerateMonsters = () => {
@@ -225,172 +556,6 @@ export function DmStoryTab() {
     return list;
   };
 
-  // Staged NPCs
-  const [stagedNpcs, setStagedNpcs] = useState<StagedNpc[]>([]);
-  const [npcName, setNpcName] = useState('');
-  const [npcRole, setNpcRole] = useState('');
-  const [npcIconId, setNpcIconId] = useState<NpcIconId | ''>('');
-  const [npcX, setNpcX] = useState('');
-  const [npcY, setNpcY] = useState('');
-  const [npcDialogue, setNpcDialogue] = useState('');
-  const [npcRewardType, setNpcRewardType] = useState('none');
-  const [npcRewardName, setNpcRewardName] = useState('');
-  const [npcRewardXp, setNpcRewardXp] = useState(50);
-
-  // Staged Treasures
-  const [stagedTreasures, setStagedTreasures] = useState<BeatTreasureSpec[]>([]);
-  const [trName, setTrName] = useState('');
-  const [trCat, setTrCat] = useState('relic');
-  const [trGold, setTrGold] = useState(100);
-  const [trStones, setTrStones] = useState(2);
-  const [trDmg, setTrDmg] = useState('');
-
-  // Draft Arena Designer
-  const [draftBiome, setDraftBiome] = useState('obsidian');
-  const [draftPrompt, setDraftPrompt] = useState('');
-  const [draftTerrain, setDraftTerrain] = useState<ArenaTerrainTile[]>([]);
-  const [draftChests, setDraftChests] = useState<DraftChest[]>([]);
-  const [draftChestTier, setDraftChestTier] = useState<ChestTier>('Common');
-  const [chestFormName, setChestFormName] = useState('Common Chest');
-  const [chestFormGold, setChestFormGold] = useState(25);
-  const [chestFormStones, setChestFormStones] = useState(0);
-  const [chestFormItem, setChestFormItem] = useState('');
-  const [chestFormX, setChestFormX] = useState('');
-  const [chestFormY, setChestFormY] = useState('');
-
-  const applyChestTierScale = (tier: ChestTier, targetFloor = floor) => {
-    const def = getChestDefaultsForFloor(tier, targetFloor);
-    setDraftChestTier(tier);
-    setChestFormName(def.name);
-    setChestFormGold(def.gold);
-    setChestFormStones(def.manaStones);
-  };
-  const [draftPlayerPositions, setDraftPlayerPositions] = useState<Record<string, { x: number; y: number }>>({});
-  const [draftTool, setDraftTool] = useState<DraftTool | null>(null);
-  const [draftHoverCell, setDraftHoverCell] = useState<{ x: number; y: number } | null>(null);
-  const [draftHint, setDraftHint] = useState('Select a player, attached monster, or Treasure Chest above, then tap a grid space below.');
-  const draftCanvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  const chars = Object.values(state?.characters || {});
-  const unlockedFloors = [...(state?.map?.floors || [])].sort((a, b) => a.number - b.number);
-  const activeFloorObj = unlockedFloors.find((f) => Number(f.number) === Number(floor)) || unlockedFloors[0];
-  const activeFloorTheme = activeFloorObj?.theme || 'forest';
-
-  useEffect(() => {
-    if (unlockedFloors.length > 0 && !unlockedFloors.some((f) => Number(f.number) === Number(floor))) {
-      const first = unlockedFloors[0];
-      setFloor(first.number);
-      setNarFloor(first.number);
-      setDraftBiome(first.theme || 'forest');
-      applyMonsterFloorScale(first.number);
-    }
-  }, [unlockedFloors.length]);
-
-  useEffect(() => {
-    if (!draftTool && chars[0]) {
-      setDraftTool({ kind: 'player', id: chars[0].id });
-    }
-    if (chars.length > 0) {
-      setDraftPlayerPositions((prev) => {
-        const next = { ...prev };
-        let changed = false;
-        const startX = Math.max(0, Math.floor(gridSize / 2) - Math.floor(chars.length / 2));
-        const startY = Math.max(0, gridSize - 4);
-        chars.forEach((ch, idx) => {
-          if (!next[ch.id]) {
-            next[ch.id] = { x: Math.min(gridSize - 1, startX + idx * 2), y: startY };
-            changed = true;
-          } else {
-            const cx = Math.min(gridSize - 1, next[ch.id].x);
-            const cy = Math.min(gridSize - 1, next[ch.id].y);
-            if (cx !== next[ch.id].x || cy !== next[ch.id].y) {
-              next[ch.id] = { x: cx, y: cy };
-              changed = true;
-            }
-          }
-        });
-        return changed ? next : prev;
-      });
-    }
-  }, [chars.length, gridSize]);
-
-  useEffect(() => {
-    const canvas = draftCanvasRef.current;
-    if (!canvas || !state?.characters) return;
-    const cellPx = getArenaCellPx(gridSize, 'draft');
-    const axisPad = 22;
-    const w = axisPad + gridSize * cellPx;
-    const h = axisPad + gridSize * cellPx;
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-    }
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    drawArenaBackground(ctx, draftBiome, axisPad, gridSize, gridSize, cellPx, w, h);
-
-    if (draftHoverCell && draftHoverCell.x >= 0 && draftHoverCell.x < gridSize && draftHoverCell.y >= 0 && draftHoverCell.y < gridSize) {
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
-      ctx.fillRect(axisPad + draftHoverCell.x * cellPx, axisPad + draftHoverCell.y * cellPx, cellPx, cellPx);
-      ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(axisPad + draftHoverCell.x * cellPx + 0.5, axisPad + draftHoverCell.y * cellPx + 0.5, cellPx - 1, cellPx - 1);
-    }
-
-    drawArenaTerrainLayer(ctx, draftTerrain, axisPad, cellPx, draftBiome, gridSize, gridSize);
-
-    for (const c of draftChests) {
-      drawChestIcon(ctx, { opened: false, tier: c.tier }, axisPad + c.x * cellPx + cellPx / 2, axisPad + c.y * cellPx + cellPx / 2, cellPx);
-    }
-
-    const r = Math.max(7, Math.floor(cellPx * 0.4));
-    for (const ch of chars) {
-      const pos = draftPlayerPositions[ch.id];
-      if (!pos) continue;
-      drawTokenAvatar(
-        ctx,
-        { id: ch.id, name: ch.name, type: 'player', label: ch.name.slice(0, 2).toUpperCase(), color: '#38bdf8' },
-        axisPad + pos.x * cellPx + cellPx / 2,
-        axisPad + pos.y * cellPx + cellPx / 2,
-        r,
-        draftTool?.kind === 'player' && draftTool.id === ch.id,
-        state.characters,
-      );
-    }
-
-    const startX = Math.max(0, Math.floor(gridSize / 2) - Math.floor(chars.length / 2));
-    stagedMonsters.forEach((m, idx) => {
-      const mx = m.startX ? Number(m.startX) - 1 : Math.min(gridSize - 1, startX + idx * 2);
-      const my = m.startY ? Number(m.startY) - 1 : Math.min(gridSize - 1, 3);
-      drawTokenAvatar(
-        ctx,
-        { id: `draft-mon-${idx}`, name: m.name, type: 'monster', label: m.name.slice(0, 2).toUpperCase(), color: '#ef4444' },
-        axisPad + mx * cellPx + cellPx / 2,
-        axisPad + my * cellPx + cellPx / 2,
-        r,
-        draftTool?.kind === 'monster' && draftTool.index === idx,
-        state.characters,
-      );
-    });
-
-    stagedNpcs.forEach((n, idx) => {
-      const nx = n.startX ? Number(n.startX) - 1 : Math.min(gridSize - 1, 2 + idx * 2);
-      const ny = n.startY ? Number(n.startY) - 1 : Math.min(gridSize - 1, Math.floor(gridSize / 2));
-      drawTokenAvatar(
-        ctx,
-        { id: `draft-npc-${idx}`, name: n.name, type: 'npc', label: n.name.slice(0, 2).toUpperCase(), color: '#10b981' },
-        axisPad + nx * cellPx + cellPx / 2,
-        axisPad + ny * cellPx + cellPx / 2,
-        r,
-        draftTool?.kind === 'npc' && draftTool.index === idx,
-        state.characters,
-      );
-    });
-  }, [state?.characters, gridSize, draftBiome, draftTerrain, draftChests, draftPlayerPositions, draftTool, draftHoverCell, stagedMonsters, stagedNpcs]);
-
-  if (!state) return null;
-
   const buildOccupiedSet = () => {
     const occ = new Set<string>();
     Object.values(draftPlayerPositions).forEach((p) => {
@@ -414,32 +579,105 @@ export function DmStoryTab() {
     setDraftHint(`Generated ${gen.terrain.length} terrain obstacles (${getFloorThemeLabel(gen.biome)}).`);
   };
 
-  const handleAutoGenerateBeat = () => {
-    const generated = generateThemedStoryBeat(floor, activeFloorTheme);
-    setTitle(generated.title);
-    setNarration(generated.narration);
-    setDmSecret(generated.dmSecret);
-    setXpReward(generated.xpReward);
-    setDraftBiome(generated.biome);
-    setDraftPrompt(generated.terrainPrompt);
-    handleGenerateDraftTerrain(generated.biome, generated.terrainPrompt);
-    pushLocalToast({
-      title: 'STORY BEAT GENERATED',
-      message: `Generated ${generated.title} with ${getFloorThemeLabel(activeFloorTheme)} terrain.`,
-      category: 'info',
-    });
+  const handleManifestBeat = async () => {
+    if (manifesting) return;
+    setManifesting(true);
+    try {
+      const res = await sendAction<ManifestedDraftResponse>('story_action', {
+        subAction: 'manifest_beat_draft',
+        prompt: scenePrompt.trim(),
+        preset: activePreset,
+        beatType,
+        floor,
+        themeId: activeFloorTheme,
+        gridSize,
+      });
+      const d = res?.draft;
+      if (!d) return;
+      setBeatType(d.beatType);
+      setTitle(d.title);
+      setNarration(d.narration);
+      setDmSecret(d.dmSecret);
+      setXpReward(d.xpReward);
+      setMaxRounds(d.maxRounds);
+      setDraftBiome(d.biome || activeFloorTheme);
+      setDraftPrompt(d.terrainPrompt || '');
+      setDraftTerrain(d.terrain || []);
+      setStagedMonsters(d.encounters || []);
+      setStagedNpcs(d.npcs || []);
+      setDraftChests(d.chests || []);
+      setStagedTreasures(d.treasures || []);
+      const nextNewRoster: DraftNewRosterEntries = {
+        monsters: d.newRosterEntries?.monsters || [],
+        npcs: d.newRosterEntries?.npcs || [],
+        treasures: d.newRosterEntries?.treasures || [],
+      };
+      setDraftNewRoster(nextNewRoster);
+      setSaveNewRosterEntries(true);
+
+      if (d.promptQuestion) {
+        setNarQuestion(d.promptQuestion);
+        setNarTarget('all');
+        setNarOptions(d.promptOptions || []);
+        const nextBranches: Record<string, DraftBranchConfig> = {};
+        for (const br of d.promptBranches || []) {
+          nextBranches[br.option] = {
+            ...DEFAULT_DRAFT_BRANCH,
+            scenario: br.scenario || '',
+            dmNote: br.dmNote || '',
+            nextQuestion: br.nextQuestion || '',
+            statCheckStat: br.statCheckStat || '',
+            statCheckDc: br.statCheckDc || 12,
+            rewardType: br.rewardType || 'none',
+            rewardTreasureId: br.rewardTreasureId || '',
+            rewardItemName: br.rewardItemName || '',
+            rewardItemCategory: br.rewardItemCategory || 'relic',
+            rewardChestTier: br.rewardChestTier || 'Common',
+            rewardGold: br.rewardGold ?? 50,
+            rewardManaStones: br.rewardManaStones ?? 1,
+            endsInCombat: Boolean(br.endsInCombat),
+            combatMonsterPresetId: br.combatMonsterPresetId || '',
+            combatMonsterQty: br.combatMonsterQty || 2,
+          };
+        }
+        setNarBranches(nextBranches);
+        setNarStagedPrompts([]);
+      } else {
+        setNarQuestion('');
+        setNarOptions([]);
+        setNarBranches({});
+        setNarStagedPrompts([]);
+      }
+
+      const parts: string[] = [];
+      if (d.encounters.length > 0) parts.push(`${d.encounters.length} monster${d.encounters.length > 1 ? 's' : ''}`);
+      if (d.npcs.length > 0) parts.push(`${d.npcs.length} NPC`);
+      if (d.chests.length > 0) parts.push(`${d.chests.length} chest`);
+      if (d.terrain.length > 0) parts.push(`${d.terrain.length} terrain tiles`);
+      if (d.promptQuestion) parts.push(`${(d.promptOptions || []).length} choice options`);
+      const newRosterTotal =
+        nextNewRoster.monsters.length + nextNewRoster.npcs.length + nextNewRoster.treasures.length;
+      if (newRosterTotal > 0) parts.push(`${newRosterTotal} new roster entr${newRosterTotal === 1 ? 'y' : 'ies'}`);
+      setManifestBanner(
+        parts.length > 0
+          ? `Manifested ${parts.join(', ')} — ready to Create or Customize.`
+          : 'Manifested beat draft — ready to Create or Customize.',
+      );
+    } finally {
+      setManifesting(false);
+    }
   };
 
   const handleDraftCanvasClick = (ev: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = draftCanvasRef.current;
     if (!canvas || !draftTool) return;
     const cellPx = getArenaCellPx(gridSize, 'draft');
-    const { x, y } = getScaledCanvasCell(canvas, ev.clientX, ev.clientY, 22, cellPx);
+    const { x, y } = getScaledCanvasCell(canvas, ev.clientX, ev.clientY, 0, cellPx);
     if (x < 0 || x >= gridSize || y < 0 || y >= gridSize) return;
 
     if (draftTool.kind === 'player') {
       setDraftPlayerPositions((prev) => ({ ...prev, [draftTool.id]: { x, y } }));
-      setDraftHint(`Set player start to (${x + 1}, ${y + 1}).`);
+      setDraftHint(`Set Adventurer start to (${x + 1}, ${y + 1}).`);
     } else if (draftTool.kind === 'monster') {
       setStagedMonsters((prev) =>
         prev.map((m, i) => (i === draftTool.index ? { ...m, startX: x + 1, startY: y + 1 } : m)),
@@ -472,7 +710,7 @@ export function DmStoryTab() {
           setDraftHint(`Removed chest at (${x + 1}, ${y + 1}).`);
           return prev.filter((_, i) => i !== idx);
         }
-        const def = getChestDefaultsForFloor(draftChestTier, floor);
+        const def = getChestDefaultsForFloor(draftChestTier, floor, state.chestCatalog);
         setDraftHint(`Placed ${draftChestTier} Chest at (${x + 1}, ${y + 1}) [${def.gold}G, ${def.manaStones} Stones]. Click again to remove.`);
         return [
           ...prev,
@@ -480,69 +718,6 @@ export function DmStoryTab() {
         ];
       });
     }
-  };
-
-  const handleAutoGenerateNarrationBeat = () => {
-    const flObj = unlockedFloors.find((f) => Number(f.number) === Number(narFloor)) || unlockedFloors[0];
-    const themeId = flObj?.theme || 'forest';
-    const generated = generateThemedStoryBeat(narFloor, themeId);
-    setNarTitle(`${narFloor}F • ${generated.title.replace(/^\d+F\s*•\s*/, '')} (Chronicle)`);
-    setNarText(generated.narration);
-    setNarSecret(generated.dmSecret);
-    setNarXpReward(Math.max(25, Math.round(generated.xpReward * 0.6)));
-    const optA = 'Inspect the ancient runes';
-    const optB = 'Step forward and challenge the guardian';
-    const optC = 'Search the shadows for traps';
-    const firstTreasure = (state?.treasureCatalog || [])[0];
-    const firstMon = (state?.bestiary || [])[0];
-    const chestDef = getChestDefaultsForFloor('Rare', narFloor, state?.chestCatalog);
-    setNarQuestion('How do you approach the chamber, and what does your character do first?');
-    setNarOptions([optA, optB, optC]);
-    setNarBranches({
-      [optA]: {
-        ...DEFAULT_DRAFT_BRANCH,
-        scenario: 'The runes flare with azure Shinsu light, revealing a hidden passage and granting the party a clue about the Floor Guardian’s weakness!',
-        dmNote: 'INT Stat Check triggers floor-scaled bonus XP & Gold, plus a Scenario Treasure.',
-        nextQuestion: 'Do you enter the newly revealed rune passage or remain in the main hall?',
-        statCheckStat: 'INT',
-        statCheckDc: 11 + Math.floor(narFloor * 1.2),
-        rewardType: 'treasure',
-        rewardTreasureId: firstTreasure?.id || '',
-        rewardItemName: firstTreasure?.name || `${narFloor}F Rune Relic`,
-        rewardItemCategory: firstTreasure?.category || 'relic',
-        rewardGold: 30 * narFloor,
-        rewardManaStones: Math.max(1, Math.floor(narFloor / 2)),
-      },
-      [optB]: {
-        ...DEFAULT_DRAFT_BRANCH,
-        scenario: 'The chamber doors slam shut as the Guardian awakens with a booming challenge! Hostiles emerge to test the climbers in combat!',
-        dmNote: 'Resolves this Narration Beat and auto-generates a new Combat Story Beat!',
-        nextQuestion: '',
-        statCheckStat: 'STR',
-        statCheckDc: 11 + Math.floor(narFloor * 1.2),
-        endsInCombat: true,
-        combatMonsterPresetId: firstMon?.id || '',
-        combatMonsterQty: 2,
-      },
-      [optC]: {
-        ...DEFAULT_DRAFT_BRANCH,
-        scenario: 'Your careful scouting spots pressure plates along the marble pillars before anyone triggers them, uncovering a Rare Treasure Chest left by previous climbers!',
-        dmNote: 'PER Stat Check + Rare Chest reward.',
-        nextQuestion: 'Do you disarm the mechanism for resources or slip past silently?',
-        statCheckStat: 'PER',
-        statCheckDc: 11 + Math.floor(narFloor * 1.2),
-        rewardType: 'chest',
-        rewardChestTier: 'Rare',
-        rewardGold: chestDef.gold,
-        rewardManaStones: chestDef.manaStones,
-      },
-    });
-    setNarShowFlowchart(true);
-    pushLocalToast({
-      title: 'NARRATION & FLOWCHART GENERATED',
-      message: `Generated narrative scene, 3 options, Stat Checks, Chest/Treasure rewards & Combat branch for ${narFloor}F.`,
-      category: 'info',
-    });
   };
 
   const buildCurrentNarBranches = (opts: string[]): StoryPromptBranch[] => {
@@ -582,64 +757,46 @@ export function DmStoryTab() {
     return list;
   };
 
-  const handleCreateNarrationBeat = async (ev: React.FormEvent) => {
-    ev.preventDefault();
-    const prompts = [...narStagedPrompts];
-    if (narQuestion.trim()) {
-      const targetChar = narTarget !== 'all' ? state?.characters?.[narTarget] : undefined;
-      const pendingOpts = [...narOptions];
-      if (narOptionDraft.trim()) pendingOpts.push(narOptionDraft.trim());
-      const branches = buildCurrentNarBranches(pendingOpts);
-      prompts.push({
-        question: narQuestion.trim(),
-        target: narTarget,
-        targetName: narTarget === 'all' ? 'All Players (Group)' : (targetChar?.name || 'Player'),
-        ...(pendingOpts.length > 0 ? { options: pendingOpts } : {}),
-        ...(branches.length > 0 ? { branches } : {}),
-      });
-    }
-    const flObj = unlockedFloors.find((f) => Number(f.number) === Number(narFloor)) || unlockedFloors[0];
-    const res = await sendAction<{ beat?: { id: string; prompts?: Array<{ id: string; target: string }> } }>('story_action', {
-      subAction: 'add_beat',
-      beatType: 'narration',
-      title: narTitle.trim(),
-      floor: narFloor,
-      xpReward: narXpReward,
-      gridSize: 20,
-      narration: narText.trim(),
-      dmSecret: narSecret.trim(),
-      presentNow: narPresentNow,
-      biome: flObj?.theme || 'obsidian',
-      encounters: [],
-      prompts,
-    });
-    if (!res) return;
-    setNarTitle('');
-    setNarText('');
-    setNarSecret('');
+  const resetComposerDraft = () => {
+    setScenePrompt('');
+    setManifestBanner('');
+    setTitle('');
+    setNarration('');
+    setDmSecret('');
+    setPresentNow(false);
+    setCustomizeOpen(false);
+    setCustomizeSection('settings');
+    setStagedMonsters([]);
+    setStagedNpcs([]);
+    setStagedTreasures([]);
+    setDraftNewRoster(EMPTY_NEW_ROSTER);
+    setSaveNewRosterEntries(true);
+    setMonName('');
+    setNpcName('');
+    setTrName('');
     setNarQuestion('');
     setNarTarget('all');
     setNarOptionDraft('');
     setNarOptions([]);
     setNarBranches({});
     setNarStagedPrompts([]);
-    setNarPresentNow(false);
-    const createdBeat = res.beat;
-    const groupPrompt = createdBeat?.prompts?.find((p) => p.target === 'all') || createdBeat?.prompts?.[0];
-    if (createdBeat && groupPrompt) {
-      setActivePromptModal({ beatId: createdBeat.id, promptId: groupPrompt.id });
-    }
-    pushLocalToast({
-      title: 'STORY BEAT CREATED',
-      message: `Added narration story beat "${narTitle.trim()}".`,
-      category: 'info',
+    const nextPositions: Record<string, { x: number; y: number }> = {};
+    const startX = Math.max(0, Math.floor(gridSize / 2) - Math.floor(chars.length / 2));
+    const startY = Math.max(0, gridSize - 4);
+    chars.forEach((c, idx) => {
+      nextPositions[c.id] = { x: Math.min(gridSize - 1, startX + idx * 2), y: startY };
     });
+    setDraftPlayerPositions(nextPositions);
+    setDraftChests([]);
+    setDraftBiome(activeFloorTheme);
+    setDraftTerrain([]);
+    setDraftPrompt('');
   };
 
-  const handleCreateBeat = async (ev: React.FormEvent) => {
+  const handleUnifiedCreateBeat = async (ev: React.FormEvent) => {
     ev.preventDefault();
-    const encounters = [...stagedMonsters];
-    if (monName.trim()) {
+    const encounters = beatType === 'combat' ? [...stagedMonsters] : [];
+    if (beatType === 'combat' && monName.trim()) {
       encounters.push(...buildMonsterBatch());
     }
 
@@ -648,6 +805,7 @@ export function DmStoryTab() {
       npcs.push({
         name: npcName.trim(),
         npcRole: npcRole.trim() || 'NPC',
+        ...(npcIconId ? { iconId: npcIconId } : {}),
         startX: npcX ? Number(npcX) : null,
         startY: npcY ? Number(npcY) : null,
         dialogue: npcDialogue.trim(),
@@ -670,62 +828,148 @@ export function DmStoryTab() {
       });
     }
 
-    const res = await sendAction('story_action', {
+    const prompts = [...narStagedPrompts];
+    if (narQuestion.trim()) {
+      const targetChar = narTarget !== 'all' ? state?.characters?.[narTarget] : undefined;
+      const pendingOpts = [...narOptions];
+      if (narOptionDraft.trim()) pendingOpts.push(narOptionDraft.trim());
+      const branches = buildCurrentNarBranches(pendingOpts);
+      prompts.push({
+        question: narQuestion.trim(),
+        target: narTarget,
+        targetName: narTarget === 'all' ? 'All Players (Group)' : (targetChar?.name || 'Adventurer'),
+        ...(pendingOpts.length > 0 ? { options: pendingOpts } : {}),
+        ...(branches.length > 0 ? { branches } : {}),
+      });
+    }
+
+    const stagedMonBaseNames = new Set(encounters.map((m) => m.name.replace(/\s+#\d+$/, '').trim().toLowerCase()));
+    const stagedNpcNames = new Set(npcs.map((n) => n.name.trim().toLowerCase()));
+    const stagedTreasureNames = new Set(treasures.map((t) => t.name.trim().toLowerCase()));
+    const prunedNewRoster: DraftNewRosterEntries = {
+      monsters: draftNewRoster.monsters.filter((m) => stagedMonBaseNames.has(m.name.trim().toLowerCase())),
+      npcs: draftNewRoster.npcs.filter((n) => stagedNpcNames.has(n.name.trim().toLowerCase())),
+      treasures: draftNewRoster.treasures.filter((t) => stagedTreasureNames.has(t.name.trim().toLowerCase())),
+    };
+
+    const createdTitle = title.trim();
+    const res = await sendAction<{
+      beat?: { id: string; prompts?: Array<{ id: string; target: string }> };
+      addedRosterCounts?: { monsters: number; npcs: number; treasures: number };
+    }>('story_action', {
       subAction: 'add_beat',
-      beatType: 'combat',
-      title: title.trim(),
+      beatType,
+      title: createdTitle,
       floor,
       xpReward,
       maxRounds,
-      gridSize,
+      gridSize: beatType === 'narration' ? 20 : gridSize,
       narration: narration.trim(),
       dmSecret: dmSecret.trim(),
       presentNow,
       encounters,
       npcs,
       treasures,
-      playerPositions: draftPlayerPositions,
-      chests: draftChests,
-      biome: draftBiome,
-      ...(draftTerrain.length > 0 ? { terrain: draftTerrain } : {}),
-      arenaPrompt: draftPrompt.trim(),
+      prompts,
+      saveNewRosterEntries,
+      newRosterEntries: prunedNewRoster,
+      ...(beatType === 'combat'
+        ? {
+            playerPositions: draftPlayerPositions,
+            chests: draftChests,
+            biome: draftBiome,
+            ...(draftTerrain.length > 0 ? { terrain: draftTerrain } : {}),
+            arenaPrompt: draftPrompt.trim(),
+          }
+        : {
+            biome: activeFloorTheme,
+          }),
     });
     if (!res) return;
 
-    setTitle('');
-    setNarration('');
-    setDmSecret('');
-    setPresentNow(false);
-    setStagedMonsters([]);
-    setStagedNpcs([]);
-    setStagedTreasures([]);
-    setMonName('');
-    setNpcName('');
-    setTrName('');
-    const nextPositions: Record<string, { x: number; y: number }> = {};
-    const startX = Math.max(0, Math.floor(gridSize / 2) - Math.floor(chars.length / 2));
-    const startY = Math.max(0, gridSize - 4);
-    chars.forEach((c, idx) => {
-      nextPositions[c.id] = { x: Math.min(gridSize - 1, startX + idx * 2), y: startY };
+    resetComposerDraft();
+    const createdBeat = res.beat;
+    if (beatType === 'narration') {
+      const groupPrompt = createdBeat?.prompts?.find((p) => p.target === 'all') || createdBeat?.prompts?.[0];
+      if (createdBeat && groupPrompt) {
+        setActivePromptModal({ beatId: createdBeat.id, promptId: groupPrompt.id });
+      }
+    }
+    setStoryViewTab('beats');
+    const addedTotal =
+      (res.addedRosterCounts?.monsters || 0) +
+      (res.addedRosterCounts?.npcs || 0) +
+      (res.addedRosterCounts?.treasures || 0);
+    pushLocalToast({
+      title: beatType === 'narration' ? 'STORY BEAT CREATED' : 'COMBAT BEAT CREATED',
+      message: addedTotal > 0
+        ? `Added "${createdTitle}" and saved ${addedTotal} new roster entr${addedTotal === 1 ? 'y' : 'ies'}.`
+        : `Added "${createdTitle}".`,
+      category: beatType === 'narration' ? 'info' : 'combat',
     });
-    setDraftPlayerPositions(nextPositions);
-    setDraftChests([]);
-    setDraftBiome('obsidian');
-    setDraftTerrain([]);
-    setDraftPrompt('');
   };
 
+  const pendingPromptCount = narStagedPrompts.length + (narQuestion.trim() ? 1 : 0);
+  const newMonsterNameSet = new Set(draftNewRoster.monsters.map((m) => m.name.trim().toLowerCase()));
+  const newNpcNameSet = new Set(draftNewRoster.npcs.map((n) => n.name.trim().toLowerCase()));
+  const newTreasureNameSet = new Set(draftNewRoster.treasures.map((t) => t.name.trim().toLowerCase()));
+  const stagedNewMonsterCount = new Set(
+    stagedMonsters
+      .map((m) => m.name.replace(/\s+#\d+$/, '').trim().toLowerCase())
+      .filter((name) => newMonsterNameSet.has(name)),
+  ).size;
+  const stagedNewNpcCount = stagedNpcs.filter((n) => newNpcNameSet.has(n.name.trim().toLowerCase())).length;
+  const stagedNewTreasureCount = stagedTreasures.filter((t) => newTreasureNameSet.has(t.name.trim().toLowerCase())).length;
+  const prunedNewRosterCount = stagedNewMonsterCount + stagedNewNpcCount + stagedNewTreasureCount;
+  const customizeTabs: Array<{ id: CustomizeSection; label: string }> =
+    beatType === 'combat'
+      ? [
+          { id: 'settings', label: 'Settings' },
+          { id: 'monsters', label: `Monsters (${stagedMonsters.length})` },
+          { id: 'npcs', label: `NPCs (${stagedNpcs.length})` },
+          { id: 'loot', label: `Loot & Chests (${stagedTreasures.length + draftChests.length})` },
+          { id: 'map', label: `Map (${draftTerrain.length})` },
+          { id: 'questions', label: `Q&A (${pendingPromptCount})` },
+        ]
+      : [
+          { id: 'settings', label: 'Settings' },
+          { id: 'questions', label: `Questions (${pendingPromptCount})` },
+          { id: 'npcs', label: `NPCs (${stagedNpcs.length})` },
+          { id: 'loot', label: `Loot (${stagedTreasures.length})` },
+        ];
+
   return (
-    <div className="two-col">
-      <div className="col stack">
+    <div className="dm-story-shell">
+      <div className="rpg-spell-tabs" role="tablist" aria-label="DM Beats Views">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={storyViewTab === 'beats'}
+          className={`rpg-spell-tab-btn readonly-allow ${storyViewTab === 'beats' ? 'active' : ''}`}
+          onClick={() => setStoryViewTab('beats')}
+        >
+          Beats ({(state.storyBeats || []).length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={storyViewTab === 'create'}
+          className={`rpg-spell-tab-btn readonly-allow ${storyViewTab === 'create' ? 'active' : ''}`}
+          onClick={() => setStoryViewTab('create')}
+        >
+          + Create
+        </button>
+      </div>
+
+      {storyViewTab === 'beats' && (
         <div className="panel card-glow-gold">
           <div className="panel-header">
             <h3>Story Beats</h3>
             <div className="row-inline" style={{ maxWidth: '240px' }}>
               <select id="dm-story-loot-target" title="Treasure Recipient" value={lootTarget} onChange={(e) => setLootTarget(e.target.value)}>
-                <option value="all">Treasure -&gt; All Players</option>
+                <option value="all">Loot: All Adventurers</option>
                 {chars.map((c) => (
-                  <option key={c.id} value={c.id}>Treasure -&gt; {c.name}</option>
+                  <option key={c.id} value={c.id}>Loot: {c.name}</option>
                 ))}
               </select>
             </div>
@@ -921,7 +1165,7 @@ export function DmStoryTab() {
                       </div>
                     )}
                     <details className="sub-details mt-xs">
-                      <summary>+ Ask Players a Question on This Beat</summary>
+                      <summary>+ Ask Adventurers a Question on This Beat</summary>
                       <div className="stack-form mt-xs">
                         <div className="grid-2">
                           <label>
@@ -939,7 +1183,7 @@ export function DmStoryTab() {
                                 }))
                               }
                             >
-                              <option value="all">Ask the Group (All Players)</option>
+                              <option value="all">Ask the Group (All Adventurers)</option>
                               {chars.map((c) => (
                                 <option key={c.id} value={c.id}>Ask {c.name}</option>
                               ))}
@@ -966,7 +1210,7 @@ export function DmStoryTab() {
                         </div>
                         <div className="btn-row" style={{ gap: '6px', alignItems: 'flex-end' }}>
                           <label style={{ flex: 1 }}>
-                            <span>Question for Player(s)</span>
+                            <span>Question for Adventurer(s)</span>
                             <input
                               type="text"
                               placeholder="e.g. What do you do when the guardian speaks?"
@@ -1035,7 +1279,7 @@ export function DmStoryTab() {
                           })
                         }
                       >
-                        {b.presented ? 'Hide from Players' : 'Present to Players'}
+                        {b.presented ? 'Hide from Adventurers' : 'Present to Adventurers'}
                       </button>
                       {Boolean(b.xpReward) && (
                         <button
@@ -1111,1150 +1355,1063 @@ export function DmStoryTab() {
                 );
               })
             ) : (
-              <div className="muted small">No story beats yet. Create one on the right!</div>
+              <div className="rpg-town-empty">
+                <strong>No Story Beats Yet</strong>
+                <div className="small muted">Pick a quick preset or describe a scene in 1 line.</div>
+                <div className="btn-row mt-xs" style={{ justifyContent: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-cyan"
+                    onClick={() => {
+                      handleSelectPreset('ambush');
+                      setStoryViewTab('create');
+                    }}
+                  >
+                    ⚔️ Ambush
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-gold"
+                    onClick={() => {
+                      handleSelectPreset('choice');
+                      setStoryViewTab('create');
+                    }}
+                  >
+                    💬 Story Scene
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline"
+                    onClick={() => setStoryViewTab('create')}
+                  >
+                    + Create Beat
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         </div>
-      </div>
+      )}
 
-      <div className="col stack">
-        <div className="panel card-glow-gold">
-          <div className="panel-header">
-            <h3>+ New Story Beat</h3>
-            <div className="btn-row">
-              <button type="button" className="btn btn-xs btn-gold" onClick={handleAutoGenerateNarrationBeat}>
-                Auto-Generate Narration ({narFloor}F Theme)
-              </button>
-              <span className="tag tag-purple">NARRATION &amp; Q&amp;A</span>
-            </div>
-          </div>
-          <form id="dm-add-narration-beat-form" className="stack-form" onSubmit={handleCreateNarrationBeat}>
-            <div className="grid-3">
-              <label>
-                <span>Story Beat Title</span>
-                <input
-                  type="text"
-                  placeholder="e.g. 1F • Whispers at the Gate"
-                  required
-                  value={narTitle}
-                  onChange={(e) => setNarTitle(e.target.value)}
-                />
-              </label>
-              <label>
-                <span>Unlocked Tower Floor</span>
-                <select value={narFloor} onChange={(e) => setNarFloor(Number(e.target.value || 1))}>
-                  {unlockedFloors.length > 0 ? (
-                    unlockedFloors.map((fl) => (
-                      <option key={fl.number} value={fl.number}>
-                        {fl.number}F • {getFloorThemeLabel(fl.theme)}
-                      </option>
-                    ))
-                  ) : (
-                    <option value={1}>1F • Forest (Gate of Trials)</option>
-                  )}
-                </select>
-              </label>
-              <label>
-                <span>XP Reward</span>
-                <input
-                  type="number"
-                  min={0}
-                  value={narXpReward}
-                  onChange={(e) => setNarXpReward(Number(e.target.value || 0))}
-                />
-              </label>
+      {storyViewTab === 'create' && (
+        <div className={`panel ${beatType === 'combat' ? 'card-glow-cyan' : 'card-glow-gold'}`}>
+          <div className="dm-form-head">
+            <div className="dm-form-head-row">
+              <h3>+ Create Beat</h3>
+              <span className={`tag ${beatType === 'combat' ? 'tag-cyan' : 'tag-purple'}`}>
+                {beatType === 'combat' ? 'COMBAT ARENA' : 'NARRATION & Q&A'}
+              </span>
             </div>
 
-            <label>
-              <span>DM Narration (No Combat — Read &amp; Presented to Players)</span>
-              <textarea
-                rows={3}
-                placeholder="Describe the scene, lore, or dialogue unfolding before the climbers..."
-                value={narText}
-                onChange={(e) => setNarText(e.target.value)}
-              />
-            </label>
+            <div className="dm-preset-strip" role="group" aria-label="Quick Beat Presets">
+              {BEAT_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`dm-preset-chip ${activePreset === p.id ? 'active' : ''}`}
+                  onClick={() => handleSelectPreset(p.id)}
+                >
+                  <span>{p.icon}</span>
+                  <span>{p.label}</span>
+                </button>
+              ))}
+            </div>
 
-            <label>
-              <span>DM Secret Note (DM Eyes Only)</span>
+            <div className="dm-manifest-bar">
               <input
                 type="text"
-                placeholder="Hidden truth, DC clue, or consequence of their answer..."
-                value={narSecret}
-                onChange={(e) => setNarSecret(e.target.value)}
+                placeholder={activePresetMeta.placeholder}
+                value={scenePrompt}
+                onChange={(e) => setScenePrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleManifestBeat();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                id="btn-auto-generate-beat"
+                className={`btn btn-sm ${beatType === 'combat' ? 'btn-cyan' : 'btn-gold'}`}
+                disabled={manifesting}
+                onClick={handleManifestBeat}
+              >
+                {manifesting ? 'Manifesting...' : `✨ Manifest Beat (${floor}F)`}
+              </button>
+            </div>
+
+            {manifestBanner && (
+              <div className="dm-manifest-banner">
+                <span>✨ {manifestBanner}</span>
+                <button type="button" className="btn btn-xs btn-outline" onClick={() => setManifestBanner('')}>
+                  Dismiss
+                </button>
+              </div>
+            )}
+          </div>
+
+          <form id="dm-add-beat-form" className="stack-form" onSubmit={handleUnifiedCreateBeat}>
+            <label>
+              <span>Beat Title</span>
+              <input
+                type="text"
+                placeholder={beatType === 'combat' ? 'e.g. 1F • Mossy Bridge Ambush' : 'e.g. 1F • Whispers at the Gate'}
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
               />
             </label>
 
-            <div className="panel" style={{ padding: '10px 12px', background: 'rgba(15, 23, 42, 0.55)', border: '1px solid rgba(168, 85, 247, 0.4)' }}>
-              <div className="panel-header" style={{ marginBottom: '6px' }}>
-                <h4 style={{ margin: 0 }}>Ask Players a Question</h4>
-                <span className="tag tag-cyan">PLAYER PROMPT</span>
-              </div>
+            <label>
+              <span>Narration (Shown to Adventurers)</span>
+              <textarea
+                rows={2}
+                placeholder="Describe the scene unfolding before the Adventurers..."
+                value={narration}
+                onChange={(e) => setNarration(e.target.value)}
+              />
+            </label>
 
-              {narStagedPrompts.length > 0 && (
-                <div className="list-stack mb-xs">
-                  {narStagedPrompts.map((p, idx) => (
-                    <div key={`${p.question}-${idx}`} className="item-card">
-                      <div className="item-card-top">
-                        <strong>
-                          <span className="tag tag-cyan">{p.target === 'all' ? 'Ask Group' : `Ask ${p.targetName}`}</span>{' '}
-                          &ldquo;{p.question}&rdquo;
-                        </strong>
+            <div className="dm-config-pill">
+              <div className="dm-config-summary">
+                <span className={`tag ${beatType === 'combat' ? 'tag-cyan' : 'tag-purple'}`}>
+                  {beatType === 'combat' ? '⚔️ Combat' : '💬 Narration'}
+                </span>
+                <span className="tag tag-gold">{floor}F</span>
+                <span className="tag tag-outline">{xpReward} XP</span>
+                {beatType === 'combat' && <span className="tag tag-outline">{gridSize}×{gridSize}</span>}
+                {beatType === 'combat' && stagedMonsters.length > 0 && (
+                  <span className="tag tag-crimson">{stagedMonsters.length} Monster{stagedMonsters.length > 1 ? 's' : ''}</span>
+                )}
+                {stagedNpcs.length > 0 && <span className="tag tag-green">{stagedNpcs.length} NPC</span>}
+                {beatType === 'combat' && draftChests.length > 0 && (
+                  <span className="tag tag-gold">{draftChests.length} Chest</span>
+                )}
+                {stagedTreasures.length > 0 && <span className="tag tag-gold">{stagedTreasures.length} Loot</span>}
+                {pendingPromptCount > 0 && <span className="tag tag-purple">{pendingPromptCount} Q&amp;A</span>}
+                {dmSecret.trim() && <span className="tag tag-green">Secret</span>}
+              </div>
+              <button
+                type="button"
+                className="btn btn-xs btn-outline"
+                onClick={() => setCustomizeOpen((v) => !v)}
+              >
+                {customizeOpen ? 'Hide Customize ▴' : 'Customize ▾'}
+              </button>
+            </div>
+
+            {customizeOpen && (
+              <div className="dm-customize-panel">
+                <div className="dm-customize-tabs" role="tablist" aria-label="Customize Beat Sections">
+                  {customizeTabs.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`chip-btn ${customizeSection === t.id ? 'active' : ''}`}
+                      onClick={() => setCustomizeSection(t.id)}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+
+                {customizeSection === 'settings' && (
+                  <div className="stack-form">
+                    <div className="btn-row" style={{ gap: '8px' }}>
+                      <button
+                        type="button"
+                        className={`btn btn-xs ${beatType === 'combat' ? 'btn-cyan' : 'btn-outline'}`}
+                        onClick={() => handleSwitchBeatType('combat')}
+                      >
+                        ⚔️ Combat Arena
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-xs ${beatType === 'narration' ? 'btn-gold' : 'btn-outline'}`}
+                        onClick={() => handleSwitchBeatType('narration')}
+                      >
+                        💬 Narration &amp; Q&amp;A
+                      </button>
+                    </div>
+                    <div className="dm-grid-compact-2">
+                      <label>
+                        <span>Unlocked Tower Floor</span>
+                        <select
+                          id="dm-beat-floor-select"
+                          value={floor}
+                          onChange={(e) => {
+                            const nextFloor = Number(e.target.value || 1);
+                            setFloor(nextFloor);
+                            applyMonsterFloorScale(nextFloor);
+                            applyChestTierScale(draftChestTier, nextFloor);
+                            const flObj = unlockedFloors.find((f) => Number(f.number) === nextFloor);
+                            const themeId = flObj?.theme || 'forest';
+                            setDraftBiome(themeId);
+                            if (beatType === 'combat') {
+                              handleGenerateDraftTerrain(themeId, draftPrompt.trim());
+                            }
+                          }}
+                        >
+                          {unlockedFloors.length > 0 ? (
+                            unlockedFloors.map((fl) => (
+                              <option key={fl.number} value={fl.number}>
+                                {fl.number}F • {getFloorThemeLabel(fl.theme)}
+                              </option>
+                            ))
+                          ) : (
+                            <option value={1}>1F • Forest (Gate of Trials)</option>
+                          )}
+                        </select>
+                      </label>
+                      <label>
+                        <span>XP Reward</span>
+                        <input type="number" min={0} value={xpReward} onChange={(e) => setXpReward(Number(e.target.value || 0))} />
+                      </label>
+                    </div>
+                    {beatType === 'combat' && (
+                      <div className="dm-grid-compact-2">
+                        <label>
+                          <span>Arena Grid Size</span>
+                          <select value={gridSize} onChange={(e) => setGridSize(Number(e.target.value || 20))}>
+                            <option value={20}>20 × 20</option>
+                            <option value={25}>25 × 25</option>
+                            <option value={30}>30 × 30</option>
+                            <option value={40}>40 × 40</option>
+                            <option value={50}>50 × 50</option>
+                          </select>
+                        </label>
+                        <label>
+                          <span>Max Combat Rounds</span>
+                          <input type="number" min={1} max={100} value={maxRounds} onChange={(e) => setMaxRounds(Number(e.target.value || 20))} />
+                        </label>
+                      </div>
+                    )}
+                    <label>
+                      <span>DM Secret Note (DM Eyes Only)</span>
+                      <input
+                        type="text"
+                        placeholder="Hidden trap DC, twist, or consequence..."
+                        value={dmSecret}
+                        onChange={(e) => setDmSecret(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {customizeSection === 'monsters' && beatType === 'combat' && (
+                  <div className="stack-form">
+                    <div className="list-stack">
+                      {stagedMonsters.map((m, i) => {
+                        const baseMonsterName = m.name.replace(/\s+#\d+$/, '').trim().toLowerCase();
+                        const isNewMonster = newMonsterNameSet.has(baseMonsterName);
+                        return (
+                          <div key={`${m.name}-${i}`} className="item-card">
+                            <div className="item-card-top">
+                              <strong>
+                                {m.name} {m.floor ? <span className="tag tag-crimson">{m.floor}F</span> : null}
+                                {isNewMonster ? <span className="tag tag-gold" style={{ marginLeft: '4px' }}>NEW</span> : null}
+                              </strong>
+                              <span>HP {m.maxHp} • AC {m.ac} • DR {m.dr} • {m.damageFormula}</span>
+                              <button type="button" className="btn btn-xs btn-danger-outline" onClick={() => setStagedMonsters((prev) => prev.filter((_, idx) => idx !== i))}>
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="btn-row" style={{ alignItems: 'flex-end', gap: '8px' }}>
+                      <label style={{ flex: 1 }}>
+                        <span>Bestiary Preset</span>
+                        <select
+                          value={selectedPresetId}
+                          onChange={(e) => {
+                            const id = e.target.value;
+                            setSelectedPresetId(id);
+                            const b = (state.bestiary || []).find((x) => x.id === id);
+                            if (b) {
+                              setMonName(b.name);
+                              applyMonsterFloorScale(monFloor, id);
+                            }
+                          }}
+                        >
+                          <option value="">-- Custom Monster --</option>
+                          {(state.bestiary || []).map((b) => (
+                            <option key={b.id} value={b.id}>
+                              [{b.category || 'Custom'}] {b.name} (1F: {b.maxHp} HP / AC {b.ac})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        id="btn-auto-generate-monsters"
+                        className="btn btn-sm btn-cyan"
+                        onClick={handleAutoGenerateMonsters}
+                      >
+                        Auto-Generate Monster(s)
+                      </button>
+                    </div>
+                    <div className="grid-3">
+                      <label><span>Monster Name</span><input type="text" placeholder="e.g. Goblin Gatekeeper" value={monName} onChange={(e) => setMonName(e.target.value)} /></label>
+                      <label><span>Quantity</span><input type="number" min={1} max={20} value={monQty} onChange={(e) => setMonQty(Math.max(1, Math.min(20, Number(e.target.value || 1))))} /></label>
+                      <label><span>Floor Level</span><input type="number" min={1} max={100} value={monFloor} onChange={(e) => applyMonsterFloorScale(Number(e.target.value || 1))} /></label>
+                    </div>
+                    <div className="grid-2">
+                      <label><span>Attack Formula</span><input type="text" value={monAtk} onChange={(e) => setMonAtk(e.target.value)} /></label>
+                      <label><span>Damage Dice</span><input type="text" value={monDmg} onChange={(e) => setMonDmg(e.target.value)} /></label>
+                    </div>
+                    <div className="grid-3">
+                      <label><span>Max HP</span><input type="number" min={1} value={monHp} onChange={(e) => setMonHp(Number(e.target.value || 1))} /></label>
+                      <label><span>AC</span><input type="number" value={monAc} onChange={(e) => setMonAc(Number(e.target.value || 10))} /></label>
+                      <label><span>DR</span><input type="number" value={monDr} onChange={(e) => setMonDr(Number(e.target.value || 0))} /></label>
+                    </div>
+                    <div className="grid-2">
+                      <label><span>Start X (opt.)</span><input type="number" min={1} max={100} placeholder="Auto" value={monX} onChange={(e) => setMonX(e.target.value)} /></label>
+                      <label><span>Start Y (opt.)</span><input type="number" min={1} max={100} placeholder="Auto" value={monY} onChange={(e) => setMonY(e.target.value)} /></label>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-crimson"
+                      onClick={() => {
+                        if (!monName.trim()) {
+                          pushLocalToast({ title: 'MONSTER NAME NEEDED', message: 'Enter a monster name before adding.', category: 'warning' });
+                          return;
+                        }
+                        setStagedMonsters((prev) => [...prev, ...buildMonsterBatch()]);
+                        setMonName('');
+                        setMonQty(1);
+                        setMonX('');
+                        setMonY('');
+                      }}
+                    >
+                      + Add Monster to Beat
+                    </button>
+                  </div>
+                )}
+
+                {customizeSection === 'npcs' && (
+                  <div className="stack-form">
+                    <div className="btn-row" style={{ alignItems: 'flex-end', gap: '8px' }}>
+                      <label style={{ flex: 1 }}>
+                        <span>NPC Roster Preset</span>
+                        <select
+                          value=""
+                          onChange={(e) => {
+                            const found = (state.npcRoster || []).find((n) => n.id === e.target.value);
+                            if (found) {
+                              setNpcName(found.name);
+                              setNpcRole(found.role);
+                              setNpcDialogue(found.dialogue);
+                            }
+                          }}
+                        >
+                          <option value="">-- Select from NPC Roster --</option>
+                          {(state.npcRoster || []).map((n) => (
+                            <option key={n.id} value={n.id}>
+                              [{n.origin || 'Custom'} • {n.firstAppearedFloor}F • Lv {n.level}] {n.name} ({n.role})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-cyan"
+                        onClick={() => {
+                          const roster = state.npcRoster || [];
+                          if (roster.length === 0) return;
+                          const pick = roster[Math.floor(Math.random() * roster.length)];
+                          setStagedNpcs((prev) => [
+                            ...prev,
+                            {
+                              name: pick.name,
+                              npcRole: pick.role,
+                              startX: null,
+                              startY: null,
+                              dialogue: pick.dialogue,
+                              rewardType: 'none',
+                              rewardItemName: '',
+                              rewardXp: 50,
+                            },
+                          ]);
+                          pushLocalToast({
+                            title: 'NPC ATTACHED',
+                            message: `Added ${pick.name} (Lv ${pick.level}, First Seen: ${pick.firstAppearedFloor}F) to beat.`,
+                            category: 'info',
+                          });
+                        }}
+                      >
+                        Auto-Attach NPC
+                      </button>
+                    </div>
+                    <div className="list-stack">
+                      {stagedNpcs.map((n, i) => (
+                        <div key={`${n.name}-${i}`} className="item-card">
+                          <div className="item-card-top">
+                            <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                              <TokenIconSvg type="npc" name={n.name} iconId={n.iconId} npcRole={n.npcRole} size={20} />
+                              {n.name} <span className="tag tag-green">{n.npcRole}</span>
+                              {newNpcNameSet.has(n.name.trim().toLowerCase()) ? <span className="tag tag-gold">NEW</span> : null}
+                            </strong>
+                            <span>{n.startX && n.startY ? `Start (${n.startX}, ${n.startY})` : 'Auto Start'}</span>
+                            <button type="button" className="btn btn-xs btn-danger-outline" onClick={() => setStagedNpcs((prev) => prev.filter((_, idx) => idx !== i))}>
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="grid-3">
+                      <label><span>NPC Name</span><input type="text" placeholder="e.g. Tower Merchant" value={npcName} onChange={(e) => setNpcName(e.target.value)} /></label>
+                      <label><span>Role / Title</span><input type="text" placeholder="e.g. Merchant, Ally" value={npcRole} onChange={(e) => setNpcRole(e.target.value)} /></label>
+                      <label>
+                        <span>NPC Icon</span>
+                        <select value={npcIconId} onChange={(e) => setNpcIconId(e.target.value as NpcIconId | '')}>
+                          <option value="">Auto-Detect</option>
+                          {NPC_ICON_IDS.map((id) => (
+                            <option key={id} value={id}>{TOKEN_ICON_META[id].label}</option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    <div className="grid-2">
+                      <label><span>Start X (opt.)</span><input type="number" min={1} max={100} placeholder="Auto" value={npcX} onChange={(e) => setNpcX(e.target.value)} /></label>
+                      <label><span>Start Y (opt.)</span><input type="number" min={1} max={100} placeholder="Auto" value={npcY} onChange={(e) => setNpcY(e.target.value)} /></label>
+                    </div>
+                    <label><span>Dialogue</span><input type="text" placeholder="e.g. Take this skill book for the next Floor!" value={npcDialogue} onChange={(e) => setNpcDialogue(e.target.value)} /></label>
+                    <div className="grid-3">
+                      <label>
+                        <span>Talk Reward</span>
+                        <select value={npcRewardType} onChange={(e) => setNpcRewardType(e.target.value)}>
+                          <option value="none">Dialogue Only</option>
+                          <option value="item">Give Item</option>
+                          <option value="skill_book">Give Skill Book</option>
+                          <option value="xp">Grant XP</option>
+                        </select>
+                      </label>
+                      <label><span>Item / Skill Book</span><input type="text" placeholder="e.g. Shadow Step" value={npcRewardName} onChange={(e) => setNpcRewardName(e.target.value)} /></label>
+                      <label><span>XP Amount</span><input type="number" min={0} value={npcRewardXp} onChange={(e) => setNpcRewardXp(Number(e.target.value || 0))} /></label>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline"
+                      style={{ borderColor: 'rgba(16,185,129,0.7)', color: '#34d399' }}
+                      onClick={() => {
+                        if (!npcName.trim()) {
+                          pushLocalToast({ title: 'NPC NAME NEEDED', message: 'Enter an NPC name before adding.', category: 'warning' });
+                          return;
+                        }
+                        setStagedNpcs((prev) => [
+                          ...prev,
+                          {
+                            name: npcName.trim(),
+                            npcRole: npcRole.trim() || 'NPC',
+                            ...(npcIconId ? { iconId: npcIconId } : {}),
+                            startX: npcX ? Number(npcX) : null,
+                            startY: npcY ? Number(npcY) : null,
+                            dialogue: npcDialogue.trim(),
+                            rewardType: npcRewardType,
+                            rewardItemName: npcRewardName.trim(),
+                            rewardXp: npcRewardXp,
+                          },
+                        ]);
+                        setNpcName('');
+                        setNpcRole('');
+                        setNpcIconId('');
+                        setNpcX('');
+                        setNpcY('');
+                        setNpcDialogue('');
+                        setNpcRewardName('');
+                      }}
+                    >
+                      + Add NPC to Beat
+                    </button>
+                  </div>
+                )}
+
+                {customizeSection === 'loot' && (
+                  <div className="stack-form">
+                    <div className="btn-row" style={{ alignItems: 'flex-end', gap: '8px' }}>
+                      <label style={{ flex: 1 }}>
+                        <span>Treasure Catalog ({floor}F Scaled)</span>
+                        <select
+                          value=""
+                          onChange={(e) => {
+                            const found = (state.treasureCatalog || []).find((t) => t.id === e.target.value);
+                            if (found) {
+                              const sc = scaleTreasureForFloor(found, floor);
+                              setTrName(sc.name);
+                              setTrCat(sc.category);
+                              setTrGold(sc.scaledGold);
+                              setTrStones(sc.scaledManaStones);
+                              setTrDmg(sc.damageDice || '');
+                            }
+                          }}
+                        >
+                          <option value="">-- Select Equipment or Skill Book --</option>
+                          {(state.treasureCatalog || []).map((t) => (
+                            <option key={t.id} value={t.id}>
+                              [{t.origin || 'Custom'} • {t.category === 'skill_book' ? 'Skill Book' : t.category} • {t.floorLevel}F] {t.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-gold"
+                        onClick={() => {
+                          const cat = state.treasureCatalog || [];
+                          if (cat.length === 0) return;
+                          const pick = cat[Math.floor(Math.random() * cat.length)];
+                          const sc = scaleTreasureForFloor(pick, floor);
+                          setStagedTreasures((prev) => [
+                            ...prev,
+                            {
+                              id: `tr-${Date.now().toString(36)}`,
+                              name: sc.name,
+                              category: sc.category,
+                              qty: 1,
+                              gold: sc.scaledGold,
+                              manaStones: sc.scaledManaStones,
+                              slot: sc.slot || undefined,
+                              attackBonus: sc.attackBonus,
+                              damageDice: sc.damageDice || '',
+                              acBonus: sc.acBonus,
+                              drBonus: sc.drBonus,
+                              notes: sc.notes,
+                            },
+                          ]);
+                          pushLocalToast({
+                            title: 'TREASURE ATTACHED',
+                            message: `Added ${sc.name} (${floor}F scaled) to beat.`,
+                            category: 'loot',
+                          });
+                        }}
+                      >
+                        Auto-Attach Treasure
+                      </button>
+                    </div>
+                    <div className="list-stack">
+                      {stagedTreasures.map((t, i) => (
+                        <div key={`${t.name}-${i}`} className="item-card">
+                          <div className="item-card-top">
+                            <strong>
+                              {t.name} <span className="tag tag-cyan">{t.category}</span>
+                              {newTreasureNameSet.has(t.name.trim().toLowerCase()) ? <span className="tag tag-gold" style={{ marginLeft: '4px' }}>NEW</span> : null}
+                            </strong>
+                            <span>{t.gold ? `${t.gold}G ` : ''}{t.manaStones ? `${t.manaStones} Stones ` : ''}{t.damageDice || ''}</span>
+                            <button type="button" className="btn btn-xs btn-danger-outline" onClick={() => setStagedTreasures((prev) => prev.filter((_, idx) => idx !== i))}>
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="grid-2">
+                      <label><span>Item Name</span><input type="text" placeholder="e.g. Gate Key Blade" value={trName} onChange={(e) => setTrName(e.target.value)} /></label>
+                      <label>
+                        <span>Category</span>
+                        <select value={trCat} onChange={(e) => setTrCat(e.target.value)}>
+                          <option value="relic">Relic</option>
+                          <option value="weapon">Weapon</option>
+                          <option value="armor">Armor</option>
+                          <option value="skill_book">Skill Book</option>
+                          <option value="consumable">Consumable</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div className="grid-3">
+                      <label><span>Gold</span><input type="number" min={0} value={trGold} onChange={(e) => setTrGold(Number(e.target.value || 0))} /></label>
+                      <label><span>Mana Stones</span><input type="number" min={0} value={trStones} onChange={(e) => setTrStones(Number(e.target.value || 0))} /></label>
+                      <label><span>Weapon Dice</span><input type="text" placeholder="e.g. 2d6" value={trDmg} onChange={(e) => setTrDmg(e.target.value)} /></label>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-cyan"
+                      onClick={() => {
+                        if (!trName.trim() && trGold <= 0 && trStones <= 0) {
+                          pushLocalToast({ title: 'TREASURE NEEDED', message: 'Enter an item name or gold.', category: 'warning' });
+                          return;
+                        }
+                        setStagedTreasures((prev) => [
+                          ...prev,
+                          { id: `tr-${Date.now().toString(36)}`, name: trName.trim() || 'Gold Cache', category: trCat, qty: 1, gold: trGold, manaStones: trStones, damageDice: trDmg.trim() },
+                        ]);
+                        setTrName('');
+                        setTrDmg('');
+                      }}
+                    >
+                      + Add Treasure to Beat
+                    </button>
+
+                    {beatType === 'combat' && (
+                      <>
+                        <hr style={{ borderColor: 'rgba(148,163,184,0.18)', width: '100%' }} />
+                        <div className="btn-row" style={{ alignItems: 'flex-end', gap: '8px' }}>
+                          <label style={{ flex: 1 }}>
+                            <span>Arena Chest Tier ({floor}F Scaled)</span>
+                            <select
+                              value={draftChestTier}
+                              onChange={(e) => applyChestTierScale(e.target.value as ChestTier, floor)}
+                            >
+                              {CHEST_TIERS.map((ct) => {
+                                const def = getChestDefaultsForFloor(ct, floor, state.chestCatalog);
+                                return (
+                                  <option key={ct} value={ct}>
+                                    {ct} Chest ({floor}F: {def.gold}G • {def.manaStones} Stones)
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </label>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-gold"
+                            onClick={() => {
+                              const def = getChestDefaultsForFloor(draftChestTier, floor, state.chestCatalog);
+                              const cx = Math.max(1, Math.min(gridSize - 2, Math.floor(Math.random() * (gridSize - 4)) + 2));
+                              const cy = Math.max(1, Math.min(gridSize - 5, Math.floor(Math.random() * (gridSize - 6)) + 2));
+                              setDraftChests((prev) => [
+                                ...prev,
+                                { name: def.name, tier: draftChestTier, gold: def.gold, manaStones: def.manaStones, itemName: '', x: cx, y: cy },
+                              ]);
+                              pushLocalToast({
+                                title: 'CHEST ATTACHED',
+                                message: `Placed ${def.name} at (${cx + 1}, ${cy + 1}).`,
+                                category: 'loot',
+                              });
+                            }}
+                          >
+                            Auto-Generate Chest
+                          </button>
+                        </div>
+                        <div className="list-stack">
+                          {draftChests.map((c, idx) => (
+                            <div key={`${c.name}-${idx}`} className="item-card">
+                              <div className="item-card-top">
+                                <strong>{c.name} <span className="tag tag-gold">{c.tier}</span></strong>
+                                <span>({c.x + 1}, {c.y + 1}) • {c.gold}G • {c.manaStones} Stones{c.itemName ? ` • ${c.itemName}` : ''}</span>
+                                <button type="button" className="btn btn-xs btn-danger-outline" onClick={() => setDraftChests((prev) => prev.filter((_, i) => i !== idx))}>
+                                  Remove
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="grid-2">
+                          <label><span>Chest Name</span><input type="text" value={chestFormName} onChange={(e) => setChestFormName(e.target.value)} /></label>
+                          <label><span>Bonus Item (opt.)</span><input type="text" placeholder="Auto-rolls from Tier" value={chestFormItem} onChange={(e) => setChestFormItem(e.target.value)} /></label>
+                        </div>
+                        <div className="grid-4">
+                          <label><span>Gold</span><input type="number" min={0} value={chestFormGold} onChange={(e) => setChestFormGold(Math.max(0, Number(e.target.value || 0)))} /></label>
+                          <label><span>Mana Stones</span><input type="number" min={0} value={chestFormStones} onChange={(e) => setChestFormStones(Math.max(0, Number(e.target.value || 0)))} /></label>
+                          <label><span>Col X</span><input type="number" min={1} max={gridSize} placeholder="Auto" value={chestFormX} onChange={(e) => setChestFormX(e.target.value)} /></label>
+                          <label><span>Row Y</span><input type="number" min={1} max={gridSize} placeholder="Auto" value={chestFormY} onChange={(e) => setChestFormY(e.target.value)} /></label>
+                        </div>
                         <button
                           type="button"
-                          className="btn btn-xs btn-danger-outline"
-                          onClick={() => setNarStagedPrompts((prev) => prev.filter((_, i) => i !== idx))}
+                          className="btn btn-sm btn-gold"
+                          onClick={() => {
+                            const cx = chestFormX ? Math.max(0, Math.min(gridSize - 1, Number(chestFormX) - 1)) : Math.floor(gridSize / 2);
+                            const cy = chestFormY ? Math.max(0, Math.min(gridSize - 1, Number(chestFormY) - 1)) : Math.max(1, Math.floor(gridSize / 3));
+                            setDraftChests((prev) => [
+                              ...prev,
+                              {
+                                name: chestFormName.trim() || `${draftChestTier} Chest`,
+                                tier: draftChestTier,
+                                gold: chestFormGold,
+                                manaStones: chestFormStones,
+                                itemName: chestFormItem.trim(),
+                                x: cx,
+                                y: cy,
+                              },
+                            ]);
+                            setChestFormItem('');
+                            setChestFormX('');
+                            setChestFormY('');
+                          }}
                         >
-                          Remove
+                          + Add Chest to Beat
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {customizeSection === 'map' && beatType === 'combat' && (
+                  <div id="beat-map-designer-details" className="stack-form">
+                    <div className="grid-3">
+                      <label>
+                        <span>Arena Theme / Biome</span>
+                        <select
+                          value={draftBiome}
+                          onChange={(e) => {
+                            setDraftBiome(e.target.value);
+                            handleGenerateDraftTerrain(e.target.value, draftPrompt.trim());
+                          }}
+                        >
+                          {FLOOR_THEMES.map((t) => (
+                            <option key={t.id} value={t.id}>{t.label}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label style={{ gridColumn: 'span 2' }}>
+                        <span>Terrain Prompt (Auto-Generate)</span>
+                        <div className="btn-row" style={{ gap: '6px' }}>
+                          <input type="text" placeholder="e.g. misty forest split by a winding river..." style={{ flex: 1 }} value={draftPrompt} onChange={(e) => setDraftPrompt(e.target.value)} />
+                          <button type="button" className="btn btn-xs btn-cyan" onClick={() => handleGenerateDraftTerrain()}>Auto-Generate Map</button>
+                        </div>
+                      </label>
+                    </div>
+                    <div className="demo-chips">
+                      {chars.map((ch) => (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          className={`chip-btn ${draftTool?.kind === 'player' && draftTool.id === ch.id ? 'active' : ''}`}
+                          onClick={() => setDraftTool({ kind: 'player', id: ch.id })}
+                        >
+                          {ch.name.split(' ')[0]}
+                        </button>
+                      ))}
+                      {stagedMonsters.map((m, idx) => (
+                        <button
+                          key={`${m.name}-${idx}`}
+                          type="button"
+                          className={`chip-btn ${draftTool?.kind === 'monster' && draftTool.index === idx ? 'active' : ''}`}
+                          style={{ borderColor: 'rgba(239,68,68,0.6)' }}
+                          onClick={() => setDraftTool({ kind: 'monster', index: idx })}
+                        >
+                          {m.name}
+                        </button>
+                      ))}
+                      {stagedNpcs.map((n, idx) => (
+                        <button
+                          key={`${n.name}-${idx}`}
+                          type="button"
+                          className={`chip-btn ${draftTool?.kind === 'npc' && draftTool.index === idx ? 'active' : ''}`}
+                          style={{ borderColor: 'rgba(16,185,129,0.7)', color: '#34d399' }}
+                          onClick={() => setDraftTool({ kind: 'npc', index: idx })}
+                        >
+                          {n.name}
+                        </button>
+                      ))}
+                      <button type="button" className={`chip-btn ${draftTool?.kind === 'chest' ? 'active' : ''}`} style={{ borderColor: 'rgba(251,191,36,0.7)', color: '#fbbf24' }} onClick={() => setDraftTool({ kind: 'chest' })}>+ Chest ({draftChestTier})</button>
+                      {VALID_TERRAIN_TYPES.map((tt) => (
+                        <button
+                          key={tt}
+                          type="button"
+                          title={TERRAIN_EFFECT_META[tt].shortHint}
+                          className={`chip-btn ${draftTool?.kind === tt ? 'active' : ''}`}
+                          style={{ borderColor: TERRAIN_CHIP_STYLES[tt].border, color: TERRAIN_CHIP_STYLES[tt].color }}
+                          onClick={() => setDraftTool({ kind: tt })}
+                        >
+                          {TERRAIN_CHIP_STYLES[tt].label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="muted small" id="beat-draft-hint">{draftHint}</div>
+                    <div className="arena-scroll-wrap" style={{ maxHeight: '340px' }}>
+                      <canvas
+                        ref={draftCanvasRef}
+                        id="beat-draft-canvas"
+                        className="beat-arena-canvas"
+                        width={440}
+                        height={440}
+                        onClick={handleDraftCanvasClick}
+                        onMouseMove={(ev) => {
+                          const canvas = draftCanvasRef.current;
+                          if (!canvas) return;
+                          const cell = getScaledCanvasCell(canvas, ev.clientX, ev.clientY, 0, getArenaCellPx(gridSize, 'draft'));
+                          if (cell.x >= 0 && cell.x < gridSize && cell.y >= 0 && cell.y < gridSize) {
+                            setDraftHoverCell(cell);
+                          } else {
+                            setDraftHoverCell(null);
+                          }
+                        }}
+                        onMouseLeave={() => setDraftHoverCell(null)}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {customizeSection === 'questions' && (
+                  <div className="stack-form">
+                    {narStagedPrompts.length > 0 && (
+                      <div className="list-stack">
+                        {narStagedPrompts.map((p, idx) => (
+                          <div key={`${p.question}-${idx}`} className="item-card">
+                            <div className="item-card-top">
+                              <strong>
+                                <span className="tag tag-cyan">{p.target === 'all' ? 'Ask Group' : `Ask ${p.targetName}`}</span>{' '}
+                                &ldquo;{p.question}&rdquo;
+                              </strong>
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-danger-outline"
+                                onClick={() => setNarStagedPrompts((prev) => prev.filter((_, i) => i !== idx))}
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="grid-2">
+                      <label>
+                        <span>Choose Who to Ask</span>
+                        <select value={narTarget} onChange={(e) => setNarTarget(e.target.value)}>
+                          <option value="all">Ask the Group (All Adventurers)</option>
+                          {chars.map((c) => (
+                            <option key={c.id} value={c.id}>Ask {c.name} (Lv {c.level})</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        <span>Question / Decision Prompt</span>
+                        <input
+                          type="text"
+                          placeholder="e.g. Do you drink from the chalice or inspect the runes?"
+                          value={narQuestion}
+                          onChange={(e) => setNarQuestion(e.target.value)}
+                        />
+                      </label>
+                    </div>
+
+                    <label>
+                      <span>Answer Options (Optional — Adventurers can pick or type their own)</span>
+                      <div className="btn-row" style={{ gap: '6px' }}>
+                        <input
+                          type="text"
+                          style={{ flex: 1 }}
+                          placeholder="e.g. Inspect the ancient runes"
+                          value={narOptionDraft}
+                          onChange={(e) => setNarOptionDraft(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-outline"
+                          onClick={() => {
+                            const clean = narOptionDraft.trim();
+                            if (!clean) return;
+                            setNarOptions((prev) => [...prev, clean]);
+                            setNarOptionDraft('');
+                          }}
+                        >
+                          + Add Option
                         </button>
                       </div>
-                      {(p.options || []).length > 0 && (
-                        <div className="btn-row mt-xs" style={{ flexWrap: 'wrap', gap: '4px' }}>
-                          {p.options!.map((opt, oIdx) => (
-                            <span key={`${opt}-${oIdx}`} className="tag tag-gold">
+                    </label>
+
+                    {narOptions.length > 0 && (
+                      <div className="stack-form">
+                        <div className="btn-row" style={{ flexWrap: 'wrap', gap: '6px' }}>
+                          {narOptions.map((opt, oIdx) => (
+                            <span key={`${opt}-${oIdx}`} className="tag tag-gold" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                               Option {oIdx + 1}: {opt}
+                              <button
+                                type="button"
+                                style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', padding: 0, fontWeight: 700 }}
+                                onClick={() => setNarOptions((prev) => prev.filter((_, i) => i !== oIdx))}
+                              >
+                                ×
+                              </button>
                             </span>
                           ))}
                         </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
 
-              <div className="grid-2">
-                <label>
-                  <span>Choose Who to Ask</span>
-                  <select value={narTarget} onChange={(e) => setNarTarget(e.target.value)}>
-                    <option value="all">Ask the Group (All Players)</option>
-                    {chars.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        Ask {c.name} (Lv {c.level})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  <span>Question / Decision Prompt</span>
-                  <input
-                    type="text"
-                    placeholder="e.g. Do you drink from the glowing chalice or inspect the runes?"
-                    value={narQuestion}
-                    onChange={(e) => setNarQuestion(e.target.value)}
-                  />
-                </label>
-              </div>
+                        <div className="list-stack">
+                          {narOptions.map((opt, oIdx) => {
+                            const branchVal: DraftBranchConfig = {
+                              ...DEFAULT_DRAFT_BRANCH,
+                              ...(narBranches[opt] || {}),
+                            };
+                            const updateBranch = (patch: Partial<DraftBranchConfig>) =>
+                              setNarBranches((prev) => ({
+                                ...prev,
+                                [opt]: {
+                                  ...DEFAULT_DRAFT_BRANCH,
+                                  ...(prev[opt] || {}),
+                                  ...patch,
+                                },
+                              }));
 
-              <div className="stack-form mt-xs">
-                <label>
-                  <span>Answer Options for Poll / Choice (Optional — players can pick an option or type their own)</span>
-                  <div className="btn-row" style={{ gap: '6px' }}>
-                    <input
-                      type="text"
-                      style={{ flex: 1 }}
-                      placeholder="e.g. Drink from the glowing chalice"
-                      value={narOptionDraft}
-                      onChange={(e) => setNarOptionDraft(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-outline"
-                      onClick={() => {
-                        const clean = narOptionDraft.trim();
-                        if (!clean) return;
-                        setNarOptions((prev) => [...prev, clean]);
-                        setNarOptionDraft('');
-                      }}
-                    >
-                      + Add Option
-                    </button>
-                  </div>
-                </label>
-
-                {narOptions.length > 0 && (
-                  <div className="stack-form mt-xs">
-                    <div className="btn-row" style={{ flexWrap: 'wrap', gap: '6px' }}>
-                      {narOptions.map((opt, oIdx) => (
-                        <span key={`${opt}-${oIdx}`} className="tag tag-gold" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                          Option {oIdx + 1}: {opt}
-                          <button
-                            type="button"
-                            style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', padding: 0, fontWeight: 700 }}
-                            onClick={() => setNarOptions((prev) => prev.filter((_, i) => i !== oIdx))}
-                          >
-                            ×
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-
-                    <div
-                      className="panel"
-                      style={{
-                        padding: '10px 12px',
-                        background: 'rgba(2, 6, 23, 0.72)',
-                        border: '1px solid rgba(56, 189, 248, 0.35)',
-                      }}
-                    >
-                      <div className="item-card-top" style={{ marginBottom: '8px' }}>
-                        <strong>Conditional Scenarios (IF Player/Group Answers Option &rarr; THEN Scenario)</strong>
-                        <span className="tag tag-purple">IF / THEN BRANCHES</span>
-                      </div>
-
-                      <div className="list-stack">
-                        {narOptions.map((opt, oIdx) => {
-                          const branchVal: DraftBranchConfig = {
-                            ...DEFAULT_DRAFT_BRANCH,
-                            ...(narBranches[opt] || {}),
-                          };
-                          const updateBranch = (patch: Partial<DraftBranchConfig>) =>
-                            setNarBranches((prev) => ({
-                              ...prev,
-                              [opt]: {
-                                ...DEFAULT_DRAFT_BRANCH,
-                                ...(prev[opt] || {}),
-                                ...patch,
-                              },
-                            }));
-
-                          return (
-                            <div
-                              key={`branch-${opt}-${oIdx}`}
-                              className="item-card"
-                              style={{ borderColor: 'rgba(168, 85, 247, 0.45)', padding: '8px 10px' }}
-                            >
-                              <div className="small" style={{ marginBottom: '6px', color: '#fbbf24', fontWeight: 700 }}>
-                                IF Players Answer Option {oIdx + 1}: &ldquo;{opt}&rdquo; &rarr; THEN:
-                              </div>
-                              <label className="stack" style={{ gap: '4px' }}>
-                                <span className="small muted">Scenario Outcome / Narration Revealed</span>
+                            return (
+                              <div key={`branch-${opt}-${oIdx}`} className="item-card" style={{ borderColor: 'rgba(168, 85, 247, 0.45)', padding: '8px 10px' }}>
+                                <div className="small" style={{ marginBottom: '6px', color: '#fbbf24', fontWeight: 700 }}>
+                                  IF Option {oIdx + 1}: &ldquo;{opt}&rdquo; &rarr; THEN:
+                                </div>
                                 <textarea
                                   rows={2}
-                                  placeholder={`What happens if they choose "${opt}"?`}
+                                  placeholder={`Outcome if Adventurers choose "${opt}"...`}
                                   value={branchVal.scenario}
                                   onChange={(e) => updateBranch({ scenario: e.target.value })}
                                 />
-                              </label>
-
-                              {/* Stat Check relative to Floor Level */}
-                              <div className="grid-2 mt-xs">
-                                <label>
-                                  <span className="small muted">Stat Check (Triggers +{25 * narFloor} XP &amp; +{20 * narFloor}G on {narFloor}F)</span>
-                                  <select
-                                    value={branchVal.statCheckStat}
-                                    onChange={(e) =>
-                                      updateBranch({
-                                        statCheckStat: e.target.value,
-                                        statCheckDc: 11 + Math.floor(narFloor * 1.2),
-                                      })
-                                    }
-                                  >
-                                    <option value="">No Stat Check</option>
-                                    <option value="STR">STR (Strength Check)</option>
-                                    <option value="AGI">AGI (Agility Check)</option>
-                                    <option value="VIT">VIT (Vitality Check)</option>
-                                    <option value="INT">INT (Intelligence Check)</option>
-                                    <option value="PER">PER (Perception Check)</option>
-                                    <option value="LUCK">LUCK (Luck Check)</option>
-                                  </select>
-                                </label>
-                                {branchVal.statCheckStat ? (
+                                <div className="grid-2 mt-xs">
                                   <label>
-                                    <span className="small muted">Difficulty Class (DC • Floor Bonus +{Math.floor(narFloor / 2)})</span>
-                                    <input
-                                      type="number"
-                                      min={5}
-                                      max={40}
-                                      value={branchVal.statCheckDc}
-                                      onChange={(e) => updateBranch({ statCheckDc: Math.max(5, Number(e.target.value || 12)) })}
-                                    />
-                                  </label>
-                                ) : (
-                                  <label>
-                                    <span className="small muted">DM Note / Consequence (opt.)</span>
-                                    <input
-                                      type="text"
-                                      placeholder="e.g. Guardian respects their resolve"
-                                      value={branchVal.dmNote}
-                                      onChange={(e) => updateBranch({ dmNote: e.target.value })}
-                                    />
-                                  </label>
-                                )}
-                              </div>
-
-                              {/* Scenario Treasure or Treasure Chest Reward */}
-                              <div className="grid-2 mt-xs">
-                                <label>
-                                  <span className="small muted">Grant Scenario Treasure or Chest</span>
-                                  <select
-                                    value={branchVal.rewardType}
-                                    onChange={(e) => {
-                                      const rt = e.target.value as 'none' | 'treasure' | 'chest';
-                                      if (rt === 'chest') {
-                                        const def = getChestDefaultsForFloor(branchVal.rewardChestTier, narFloor, state?.chestCatalog);
-                                        updateBranch({ rewardType: rt, rewardGold: def.gold, rewardManaStones: def.manaStones });
-                                      } else {
-                                        updateBranch({ rewardType: rt });
-                                      }
-                                    }}
-                                  >
-                                    <option value="none">No Treasure / Chest</option>
-                                    <option value="treasure">Give Treasure / Equipment ({narFloor}F Scaled)</option>
-                                    <option value="chest">Give Treasure Chest ({narFloor}F Scaled)</option>
-                                  </select>
-                                </label>
-
-                                {branchVal.rewardType === 'treasure' && (
-                                  <label>
-                                    <span className="small muted">Select from Treasures Catalog</span>
+                                    <span className="small muted">Stat Check ({floor}F)</span>
                                     <select
-                                      value={branchVal.rewardTreasureId}
-                                      onChange={(e) => {
-                                        const tr = (state?.treasureCatalog || []).find((t) => t.id === e.target.value);
-                                        if (tr) {
-                                          const sc = scaleTreasureForFloor(tr, narFloor);
-                                          updateBranch({
-                                            rewardTreasureId: tr.id,
-                                            rewardItemName: sc.name,
-                                            rewardItemCategory: sc.category,
-                                            rewardGold: sc.scaledGold,
-                                            rewardManaStones: sc.scaledManaStones,
-                                          });
-                                        } else {
-                                          updateBranch({ rewardTreasureId: '' });
-                                        }
-                                      }}
+                                      value={branchVal.statCheckStat}
+                                      onChange={(e) => updateBranch({ statCheckStat: e.target.value, statCheckDc: 11 + Math.floor(floor * 1.2) })}
                                     >
-                                      <option value="">-- Custom Scenario Treasure --</option>
-                                      {(state?.treasureCatalog || []).map((t) => (
-                                        <option key={t.id} value={t.id}>
-                                          [{t.tier || 'Common'} • {t.category}] {t.name}
-                                        </option>
-                                      ))}
+                                      <option value="">No Stat Check</option>
+                                      <option value="STR">STR</option>
+                                      <option value="AGI">AGI</option>
+                                      <option value="VIT">VIT</option>
+                                      <option value="INT">INT</option>
+                                      <option value="PER">PER</option>
+                                      <option value="LUCK">LUCK</option>
                                     </select>
                                   </label>
-                                )}
-
-                                {branchVal.rewardType === 'chest' && (
-                                  <label>
-                                    <span className="small muted">Select Treasure Chest Tier</span>
-                                    <select
-                                      value={branchVal.rewardChestTier}
-                                      onChange={(e) => {
-                                        const tier = e.target.value as ChestTier;
-                                        const def = getChestDefaultsForFloor(tier, narFloor, state?.chestCatalog);
-                                        updateBranch({
-                                          rewardChestTier: tier,
-                                          rewardGold: def.gold,
-                                          rewardManaStones: def.manaStones,
-                                        });
-                                      }}
-                                    >
-                                      {CHEST_TIERS.map((ct) => {
-                                        const def = getChestDefaultsForFloor(ct, narFloor, state?.chestCatalog);
-                                        return (
-                                          <option key={ct} value={ct}>
-                                            {ct} Chest ({def.gold}G • {def.manaStones} Stones)
-                                          </option>
-                                        );
-                                      })}
-                                    </select>
-                                  </label>
-                                )}
-                              </div>
-
-                              {branchVal.rewardType === 'treasure' && (
-                                <div className="grid-3 mt-xs">
-                                  <label>
-                                    <span className="small muted">Treasure Name</span>
-                                    <input
-                                      type="text"
-                                      placeholder="e.g. Rune Key"
-                                      value={branchVal.rewardItemName}
-                                      onChange={(e) => updateBranch({ rewardItemName: e.target.value })}
-                                    />
-                                  </label>
-                                  <label>
-                                    <span className="small muted">Gold ({narFloor}F)</span>
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      value={branchVal.rewardGold}
-                                      onChange={(e) => updateBranch({ rewardGold: Math.max(0, Number(e.target.value || 0)) })}
-                                    />
-                                  </label>
-                                  <label>
-                                    <span className="small muted">Mana Stones</span>
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      value={branchVal.rewardManaStones}
-                                      onChange={(e) => updateBranch({ rewardManaStones: Math.max(0, Number(e.target.value || 0)) })}
-                                    />
-                                  </label>
-                                </div>
-                              )}
-
-                              {/* Ends in a Combat Story Beat (Auto-generates combat beat & resolves current beat) */}
-                              <div className="mt-xs" style={{ paddingTop: '6px', borderTop: '1px dashed rgba(148, 163, 184, 0.25)' }}>
-                                <label className="checkbox-row">
-                                  <input
-                                    type="checkbox"
-                                    checked={branchVal.endsInCombat}
-                                    onChange={(e) => updateBranch({ endsInCombat: e.target.checked })}
-                                  />
-                                  <span style={{ color: branchVal.endsInCombat ? '#f87171' : '#cbd5e1', fontWeight: 600 }}>
-                                    Scenario Ends in Combat (Auto-Generates {narFloor}F Combat Story Beat &amp; Resolves This Beat)
-                                  </span>
-                                </label>
-
-                                {branchVal.endsInCombat ? (
-                                  <div className="grid-2 mt-xs">
+                                  {branchVal.statCheckStat ? (
                                     <label>
-                                      <span className="small muted">Combat Monster Preset ({narFloor}F Scaled)</span>
-                                      <select
-                                        value={branchVal.combatMonsterPresetId}
-                                        onChange={(e) => updateBranch({ combatMonsterPresetId: e.target.value })}
-                                      >
-                                        <option value="">-- Auto-Pick Floor Monster --</option>
-                                        {(state?.bestiary || []).map((m) => (
-                                          <option key={m.id} value={m.id}>
-                                            [{m.category || 'Monster'}] {m.name} (Base {m.maxHp} HP)
-                                          </option>
-                                        ))}
-                                      </select>
-                                    </label>
-                                    <label>
-                                      <span className="small muted">Monster Quantity</span>
+                                      <span className="small muted">DC</span>
                                       <input
                                         type="number"
-                                        min={1}
-                                        max={12}
-                                        value={branchVal.combatMonsterQty}
-                                        onChange={(e) =>
-                                          updateBranch({ combatMonsterQty: Math.max(1, Math.min(12, Number(e.target.value || 2))) })
-                                        }
+                                        min={5}
+                                        max={40}
+                                        value={branchVal.statCheckDc}
+                                        onChange={(e) => updateBranch({ statCheckDc: Math.max(5, Number(e.target.value || 12)) })}
                                       />
                                     </label>
-                                  </div>
-                                ) : (
-                                  <label className="mt-xs">
-                                    <span className="small muted">Follow-up Question on This Branch (opt.)</span>
-                                    <input
-                                      type="text"
-                                      placeholder="e.g. Who enters the hidden door first?"
-                                      value={branchVal.nextQuestion}
-                                      onChange={(e) => updateBranch({ nextQuestion: e.target.value })}
-                                    />
+                                  ) : (
+                                    <label>
+                                      <span className="small muted">DM Note (opt.)</span>
+                                      <input
+                                        type="text"
+                                        placeholder="Consequence note..."
+                                        value={branchVal.dmNote}
+                                        onChange={(e) => updateBranch({ dmNote: e.target.value })}
+                                      />
+                                    </label>
+                                  )}
+                                </div>
+                                <div className="grid-2 mt-xs">
+                                  <label>
+                                    <span className="small muted">Branch Reward</span>
+                                    <select
+                                      value={branchVal.rewardType}
+                                      onChange={(e) => {
+                                        const rt = e.target.value as 'none' | 'treasure' | 'chest';
+                                        if (rt === 'chest') {
+                                          const def = getChestDefaultsForFloor(branchVal.rewardChestTier, floor, state?.chestCatalog);
+                                          updateBranch({ rewardType: rt, rewardGold: def.gold, rewardManaStones: def.manaStones });
+                                        } else {
+                                          updateBranch({ rewardType: rt });
+                                        }
+                                      }}
+                                    >
+                                      <option value="none">No Treasure / Chest</option>
+                                      <option value="treasure">Give Treasure ({floor}F)</option>
+                                      <option value="chest">Give Chest ({floor}F)</option>
+                                    </select>
                                   </label>
-                                )}
+                                  <label className="checkbox-row" style={{ alignSelf: 'end' }}>
+                                    <input
+                                      type="checkbox"
+                                      checked={branchVal.endsInCombat}
+                                      onChange={(e) => updateBranch({ endsInCombat: e.target.checked })}
+                                    />
+                                    <span className="small">Escalates to Combat</span>
+                                  </label>
+                                </div>
                               </div>
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                )}
+                    )}
 
-                <div className="btn-row" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                  <button
-                    type="button"
-                    className={`btn btn-xs ${narShowFlowchart ? 'btn-gold' : 'btn-outline'}`}
-                    onClick={() => setNarShowFlowchart((v) => !v)}
-                  >
-                    {narShowFlowchart ? 'Hide Conversation Flowchart' : 'Generate Conversation Flowchart'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-cyan"
-                    onClick={() => {
-                      if (!narQuestion.trim()) {
-                        pushLocalToast({ title: 'QUESTION NEEDED', message: 'Enter a question for the player(s).', category: 'warning' });
-                        return;
-                      }
-                      const targetChar = narTarget !== 'all' ? state?.characters?.[narTarget] : undefined;
-                      const pendingOpts = [...narOptions];
-                      if (narOptionDraft.trim()) pendingOpts.push(narOptionDraft.trim());
-                      const branches = buildCurrentNarBranches(pendingOpts);
-                      setNarStagedPrompts((prev) => [
-                        ...prev,
-                        {
-                          question: narQuestion.trim(),
-                          target: narTarget,
-                          targetName: narTarget === 'all' ? 'All Players (Group)' : (targetChar?.name || 'Player'),
-                          ...(pendingOpts.length > 0 ? { options: pendingOpts } : {}),
-                          ...(branches.length > 0 ? { branches } : {}),
-                        },
-                      ]);
-                      setNarQuestion('');
-                      setNarOptionDraft('');
-                      setNarOptions([]);
-                      setNarBranches({});
-                    }}
-                  >
-                    + Stage Question &amp; Scenarios
-                  </button>
-                </div>
-
-                {narShowFlowchart && (narQuestion.trim() || narStagedPrompts.length > 0) && (
-                  <StoryFlowchartView
-                    title={narTitle.trim() || `${narFloor}F Story Beat`}
-                    floor={narFloor}
-                    narration={narText.trim()}
-                    isDm={true}
-                    prompts={[
-                      ...narStagedPrompts,
-                      ...(narQuestion.trim()
-                        ? [
+                    <div className="btn-row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                      <button type="button" className={`btn btn-xs ${narShowFlowchart ? 'btn-gold' : 'btn-outline'}`} onClick={() => setNarShowFlowchart((v) => !v)}>
+                        {narShowFlowchart ? 'Hide Flowchart' : 'Show Flowchart'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-cyan"
+                        onClick={() => {
+                          if (!narQuestion.trim()) {
+                            pushLocalToast({ title: 'QUESTION NEEDED', message: 'Enter a question first.', category: 'warning' });
+                            return;
+                          }
+                          const targetChar = narTarget !== 'all' ? state?.characters?.[narTarget] : undefined;
+                          const pendingOpts = [...narOptions];
+                          if (narOptionDraft.trim()) pendingOpts.push(narOptionDraft.trim());
+                          const branches = buildCurrentNarBranches(pendingOpts);
+                          setNarStagedPrompts((prev) => [
+                            ...prev,
                             {
                               question: narQuestion.trim(),
                               target: narTarget,
-                              targetName:
-                                narTarget === 'all'
-                                  ? 'All Players (Group)'
-                                  : state?.characters?.[narTarget]?.name || 'Player',
-                              options: narOptions,
-                              branches: buildCurrentNarBranches(narOptions),
+                              targetName: narTarget === 'all' ? 'All Players (Group)' : (targetChar?.name || 'Adventurer'),
+                              ...(pendingOpts.length > 0 ? { options: pendingOpts } : {}),
+                              ...(branches.length > 0 ? { branches } : {}),
                             },
-                          ]
-                        : []),
-                    ]}
-                  />
+                          ]);
+                          setNarQuestion('');
+                          setNarOptionDraft('');
+                          setNarOptions([]);
+                          setNarBranches({});
+                        }}
+                      >
+                        + Stage Question
+                      </button>
+                    </div>
+
+                    {narShowFlowchart && (narQuestion.trim() || narStagedPrompts.length > 0) && (
+                      <StoryFlowchartView
+                        title={title.trim() || `${floor}F Story Beat`}
+                        floor={floor}
+                        narration={narration.trim()}
+                        isDm={true}
+                        prompts={[
+                          ...narStagedPrompts,
+                          ...(narQuestion.trim()
+                            ? [
+                                {
+                                  question: narQuestion.trim(),
+                                  target: narTarget,
+                                  targetName: narTarget === 'all' ? 'All Players (Group)' : state?.characters?.[narTarget]?.name || 'Adventurer',
+                                  options: narOptions,
+                                  branches: buildCurrentNarBranches(narOptions),
+                                },
+                              ]
+                            : []),
+                        ]}
+                      />
+                    )}
+                  </div>
                 )}
               </div>
-            </div>
+            )}
 
-            <label className="checkbox-row">
-              <input type="checkbox" checked={narPresentNow} onChange={(e) => setNarPresentNow(e.target.checked)} />
-              <span>Present immediately to Players</span>
-            </label>
-            <button type="submit" className="btn btn-gold btn-lg btn-glow-gold">
-              Add Story Beat
-            </button>
-          </form>
-        </div>
-
-        <div className="panel card-glow-cyan">
-          <div className="panel-header">
-            <h3>+ New Combat Story Beat</h3>
-            <div className="btn-row">
-              <button type="button" id="btn-auto-generate-beat" className="btn btn-xs btn-cyan" onClick={handleAutoGenerateBeat}>
-                Auto-Generate Beat ({floor}F Theme)
-              </button>
-              <span className="tag tag-cyan">ORCHESTRATOR</span>
-            </div>
-          </div>
-          <form id="dm-add-beat-form" className="stack-form" onSubmit={handleCreateBeat}>
-            <div className="grid-2">
-              <label><span>Beat Title</span><input type="text" placeholder="e.g. 3F • Shinsu Bridge" required value={title} onChange={(e) => setTitle(e.target.value)} /></label>
-              <label>
-                <span>Unlocked Tower Floor</span>
-                <select
-                  id="dm-beat-floor-select"
-                  value={floor}
-                  onChange={(e) => {
-                    const nextFloor = Number(e.target.value || 1);
-                    setFloor(nextFloor);
-                    applyMonsterFloorScale(nextFloor);
-                    applyChestTierScale(draftChestTier, nextFloor);
-                    const flObj = unlockedFloors.find((f) => Number(f.number) === nextFloor);
-                    const themeId = flObj?.theme || 'forest';
-                    setDraftBiome(themeId);
-                    handleGenerateDraftTerrain(themeId, draftPrompt.trim());
-                  }}
-                >
-                  {unlockedFloors.length > 0 ? (
-                    unlockedFloors.map((fl) => (
-                      <option key={fl.number} value={fl.number}>
-                        {fl.number}F • {getFloorThemeLabel(fl.theme)}
-                      </option>
-                    ))
-                  ) : (
-                    <option value={1}>1F • Forest (Gate of Trials)</option>
-                  )}
-                </select>
+            <div className="dm-sticky-submit">
+              <label className="checkbox-row">
+                <input type="checkbox" checked={presentNow} onChange={(e) => setPresentNow(e.target.checked)} />
+                <span>Present immediately to Adventurers</span>
               </label>
-            </div>
-            <div className="grid-3">
-              <label><span>XP Reward</span><input type="number" min={0} value={xpReward} onChange={(e) => setXpReward(Number(e.target.value || 0))} /></label>
-              <label><span>Max Combat Rounds</span><input type="number" min={1} max={100} value={maxRounds} onChange={(e) => setMaxRounds(Number(e.target.value || 20))} /></label>
-              <label>
-                <span>Arena Grid Size</span>
-                <select value={gridSize} onChange={(e) => setGridSize(Number(e.target.value || 20))}>
-                  <option value={20}>20 × 20 Spaces (Default)</option>
-                  <option value={25}>25 × 25 Spaces</option>
-                  <option value={30}>30 × 30 Spaces</option>
-                  <option value={40}>40 × 40 Spaces</option>
-                  <option value={50}>50 × 50 Spaces</option>
-                </select>
-              </label>
-            </div>
-            <label><span>Player Narration (Shown when presented)</span><textarea rows={3} placeholder="Scene description read/pushed to players..." value={narration} onChange={(e) => setNarration(e.target.value)} /></label>
-            <label><span>DM Secret Note (DM Eyes Only)</span><input type="text" placeholder="Hidden trap DC, twist, or condition..." value={dmSecret} onChange={(e) => setDmSecret(e.target.value)} /></label>
-
-            <details className="sub-details">
-              <summary>+ Attach Monster Encounters (Optional)</summary>
-              <div className="stack-form mt-sm">
-                <div className="list-stack">
-                  {stagedMonsters.map((m, i) => (
-                    <div key={`${m.name}-${i}`} className="item-card">
-                      <div className="item-card-top">
-                        <strong>{m.name} {m.floor ? <span className="tag tag-crimson">{m.floor}F</span> : null}</strong>
-                        <span>HP {m.maxHp} • AC {m.ac} • DR {m.dr} • {m.damageFormula}</span>
-                        <button type="button" className="btn btn-xs btn-danger-outline" onClick={() => setStagedMonsters((prev) => prev.filter((_, idx) => idx !== i))}>
-                          Remove
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <div className="btn-row" style={{ alignItems: 'flex-end', gap: '8px' }}>
-                  <label style={{ flex: 1 }}>
-                    <span>Bestiary Preset (Manhwa &amp; D&amp;D)</span>
-                    <select
-                      value={selectedPresetId}
-                      onChange={(e) => {
-                        const id = e.target.value;
-                        setSelectedPresetId(id);
-                        const b = (state.bestiary || []).find((x) => x.id === id);
-                        if (b) {
-                          setMonName(b.name);
-                          applyMonsterFloorScale(monFloor, id);
-                        }
-                      }}
-                    >
-                      <option value="">-- Custom Monster --</option>
-                      {(state.bestiary || []).map((b) => (
-                        <option key={b.id} value={b.id}>
-                          [{b.category || 'Custom'}] {b.name} (1F: {b.maxHp} HP / AC {b.ac})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <button
-                    type="button"
-                    id="btn-auto-generate-monsters"
-                    className="btn btn-sm btn-cyan"
-                    onClick={handleAutoGenerateMonsters}
-                  >
-                    Auto-Generate Monster(s)
-                  </button>
-                </div>
-                <div className="grid-3">
-                  <label><span>Monster Name</span><input type="text" placeholder="e.g. Goblin Gatekeeper" value={monName} onChange={(e) => setMonName(e.target.value)} /></label>
-                  <label><span>Quantity</span><input type="number" min={1} max={20} value={monQty} onChange={(e) => setMonQty(Math.max(1, Math.min(20, Number(e.target.value || 1))))} /></label>
-                  <label><span>Floor Level (Scales Stats)</span><input type="number" min={1} max={100} value={monFloor} onChange={(e) => applyMonsterFloorScale(Number(e.target.value || 1))} /></label>
-                </div>
-                <div className="grid-2">
-                  <label><span>Attack Formula</span><input type="text" value={monAtk} onChange={(e) => setMonAtk(e.target.value)} /></label>
-                  <label><span>Damage Dice</span><input type="text" value={monDmg} onChange={(e) => setMonDmg(e.target.value)} /></label>
-                </div>
-                <div className="grid-3">
-                  <label><span>Max HP</span><input type="number" min={1} value={monHp} onChange={(e) => setMonHp(Number(e.target.value || 1))} /></label>
-                  <label><span>Armor Class (AC)</span><input type="number" value={monAc} onChange={(e) => setMonAc(Number(e.target.value || 10))} /></label>
-                  <label><span>Damage Red. (DR)</span><input type="number" value={monDr} onChange={(e) => setMonDr(Number(e.target.value || 0))} /></label>
-                </div>
-                <div className="grid-2">
-                  <label><span>Start X (Col, optional)</span><input type="number" min={1} max={100} placeholder="Auto" value={monX} onChange={(e) => setMonX(e.target.value)} /></label>
-                  <label><span>Start Y (Row, optional)</span><input type="number" min={1} max={100} placeholder="Auto" value={monY} onChange={(e) => setMonY(e.target.value)} /></label>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-crimson"
-                  onClick={() => {
-                    if (!monName.trim()) {
-                      pushLocalToast({ title: 'MONSTER NAME NEEDED', message: 'Enter a monster name before adding.', category: 'warning' });
-                      return;
-                    }
-                    setStagedMonsters((prev) => [...prev, ...buildMonsterBatch()]);
-                    setMonName('');
-                    setMonQty(1);
-                    setMonX('');
-                    setMonY('');
-                  }}
-                >
-                  + Add Monster to Beat
-                </button>
-              </div>
-            </details>
-
-            <details className="sub-details">
-              <summary>+ Attach NPCs (Optional)</summary>
-              <div className="stack-form mt-sm">
-                <div className="btn-row" style={{ alignItems: 'flex-end', gap: '8px' }}>
-                  <label style={{ flex: 1 }}>
-                    <span>NPC Roster Preset (Manhwa &amp; D&amp;D)</span>
-                    <select
-                      value=""
-                      onChange={(e) => {
-                        const found = (state.npcRoster || []).find((n) => n.id === e.target.value);
-                        if (found) {
-                          setNpcName(found.name);
-                          setNpcRole(found.role);
-                          setNpcDialogue(found.dialogue);
-                        }
-                      }}
-                    >
-                      <option value="">-- Select from NPC Roster --</option>
-                      {(state.npcRoster || []).map((n) => (
-                        <option key={n.id} value={n.id}>
-                          [{n.origin || 'Custom'} • {n.firstAppearedFloor}F • Lv {n.level}] {n.name} ({n.role})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-cyan"
-                    onClick={() => {
-                      const roster = state.npcRoster || [];
-                      if (roster.length === 0) return;
-                      const pick = roster[Math.floor(Math.random() * roster.length)];
-                      setStagedNpcs((prev) => [
-                        ...prev,
-                        {
-                          name: pick.name,
-                          npcRole: pick.role,
-                          startX: null,
-                          startY: null,
-                          dialogue: pick.dialogue,
-                          rewardType: 'none',
-                          rewardItemName: '',
-                          rewardXp: 50,
-                        },
-                      ]);
-                      pushLocalToast({
-                        title: 'NPC ATTACHED',
-                        message: `Added ${pick.name} (Lv ${pick.level}, First Seen: ${pick.firstAppearedFloor}F) to beat.`,
-                        category: 'info',
-                      });
-                    }}
-                  >
-                    Auto-Attach NPC
-                  </button>
-                </div>
-                <div className="list-stack">
-                  {stagedNpcs.map((n, i) => (
-                    <div key={`${n.name}-${i}`} className="item-card">
-                      <div className="item-card-top">
-                        <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                          <TokenIconSvg type="npc" name={n.name} iconId={n.iconId} npcRole={n.npcRole} size={20} />
-                          {n.name} <span className="tag tag-green">{n.npcRole}</span>
-                        </strong>
-                        <span>{n.startX && n.startY ? `Start (${n.startX}, ${n.startY})` : 'Auto Start'}</span>
-                        <button type="button" className="btn btn-xs btn-danger-outline" onClick={() => setStagedNpcs((prev) => prev.filter((_, idx) => idx !== i))}>
-                          Remove
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <div className="grid-3">
-                  <label><span>NPC Name</span><input type="text" placeholder="e.g. Tower Merchant" value={npcName} onChange={(e) => setNpcName(e.target.value)} /></label>
-                  <label><span>Role / Title</span><input type="text" placeholder="e.g. Merchant, Ally, Guide" value={npcRole} onChange={(e) => setNpcRole(e.target.value)} /></label>
-                  <label>
-                    <span>NPC Icon (Optional)</span>
-                    <select value={npcIconId} onChange={(e) => setNpcIconId(e.target.value as NpcIconId | '')}>
-                      <option value="">Auto-Detect</option>
-                      {NPC_ICON_IDS.map((id) => (
-                        <option key={id} value={id}>
-                          {TOKEN_ICON_META[id].label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <div className="grid-2">
-                  <label><span>Start X (Col, optional)</span><input type="number" min={1} max={100} placeholder="Auto" value={npcX} onChange={(e) => setNpcX(e.target.value)} /></label>
-                  <label><span>Start Y (Row, optional)</span><input type="number" min={1} max={100} placeholder="Auto" value={npcY} onChange={(e) => setNpcY(e.target.value)} /></label>
-                </div>
-                <label><span>Dialogue (When Talked To)</span><input type="text" placeholder="e.g. Take this skill book for the 3rd Floor!" value={npcDialogue} onChange={(e) => setNpcDialogue(e.target.value)} /></label>
-                <div className="grid-3">
-                  <label>
-                    <span>Talk Reward</span>
-                    <select value={npcRewardType} onChange={(e) => setNpcRewardType(e.target.value)}>
-                      <option value="none">Dialogue Only</option>
-                      <option value="item">Give Item</option>
-                      <option value="skill_book">Give Skill Book</option>
-                      <option value="xp">Grant XP</option>
-                    </select>
-                  </label>
-                  <label><span>Item / Skill Book Name</span><input type="text" placeholder="e.g. Shadow Step" value={npcRewardName} onChange={(e) => setNpcRewardName(e.target.value)} /></label>
-                  <label><span>XP Amount</span><input type="number" min={0} value={npcRewardXp} onChange={(e) => setNpcRewardXp(Number(e.target.value || 0))} /></label>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline"
-                  style={{ borderColor: 'rgba(16,185,129,0.7)', color: '#34d399' }}
-                  onClick={() => {
-                    if (!npcName.trim()) {
-                      pushLocalToast({ title: 'NPC NAME NEEDED', message: 'Enter an NPC name before adding.', category: 'warning' });
-                      return;
-                    }
-                    setStagedNpcs((prev) => [
-                      ...prev,
-                      {
-                        name: npcName.trim(),
-                        npcRole: npcRole.trim() || 'NPC',
-                        ...(npcIconId ? { iconId: npcIconId } : {}),
-                        startX: npcX ? Number(npcX) : null,
-                        startY: npcY ? Number(npcY) : null,
-                        dialogue: npcDialogue.trim(),
-                        rewardType: npcRewardType,
-                        rewardItemName: npcRewardName.trim(),
-                        rewardXp: npcRewardXp,
-                      },
-                    ]);
-                    setNpcName('');
-                    setNpcRole('');
-                    setNpcIconId('');
-                    setNpcX('');
-                    setNpcY('');
-                    setNpcDialogue('');
-                    setNpcRewardName('');
-                  }}
-                >
-                  + Add NPC to Beat
-                </button>
-              </div>
-            </details>
-
-            <details className="sub-details">
-              <summary>+ Attach Treasures / Loot (Optional)</summary>
-              <div className="stack-form mt-sm">
-                <div className="btn-row" style={{ alignItems: 'flex-end', gap: '8px' }}>
-                  <label style={{ flex: 1 }}>
-                    <span>Treasure Catalog Preset ({floor}F Scaled)</span>
-                    <select
-                      value=""
-                      onChange={(e) => {
-                        const found = (state.treasureCatalog || []).find((t) => t.id === e.target.value);
-                        if (found) {
-                          const sc = scaleTreasureForFloor(found, floor);
-                          setTrName(sc.name);
-                          setTrCat(sc.category);
-                          setTrGold(sc.scaledGold);
-                          setTrStones(sc.scaledManaStones);
-                          setTrDmg(sc.damageDice || '');
-                        }
-                      }}
-                    >
-                      <option value="">-- Select Equipment or Skill Book --</option>
-                      {(state.treasureCatalog || []).map((t) => (
-                        <option key={t.id} value={t.id}>
-                          [{t.origin || 'Custom'} • {t.category === 'skill_book' ? 'Skill Book' : t.category} • {t.floorLevel}F] {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-gold"
-                    onClick={() => {
-                      const cat = state.treasureCatalog || [];
-                      if (cat.length === 0) return;
-                      const pick = cat[Math.floor(Math.random() * cat.length)];
-                      const sc = scaleTreasureForFloor(pick, floor);
-                      setStagedTreasures((prev) => [
-                        ...prev,
-                        {
-                          id: `tr-${Date.now().toString(36)}`,
-                          name: sc.name,
-                          category: sc.category,
-                          qty: 1,
-                          gold: sc.scaledGold,
-                          manaStones: sc.scaledManaStones,
-                          slot: sc.slot || undefined,
-                          attackBonus: sc.attackBonus,
-                          damageDice: sc.damageDice || '',
-                          acBonus: sc.acBonus,
-                          drBonus: sc.drBonus,
-                          notes: sc.notes,
-                        },
-                      ]);
-                      pushLocalToast({
-                        title: 'TREASURE ATTACHED',
-                        message: `Added ${sc.name} (${floor}F scaled) to beat.`,
-                        category: 'loot',
-                      });
-                    }}
-                  >
-                    Auto-Attach Treasure
-                  </button>
-                </div>
-                <div className="list-stack">
-                  {stagedTreasures.map((t, i) => (
-                    <div key={`${t.name}-${i}`} className="item-card">
-                      <div className="item-card-top">
-                        <strong>{t.name} <span className="tag tag-cyan">{t.category}</span></strong>
-                        <span>{t.gold ? `${t.gold}G ` : ''}{t.manaStones ? `${t.manaStones} Stones ` : ''}{t.damageDice || ''}</span>
-                        <button type="button" className="btn btn-xs btn-danger-outline" onClick={() => setStagedTreasures((prev) => prev.filter((_, idx) => idx !== i))}>
-                          Remove
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <div className="grid-2">
-                  <label><span>Item Name</span><input type="text" placeholder="e.g. Gate Key Blade" value={trName} onChange={(e) => setTrName(e.target.value)} /></label>
-                  <label>
-                    <span>Category</span>
-                    <select value={trCat} onChange={(e) => setTrCat(e.target.value)}>
-                      <option value="relic">Relic</option>
-                      <option value="weapon">Weapon</option>
-                      <option value="armor">Armor</option>
-                      <option value="skill_book">Skill Book</option>
-                      <option value="consumable">Consumable</option>
-                    </select>
-                  </label>
-                </div>
-                <div className="grid-3">
-                  <label><span>Gold</span><input type="number" min={0} value={trGold} onChange={(e) => setTrGold(Number(e.target.value || 0))} /></label>
-                  <label><span>Mana Stones</span><input type="number" min={0} value={trStones} onChange={(e) => setTrStones(Number(e.target.value || 0))} /></label>
-                  <label><span>Weapon Dice</span><input type="text" placeholder="e.g. 2d6" value={trDmg} onChange={(e) => setTrDmg(e.target.value)} /></label>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-cyan"
-                  onClick={() => {
-                    if (!trName.trim() && trGold <= 0 && trStones <= 0) {
-                      pushLocalToast({ title: 'TREASURE NEEDED', message: 'Enter an item name or gold.', category: 'warning' });
-                      return;
-                    }
-                    setStagedTreasures((prev) => [
-                      ...prev,
-                      { id: `tr-${Date.now().toString(36)}`, name: trName.trim() || 'Gold Cache', category: trCat, qty: 1, gold: trGold, manaStones: trStones, damageDice: trDmg.trim() },
-                    ]);
-                    setTrName('');
-                    setTrDmg('');
-                  }}
-                >
-                  + Add Treasure to Beat
-                </button>
-              </div>
-            </details>
-
-            <details className="sub-details">
-              <summary>+ Attach Treasure Chests (Optional)</summary>
-              <div className="stack-form mt-sm">
-                <div className="btn-row" style={{ alignItems: 'flex-end', gap: '8px' }}>
-                  <label style={{ flex: 1 }}>
-                    <span>Chest Tier (Scales Gold &amp; Mana Stones to {floor}F)</span>
-                    <select
-                      value={draftChestTier}
-                      onChange={(e) => applyChestTierScale(e.target.value as ChestTier, floor)}
-                    >
-                      {CHEST_TIERS.map((ct) => {
-                        const def = getChestDefaultsForFloor(ct, floor);
-                        return (
-                          <option key={ct} value={ct}>
-                            {ct} Chest ({floor}F: {def.gold}G • {def.manaStones} Stones)
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </label>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-gold"
-                    onClick={() => {
-                      const def = getChestDefaultsForFloor(draftChestTier, floor);
-                      const cx = Math.max(1, Math.min(gridSize - 2, Math.floor(Math.random() * (gridSize - 4)) + 2));
-                      const cy = Math.max(1, Math.min(gridSize - 5, Math.floor(Math.random() * (gridSize - 6)) + 2));
-                      setDraftChests((prev) => [
-                        ...prev,
-                        { name: def.name, tier: draftChestTier, gold: def.gold, manaStones: def.manaStones, itemName: '', x: cx, y: cy },
-                      ]);
-                      pushLocalToast({
-                        title: 'CHEST ATTACHED',
-                        message: `Placed ${def.name} at (${cx + 1}, ${cy + 1}) with ${def.gold}G & ${def.manaStones} Mana Stones.`,
-                        category: 'loot',
-                      });
-                    }}
-                  >
-                    Auto-Generate Chest
-                  </button>
-                </div>
-
-                <div className="list-stack">
-                  {draftChests.map((c, idx) => (
-                    <div key={`${c.name}-${idx}`} className="item-card">
-                      <div className="item-card-top">
-                        <strong>
-                          {c.name} <span className="tag tag-gold">{c.tier}</span>
-                        </strong>
-                        <span>
-                          ({c.x + 1}, {c.y + 1}) • {c.gold}G • {c.manaStones} Stones{c.itemName ? ` • ${c.itemName}` : ''}
-                        </span>
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-danger-outline"
-                          onClick={() => setDraftChests((prev) => prev.filter((_, i) => i !== idx))}
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="grid-2">
-                  <label><span>Chest Name</span><input type="text" value={chestFormName} onChange={(e) => setChestFormName(e.target.value)} /></label>
-                  <label><span>Bonus Item Name (opt.)</span><input type="text" placeholder="Auto-rolls from Tier table" value={chestFormItem} onChange={(e) => setChestFormItem(e.target.value)} /></label>
-                </div>
-                <div className="grid-4">
-                  <label><span>Gold ({floor}F)</span><input type="number" min={0} value={chestFormGold} onChange={(e) => setChestFormGold(Math.max(0, Number(e.target.value || 0)))} /></label>
-                  <label><span>Mana Stones</span><input type="number" min={0} value={chestFormStones} onChange={(e) => setChestFormStones(Math.max(0, Number(e.target.value || 0)))} /></label>
-                  <label><span>Col X (1-{gridSize})</span><input type="number" min={1} max={gridSize} placeholder="Auto" value={chestFormX} onChange={(e) => setChestFormX(e.target.value)} /></label>
-                  <label><span>Row Y (1-{gridSize})</span><input type="number" min={1} max={gridSize} placeholder="Auto" value={chestFormY} onChange={(e) => setChestFormY(e.target.value)} /></label>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-gold"
-                  onClick={() => {
-                    const cx = chestFormX ? Math.max(0, Math.min(gridSize - 1, Number(chestFormX) - 1)) : Math.floor(gridSize / 2);
-                    const cy = chestFormY ? Math.max(0, Math.min(gridSize - 1, Number(chestFormY) - 1)) : Math.max(1, Math.floor(gridSize / 3));
-                    setDraftChests((prev) => [
-                      ...prev,
-                      {
-                        name: chestFormName.trim() || `${draftChestTier} Chest`,
-                        tier: draftChestTier,
-                        gold: chestFormGold,
-                        manaStones: chestFormStones,
-                        itemName: chestFormItem.trim(),
-                        x: cx,
-                        y: cy,
-                      },
-                    ]);
-                    setChestFormItem('');
-                    setChestFormX('');
-                    setChestFormY('');
-                  }}
-                >
-                  + Add Chest to Beat
-                </button>
-              </div>
-            </details>
-
-            <details id="beat-map-designer-details" className="sub-details">
-              <summary>+ Design Arena Map, Start Positions &amp; Treasure Chests</summary>
-              <div className="stack-form mt-sm">
-                <div className="grid-3">
-                  <label>
-                    <span>Arena Theme / Biome</span>
-                    <select
-                      value={draftBiome}
-                      onChange={(e) => {
-                        setDraftBiome(e.target.value);
-                        handleGenerateDraftTerrain(e.target.value, draftPrompt.trim());
-                      }}
-                    >
-                      {FLOOR_THEMES.map((t) => (
-                        <option key={t.id} value={t.id}>{t.label}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label style={{ gridColumn: 'span 2' }}>
-                    <span>Cryptic Arena Description (Auto-Generate Terrain)</span>
-                    <div className="btn-row" style={{ gap: '6px' }}>
-                      <input type="text" placeholder="e.g. misty forest split by a winding river and ancient boulders..." style={{ flex: 1 }} value={draftPrompt} onChange={(e) => setDraftPrompt(e.target.value)} />
-                      <button type="button" className="btn btn-xs btn-cyan" onClick={() => handleGenerateDraftTerrain()}>Auto-Generate Map</button>
-                    </div>
-                  </label>
-                </div>
-                <div className="demo-chips">
-                  {chars.map((ch) => (
-                    <button
-                      key={ch.id}
-                      type="button"
-                      className={`chip-btn ${draftTool?.kind === 'player' && draftTool.id === ch.id ? 'active' : ''}`}
-                      onClick={() => setDraftTool({ kind: 'player', id: ch.id })}
-                    >
-                      {ch.name.split(' ')[0]}
-                    </button>
-                  ))}
-                  {stagedMonsters.map((m, idx) => (
-                    <button
-                      key={`${m.name}-${idx}`}
-                      type="button"
-                      className={`chip-btn ${draftTool?.kind === 'monster' && draftTool.index === idx ? 'active' : ''}`}
-                      style={{ borderColor: 'rgba(239,68,68,0.6)' }}
-                      onClick={() => setDraftTool({ kind: 'monster', index: idx })}
-                    >
-                      {m.name}
-                    </button>
-                  ))}
-                  {stagedNpcs.map((n, idx) => (
-                    <button
-                      key={`${n.name}-${idx}`}
-                      type="button"
-                      className={`chip-btn ${draftTool?.kind === 'npc' && draftTool.index === idx ? 'active' : ''}`}
-                      style={{ borderColor: 'rgba(16,185,129,0.7)', color: '#34d399' }}
-                      onClick={() => setDraftTool({ kind: 'npc', index: idx })}
-                    >
-                      {n.name}
-                    </button>
-                  ))}
-                  <button type="button" className={`chip-btn ${draftTool?.kind === 'chest' ? 'active' : ''}`} style={{ borderColor: 'rgba(251,191,36,0.7)', color: '#fbbf24' }} onClick={() => setDraftTool({ kind: 'chest' })}>+ Chest ({draftChestTier})</button>
-                  <select
-                    aria-label="Draft Chest Tier"
-                    value={draftChestTier}
-                    onChange={(e) => {
-                      setDraftChestTier(e.target.value as ChestTier);
-                      setDraftTool({ kind: 'chest' });
-                    }}
-                    style={{ width: 'auto', minHeight: '28px', padding: '2px 8px' }}
-                  >
-                    {CHEST_TIERS.map((ct) => (
-                      <option key={ct} value={ct}>{ct} Chest</option>
-                    ))}
-                  </select>
-                  {VALID_TERRAIN_TYPES.map((tt) => (
-                    <button
-                      key={tt}
-                      type="button"
-                      className={`chip-btn ${draftTool?.kind === tt ? 'active' : ''}`}
-                      style={{ borderColor: TERRAIN_CHIP_STYLES[tt].border, color: TERRAIN_CHIP_STYLES[tt].color }}
-                      onClick={() => setDraftTool({ kind: tt })}
-                    >
-                      {TERRAIN_CHIP_STYLES[tt].label}
-                    </button>
-                  ))}
-                </div>
-                <div className="muted small" id="beat-draft-hint">{draftHint}</div>
-                <div className="arena-scroll-wrap" style={{ maxHeight: '360px' }}>
-                  <canvas
-                    ref={draftCanvasRef}
-                    id="beat-draft-canvas"
-                    className="beat-arena-canvas"
-                    width={440}
-                    height={440}
-                    onClick={handleDraftCanvasClick}
-                    onMouseMove={(ev) => {
-                      const canvas = draftCanvasRef.current;
-                      if (!canvas) return;
-                      const cell = getScaledCanvasCell(canvas, ev.clientX, ev.clientY, 22, getArenaCellPx(gridSize, 'draft'));
-                      if (cell.x >= 0 && cell.x < gridSize && cell.y >= 0 && cell.y < gridSize) {
-                        setDraftHoverCell(cell);
-                      } else {
-                        setDraftHoverCell(null);
-                      }
-                    }}
-                    onMouseLeave={() => setDraftHoverCell(null)}
+              {prunedNewRosterCount > 0 && (
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={saveNewRosterEntries}
+                    onChange={(e) => setSaveNewRosterEntries(e.target.checked)}
                   />
-                </div>
-              </div>
-            </details>
-
-            <label className="checkbox-row">
-              <input type="checkbox" checked={presentNow} onChange={(e) => setPresentNow(e.target.checked)} />
-              <span>Present immediately to Players</span>
-            </label>
-            <button type="submit" className="btn btn-gold btn-lg btn-glow-gold">Add Combat Story Beat</button>
+                  <span>
+                    Save {prunedNewRosterCount} new roster entr{prunedNewRosterCount === 1 ? 'y' : 'ies'} (Bestiary / NPC / Treasure)
+                  </span>
+                </label>
+              )}
+              <button type="submit" className="btn btn-gold btn-lg btn-glow-gold">
+                {beatType === 'narration' ? 'Create Story Beat' : 'Create Combat Beat'}
+              </button>
+            </div>
           </form>
         </div>
-      </div>
+      )}
     </div>
   );
 }

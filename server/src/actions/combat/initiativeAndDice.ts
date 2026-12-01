@@ -18,6 +18,7 @@ import {
   logPlayerHistory,
   pushSystemToast,
   recalculateCharacterAcAndDr,
+  recordChronicleEvent,
   resetArenaTurnFlags,
   resetCombatPassiveFlags,
   syncCharacterDerived,
@@ -26,6 +27,12 @@ import {
   triggerStartOfTurnPassives,
 } from '../../services/gameHelpers';
 import { runAiDmTurns } from '../../services/aiDm';
+import {
+  isCombatantValidForBeat,
+  saveCombatSnapshotToBeat,
+  syncCombatToBeat,
+} from '../../services/beatCombatSync';
+import { applyTerrainOnTurnStart } from '../../services/terrainEffects';
 import {
   type ActionRequestContext,
   type ActionResult,
@@ -64,6 +71,16 @@ export function rollDiceAction(ctx: ActionRequestContext, payload: Record<string
   ctx.state.rollLog.unshift(entry);
   ctx.state.rollLog = ctx.state.rollLog.slice(0, 50);
 
+  if (!isSecret && !payload.targetMonsterId) {
+    const tag = entry.isCrit ? ' [NAT 20 CRIT!]' : entry.isFumble ? ' [NAT 1 FUMBLE!]' : '';
+    const dcText = dc !== undefined ? ` vs DC ${dc} (${passed ? 'PASSED' : 'FAILED'})` : '';
+    recordChronicleEvent(ctx.state, {
+      category: 'dice',
+      actor: entry.rollerName,
+      summary: `${entry.rollerName} rolled ${entry.label} (${entry.formula}) → ${entry.total}${tag}${dcText}.`,
+    });
+  }
+
   let damageOutcome = null;
   if (payload.targetMonsterId) {
     damageOutcome = inflictDamageAction(ctx, {
@@ -89,6 +106,10 @@ function findActiveTimedCombatBeat(state: GameState): StoryBeat | undefined {
   const candidates = (state.storyBeats || []).filter(
     (b) => b.beatType !== 'narration' && b.status !== 'resolved' && b.status !== 'failed' && hasLivingMonster(b),
   );
+  if (state.combat?.activeBeatId) {
+    const activeMatch = candidates.find((b) => b.id === state.combat.activeBeatId);
+    if (activeMatch) return activeMatch;
+  }
   return candidates.find((b) => b.presented && b.status === 'active') || candidates[0];
 }
 
@@ -192,9 +213,32 @@ export function initiativeAction(ctx: ActionRequestContext, payload: Record<stri
   }
 
   const prevDefeatIds = new Set((ctx.state.recentMonsterDefeats || []).map((d) => d.id).filter(Boolean));
+  const requestedBeatId = typeof payload.beatId === 'string' && payload.beatId.trim() ? payload.beatId.trim() : undefined;
+
+  if (sub === 'sync_beat_combat') {
+    if (!requestedBeatId) return { status: 400, error: 'beatId is required to sync beat combat.' };
+    const hadSaved = Boolean((ctx.state.storyBeats || []).find((b) => b.id === requestedBeatId)?.savedCombat?.combatants?.length);
+    const syncedBeat = syncCombatToBeat(ctx.state, requestedBeatId, { forceRebuild: Boolean(payload.forceRebuild) });
+    if (!syncedBeat) return { status: 404, error: 'Story beat not found.' };
+    if (!hadSaved || payload.forceRebuild) {
+      const firstActive = ctx.state.combat.combatants[ctx.state.combat.turnIndex];
+      if (firstActive) resetArenaTurnFlags(ctx.state, [firstActive.id]);
+    }
+    commitState(ctx);
+    return { ok: true, combat: ctx.state.combat };
+  }
 
   if (sub === 'run_ai_dm') {
-    runAiDmTurns(ctx, { initiativeAction, monsterAttackAction });
+    const singleMonsterOnly = Boolean(payload.singleMonsterOnly);
+    if (requestedBeatId && ctx.state.combat.activeBeatId !== requestedBeatId) {
+      syncCombatToBeat(ctx.state, requestedBeatId);
+    }
+    runAiDmTurns(ctx, { initiativeAction, monsterAttackAction }, {
+      singleMonsterOnly,
+      beatId: requestedBeatId,
+      allowManualOverride: isDm && singleMonsterOnly,
+    });
+    saveCombatSnapshotToBeat(ctx.state, requestedBeatId || ctx.state.combat.activeBeatId);
     const newDefeatsForCaller = ctx.characterId
       ? (ctx.state.recentMonsterDefeats || []).filter(
           (d) => d.id && !prevDefeatIds.has(d.id) && d.killerCharacterId === ctx.characterId,
@@ -228,11 +272,31 @@ export function initiativeAction(ctx: ActionRequestContext, payload: Record<stri
   };
 
   let initiativeRollEntry: Record<string, unknown> | undefined;
+  const activeBeatForTurn = (() => {
+    const targetId = requestedBeatId || ctx.state.combat.activeBeatId;
+    return targetId ? (ctx.state.storyBeats || []).find((b) => b.id === targetId) : undefined;
+  })();
+
+  if ((sub === 'end_turn' || sub === 'next_turn' || sub === 'prev_turn') && requestedBeatId && ctx.state.combat.activeBeatId !== requestedBeatId) {
+    syncCombatToBeat(ctx.state, requestedBeatId);
+  }
+
+  const pruneOffBeatCombatants = () => {
+    if (!activeBeatForTurn) return;
+    const prevLen = ctx.state.combat.combatants.length;
+    const filtered = ctx.state.combat.combatants.filter((c) => isCombatantValidForBeat(ctx.state, activeBeatForTurn, c));
+    if (filtered.length > 0 && filtered.length !== prevLen) {
+      ctx.state.combat.combatants = filtered;
+      ctx.state.combat.turnIndex = Math.max(0, Math.min(filtered.length - 1, ctx.state.combat.turnIndex));
+    }
+  };
+
   if (sub === 'end_turn') {
     const cid = isDm ? String(payload.characterId || ctx.characterId || '') : String(ctx.characterId || '');
     if (!isDm && payload.characterId && payload.characterId !== ctx.characterId) {
       return { status: 403, error: 'Players can only end their own turn.' };
     }
+    pruneOffBeatCombatants();
     const combatants = ctx.state.combat.combatants;
     if (combatants.length > 0) {
       const curActive = combatants[ctx.state.combat.turnIndex];
@@ -255,6 +319,7 @@ export function initiativeAction(ctx: ActionRequestContext, payload: Record<stri
         if (nextActive) {
           resetArenaTurnFlags(ctx.state, [nextActive.id]);
           if (nextActive.type === 'player') triggerStartOfTurnPassives(ctx, nextActive.id);
+          applyTerrainOnTurnStart(ctx, nextActive.id, nextActive.type === 'monster' ? 'monster' : 'player');
           handleDotKill(tickUnitEffectsOnTurnStart(ctx, nextActive.id, nextActive.type === 'monster' ? 'monster' : 'player'));
         }
       }
@@ -262,6 +327,7 @@ export function initiativeAction(ctx: ActionRequestContext, payload: Record<stri
       resetArenaTurnFlags(ctx.state, [cid]);
     }
   } else if (sub === 'next_turn') {
+    pruneOffBeatCombatants();
     if (ctx.state.combat.combatants.length > 0) {
       ctx.state.combat.turnIndex = (ctx.state.combat.turnIndex + 1) % ctx.state.combat.combatants.length;
       let defeatedByRoundLimit = false;
@@ -279,11 +345,13 @@ export function initiativeAction(ctx: ActionRequestContext, payload: Record<stri
         if (active) {
           resetArenaTurnFlags(ctx.state, [active.id]);
           if (active.type === 'player') triggerStartOfTurnPassives(ctx, active.id);
+          applyTerrainOnTurnStart(ctx, active.id, active.type === 'monster' ? 'monster' : 'player');
           handleDotKill(tickUnitEffectsOnTurnStart(ctx, active.id, active.type === 'monster' ? 'monster' : 'player'));
         }
       }
     }
   } else if (sub === 'prev_turn') {
+    pruneOffBeatCombatants();
     if (ctx.state.combat.combatants.length > 0) {
       ctx.state.combat.turnIndex -= 1;
       if (ctx.state.combat.turnIndex < 0) {
@@ -308,25 +376,29 @@ export function initiativeAction(ctx: ActionRequestContext, payload: Record<stri
         sk.usesRemaining = sk.maxUsesPerCombat;
       }
     }
-    for (const c of ctx.state.combat.combatants) {
-      let mod = 2;
-      let actFirst = false;
-      if (c.type === 'player' && ctx.state.characters[c.id]) {
-        const ch = ctx.state.characters[c.id];
-        const agiScore = ch.stats?.AGI ?? ch.stats?.DEX ?? 10;
-        const pMods = computePassiveModifiers(ch);
-        mod = computeStatModifier(agiScore, ctx.state.mechanics, ch) + pMods.bonusInitiative;
-        actFirst = pMods.actFirstInInitiative;
-      } else if (c.type === 'monster') {
-        const mon = ctx.state.monsters.find((m) => m.id === c.id);
-        mod = mon ? Math.floor(((mon.agi ?? mon.ac ?? 12) - 10) / 2) : 2;
+    if (requestedBeatId) {
+      syncCombatToBeat(ctx.state, requestedBeatId, { forceRebuild: true });
+    } else {
+      for (const c of ctx.state.combat.combatants) {
+        let mod = 2;
+        let actFirst = false;
+        if (c.type === 'player' && ctx.state.characters[c.id]) {
+          const ch = ctx.state.characters[c.id];
+          const agiScore = ch.stats?.AGI ?? ch.stats?.DEX ?? 10;
+          const pMods = computePassiveModifiers(ch);
+          mod = computeStatModifier(agiScore, ctx.state.mechanics, ch) + pMods.bonusInitiative;
+          actFirst = pMods.actFirstInInitiative;
+        } else if (c.type === 'monster') {
+          const mon = ctx.state.monsters.find((m) => m.id === c.id);
+          mod = mon ? Math.floor(((mon.agi ?? mon.ac ?? 12) - 10) / 2) : 2;
+        }
+        c.initMod = mod;
+        c.initiative = actFirst ? 99 + mod : rollSingleDie(20) + mod;
       }
-      c.initMod = mod;
-      c.initiative = actFirst ? 99 + mod : rollSingleDie(20) + mod;
+      ctx.state.combat.combatants.sort((a, b) => b.initiative - a.initiative);
+      ctx.state.combat.turnIndex = 0;
+      ctx.state.combat.round = 1;
     }
-    ctx.state.combat.combatants.sort((a, b) => b.initiative - a.initiative);
-    ctx.state.combat.turnIndex = 0;
-    ctx.state.combat.round = 1;
     const d20Roll = rollSingleDie(20);
     initiativeRollEntry = {
       id: `roll-${Date.now()}-${crypto.randomInt(10, 99)}`,
@@ -393,9 +465,13 @@ export function initiativeAction(ctx: ActionRequestContext, payload: Record<stri
     }
   }
 
+  saveCombatSnapshotToBeat(ctx.state, requestedBeatId || ctx.state.combat.activeBeatId);
   commitState(ctx);
   if (!payload._fromAiDm && (sub === 'end_turn' || sub === 'next_turn')) {
-    runAiDmTurns(ctx, { initiativeAction, monsterAttackAction });
+    runAiDmTurns(ctx, { initiativeAction, monsterAttackAction }, {
+      beatId: requestedBeatId || ctx.state.combat.activeBeatId || undefined,
+    });
+    saveCombatSnapshotToBeat(ctx.state, requestedBeatId || ctx.state.combat.activeBeatId);
   }
   const newDefeatsForCaller = ctx.characterId
     ? (ctx.state.recentMonsterDefeats || []).filter(
