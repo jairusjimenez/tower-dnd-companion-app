@@ -22,6 +22,7 @@ import type { BeatActionMode } from '../../canvas/drawBeatArena';
 import { useVtt } from '../../context/VttContext';
 import { SegmentedBar } from '../common/SegmentedBar';
 import { TokenIconSvg } from '../common/TokenIconSvg';
+import { ReturnToJourneyButton } from '../exploration/ReturnToJourneyButton';
 import { BeatArenaCanvas } from './BeatArenaCanvas';
 import { BeatEditDrawer } from './beat/BeatEditDrawer';
 import { BeatPromptsPanel } from './beat/BeatPromptsPanel';
@@ -222,6 +223,11 @@ export function DmCombatHud({
           </div>
 
           <div className="dmhud-top-actions">
+            <ReturnToJourneyButton
+              beat={beat}
+              isDm
+              className="btn btn-xs btn-gold exp-return-journey-btn"
+            />
             <button
               type="button"
               id="btn-dm-toggle-auto-turn"

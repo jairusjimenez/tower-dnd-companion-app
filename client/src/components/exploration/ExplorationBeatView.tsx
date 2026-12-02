@@ -1,0 +1,763 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  type Character,
+  type ExplorationNode,
+  type ExplorationPace,
+  type ExplorationRole,
+  type StoryBeat,
+} from '@shared/index';
+import { useVtt } from '../../context/VttContext';
+import { TokenIconSvg } from '../common/TokenIconSvg';
+import { ExplorationMapSvg } from './ExplorationMapSvg';
+import { ExplorationSkirmishPanel } from './ExplorationSkirmishPanel';
+
+export interface ExplorationBeatViewProps {
+  beat: StoryBeat;
+  isDm: boolean;
+  onClose: () => void;
+}
+
+const MOCK_EMAILS = new Set(['mock.player@tower.gg', 'story.showcase@tower.gg']);
+
+const PACE_OPTIONS: Array<{ id: ExplorationPace; label: string; hint: string }> = [
+  { id: 'cautious', label: 'Cautious', hint: '+5 Threat • +2 Checks • -10% Ambush' },
+  { id: 'normal', label: 'Normal', hint: '+10 Threat • Standard pace' },
+  { id: 'forced', label: 'Forced', hint: '+15 Threat • -2 MP/HP • +10% Ambush' },
+];
+
+const ROLE_OPTIONS: Array<{ id: ExplorationRole; label: string; icon: string; hint: string }> = [
+  { id: 'scout', label: 'Scout', icon: '🔭', hint: 'PER check reveals fogged waypoints ahead' },
+  { id: 'navigator', label: 'Navigator', icon: '🧭', hint: '-3 Threat/leg & +2 landmark/hazard checks' },
+  { id: 'forager', label: 'Forager', icon: '🌿', hint: 'LUCK chance for Gold or Mana Stones' },
+  { id: 'rearguard', label: 'Rearguard', icon: '🛡️', hint: 'Halves retreat damage & +3 Ambush Init' },
+];
+
+const NODE_KIND_BADGES: Record<string, { label: string; tagClass: string }> = {
+  origin: { label: 'TRAILHEAD', tagClass: 'tag-cyan' },
+  destination: { label: 'DESTINATION', tagClass: 'tag-gold' },
+  landmark: { label: 'LANDMARK', tagClass: 'tag-purple' },
+  npc: { label: 'TRAVELER', tagClass: 'tag-green' },
+  camp: { label: 'CAMPSITE', tagClass: 'tag-green' },
+  chest: { label: 'TRAIL CACHE', tagClass: 'tag-gold' },
+  hazard: { label: 'HAZARD', tagClass: 'tag-crimson' },
+  ambush: { label: 'AMBUSH', tagClass: 'tag-crimson' },
+  crossroads: { label: 'CROSSROADS', tagClass: 'tag-cyan' },
+  unknown: { label: 'UNEXPLORED', tagClass: 'tag-outline' },
+};
+
+export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatViewProps) {
+  const {
+    session,
+    state,
+    sendAction,
+    pushLocalToast,
+    setActiveBeatDetailId,
+    setActiveNpcDialogue,
+  } = useVtt();
+
+  const [showSecrets, setShowSecrets] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [dmActorCharId, setDmActorCharId] = useState('');
+
+  const exp = beat.exploration || null;
+  const isLive = state?.session?.status === 'active';
+  const isResolvedJourney = beat.status === 'resolved';
+
+  const partyAdventurers = useMemo(() => {
+    const allChars = Object.values(state?.characters || {}) as Character[];
+    const accounts = Object.values(state?.playerAccounts || {});
+    if (accounts.length > 0) {
+      const nonMockActivated = new Set(
+        accounts
+          .filter((a) => a && a.characterId && a.activated !== false && !MOCK_EMAILS.has(a.email))
+          .map((a) => a.characterId as string),
+      );
+      if (nonMockActivated.size > 0) {
+        return allChars.filter((c) => nonMockActivated.has(c.id));
+      }
+      const anyBound = new Set(
+        accounts.filter((a) => a && a.characterId).map((a) => a.characterId as string),
+      );
+      if (anyBound.size > 0) {
+        return allChars.filter((c) => anyBound.has(c.id));
+      }
+    }
+    return allChars;
+  }, [state?.characters, state?.playerAccounts]);
+
+  const livingParty = useMemo(
+    () => partyAdventurers.filter((c) => Number(c.hp || 0) > 0),
+    [partyAdventurers],
+  );
+
+  const me: Character | null = useMemo(() => {
+    if (isDm || !session?.characterId) return null;
+    return state?.characters?.[session.characterId] || null;
+  }, [isDm, session?.characterId, state?.characters]);
+
+  useEffect(() => {
+    if (!isDm) return;
+    const pool = livingParty.length > 0 ? livingParty : partyAdventurers;
+    if (pool.length > 0 && (!dmActorCharId || !pool.some((c) => c.id === dmActorCharId))) {
+      setDmActorCharId(pool[0].id);
+    }
+  }, [dmActorCharId, isDm, livingParty, partyAdventurers]);
+
+  const actingCharacterId = useMemo(() => {
+    if (!isDm) return me?.id || session?.characterId || undefined;
+    return dmActorCharId || livingParty[0]?.id || partyAdventurers[0]?.id || undefined;
+  }, [dmActorCharId, isDm, livingParty, me?.id, partyAdventurers, session?.characterId]);
+
+  const adjacentNodes = useMemo(() => {
+    if (!exp) return [] as ExplorationNode[];
+    const adjIds = new Set<string>();
+    for (const edge of exp.edges || []) {
+      if (edge.from === exp.currentNodeId) adjIds.add(edge.to);
+      else if (edge.to === exp.currentNodeId) adjIds.add(edge.from);
+    }
+    return (exp.nodes || []).filter((n) => adjIds.has(n.id));
+  }, [exp]);
+
+  const linkedActiveCombatBeat = useMemo(() => {
+    if (!exp || !state?.storyBeats) return null;
+    const linkedIds = new Set(
+      (exp.nodes || []).map((n) => n.linkedCombatBeatId).filter((id): id is string => Boolean(id)),
+    );
+    return (
+      (state.storyBeats || []).find(
+        (b) => linkedIds.has(b.id) && b.status !== 'resolved' && b.status !== 'failed',
+      ) || null
+    );
+  }, [exp, state?.storyBeats]);
+
+  if (!exp) {
+    return (
+      <section id="beat-detail-view" className="view active app-shell exp-shell">
+        <header className="topbar exp-topbar">
+          <div className="topbar-left">
+            <button type="button" id="btn-close-beat-detail" className="btn btn-sm btn-outline" onClick={onClose}>
+              &larr; Back
+            </button>
+            <h3 id="beat-detail-title" style={{ margin: 0 }}>{beat.title}</h3>
+          </div>
+        </header>
+        <main className="app-content">
+          <div className="panel">
+            <p className="muted">Exploration trail data is unavailable for this story beat.</p>
+          </div>
+        </main>
+      </section>
+    );
+  }
+
+  const currentNode =
+    (exp.nodes || []).find((n) => n.id === exp.currentNodeId) || exp.nodes?.[0] || null;
+  const activeSkirmish = exp.activeSkirmish?.status === 'active' ? exp.activeSkirmish : null;
+  const pendingAmbush = exp.pendingHighThreatAmbush || null;
+  const hasLockout = Boolean(activeSkirmish || pendingAmbush || linkedActiveCombatBeat);
+
+  const threatVal = Math.max(0, Math.min(100, Math.round(Number(exp.threat || 0))));
+  const threatTone = threatVal >= 75 ? 'is-high' : threatVal >= 40 ? 'is-mid' : 'is-low';
+  const myRole: ExplorationRole | null = actingCharacterId ? exp.partyRoles?.[actingCharacterId] || null : null;
+  const myVoteNodeId: string | null = !isDm && me ? exp.moveVotes?.[me.id] || null : null;
+
+  const isNpcRecruited = Boolean(
+    currentNode?.kind === 'npc' &&
+      currentNode.npc &&
+      (state?.settlements || []).some((s) =>
+        (s.residents || []).some(
+          (r) => r.sourceBeatId === beat.id && r.sourceTokenId === currentNode.id,
+        ),
+      ),
+  );
+
+  const runExplorationSubAction = async (
+    subAction: string,
+    extra: Record<string, unknown> = {},
+  ) => {
+    if (busy) return undefined;
+    setBusy(true);
+    try {
+      return await sendAction<Record<string, unknown>>('exploration_action', {
+        subAction,
+        beatId: beat.id,
+        ...extra,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSelectNode = (targetNodeId: string) => {
+    if (busy || isResolvedJourney) return;
+    if (targetNodeId === exp.currentNodeId) return;
+    if (hasLockout) {
+      pushLocalToast({
+        title: 'TRAIL BLOCKED',
+        message: 'Resolve the active skirmish or ambush encounter before advancing.',
+        category: 'warning',
+      });
+      return;
+    }
+    if (isDm) {
+      void runExplorationSubAction('travel_to_node', { targetNodeId });
+      return;
+    }
+    const isAdjacent = adjacentNodes.some((n) => n.id === targetNodeId);
+    if (!isAdjacent) {
+      pushLocalToast({
+        title: 'WAYPOINT NOT ADJACENT',
+        message: 'Adventurers can only vote to travel along connected adjacent trails.',
+        category: 'warning',
+      });
+      return;
+    }
+    if (!me || Number(me.hp || 0) <= 0) {
+      pushLocalToast({
+        title: 'CANNOT VOTE',
+        message: 'Fallen Adventurers cannot vote on trail movement.',
+        category: 'warning',
+      });
+      return;
+    }
+    void runExplorationSubAction('vote_move', {
+      characterId: me.id,
+      targetNodeId,
+    });
+  };
+
+  const handleTalkNpc = async () => {
+    if (!currentNode?.npc) return;
+    const res = await runExplorationSubAction('talk_node_npc', {
+      ...(actingCharacterId ? { characterId: actingCharacterId } : {}),
+    });
+    const dlg = res?.npcDialogue as
+      | { name?: string; npcRole?: string; dialogue?: string; rewardSummary?: string }
+      | undefined;
+    if (res?.ok && dlg) {
+      setActiveNpcDialogue({
+        beatId: beat.id,
+        tokenId: currentNode.id,
+        npcName: dlg.name || currentNode.npc.name,
+        npcRole: dlg.npcRole || currentNode.npc.npcRole || 'Traveler',
+        iconId: currentNode.npc.iconId,
+        dialogue: dlg.dialogue || currentNode.npc.dialogue,
+        rewardClaimed: true,
+        ...(dlg.rewardSummary
+          ? {
+              claimedNotes: dlg.rewardSummary
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean),
+            }
+          : {}),
+      });
+    }
+  };
+
+  const handleLaunchAmbushBeat = async () => {
+    const res = await runExplorationSubAction('launch_ambush_beat');
+    const combatBeat = res?.combatBeat as { id?: string } | undefined;
+    if (combatBeat?.id) {
+      setActiveBeatDetailId(combatBeat.id);
+    }
+  };
+
+  const nodeKindMeta = currentNode
+    ? NODE_KIND_BADGES[currentNode.kind] || NODE_KIND_BADGES.unknown
+    : NODE_KIND_BADGES.unknown;
+
+  const atDestination = Boolean(currentNode && exp.currentNodeId === exp.destinationNodeId);
+
+  return (
+    <section id="beat-detail-view" className="view active app-shell exp-shell">
+      {/* Header Bar */}
+      <header className="topbar exp-topbar">
+        <div className="exp-topbar-row">
+          <div className="exp-topbar-left">
+            <button
+              type="button"
+              id="btn-close-beat-detail"
+              className="btn btn-sm btn-outline"
+              onClick={onClose}
+            >
+              &larr; Back
+            </button>
+            <div className="exp-title-group">
+              <h3 id="beat-detail-title" className="exp-title">
+                {beat.title}
+              </h3>
+              <div className="exp-badge-strip">
+                <span id="beat-detail-floor" className="tag tag-gold">
+                  {beat.floor}F
+                </span>
+                <span
+                  id="beat-detail-status"
+                  className={`tag ${isResolvedJourney ? 'tag-green' : 'tag-cyan'}`}
+                >
+                  {isResolvedJourney ? 'JOURNEY COMPLETE' : 'EXPLORATION'}
+                </span>
+                {Boolean(beat.xpReward) && (
+                  <span id="beat-detail-xp" className="tag tag-purple">
+                    +{beat.xpReward} XP
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="exp-weather-chip" title={exp.weather?.effectSummary || ''}>
+            <span className="exp-weather-icon" aria-hidden="true">
+              🌤️
+            </span>
+            <div className="exp-weather-text">
+              <strong>{exp.weather?.label || 'Overcast Calm'}</strong>
+              <span>
+                Ambush {Number(exp.weather?.ambushMod || 0) >= 0 ? `+${exp.weather?.ambushMod || 0}` : exp.weather?.ambushMod}% &bull; Checks{' '}
+                {Number(exp.weather?.checkMod || 0) >= 0 ? `+${exp.weather?.checkMod || 0}` : exp.weather?.checkMod}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Threat Gauge + Pace + Role Controls */}
+        <div className="exp-controls-strip">
+          {/* Threat Gauge */}
+          <div className="exp-telemetry-box exp-threat-box">
+            <div className="exp-telemetry-head">
+              <span className="exp-sub-label">TRAIL THREAT</span>
+              <strong className={`exp-threat-pct ${threatTone}`}>
+                {threatVal}%{threatVal >= 75 ? ' • HIGH RISK' : ''}
+              </strong>
+            </div>
+            <div className="exp-threat-track" role="progressbar" aria-valuenow={threatVal} aria-valuemin={0} aria-valuemax={100}>
+              <div className={`exp-threat-fill ${threatTone}`} style={{ width: `${threatVal}%` }} />
+              <span className="exp-threat-threshold" title="75% High-Threat Ambush Threshold" />
+            </div>
+          </div>
+
+          {/* Pace Selector */}
+          <div className="exp-telemetry-box">
+            <div className="exp-telemetry-head">
+              <span className="exp-sub-label">TRAVEL PACE</span>
+              <span className="exp-telemetry-hint">
+                {PACE_OPTIONS.find((p) => p.id === exp.pace)?.hint || ''}
+              </span>
+            </div>
+            <div className="exp-pace-group" role="group" aria-label="Travel Pace">
+              {PACE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  id={`btn-exp-pace-${opt.id}`}
+                  className={`exp-pill-btn${exp.pace === opt.id ? ' is-active' : ''}`}
+                  disabled={busy || isResolvedJourney}
+                  title={opt.hint}
+                  onClick={() => void runExplorationSubAction('set_pace', { pace: opt.id })}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Role Selector */}
+          <div className="exp-telemetry-box exp-role-box">
+            <div className="exp-telemetry-head">
+              <span className="exp-sub-label">PARTY ROLE</span>
+              {isDm && partyAdventurers.length > 0 && (
+                <select
+                  aria-label="Select Adventurer for Exploration Actions"
+                  className="exp-dm-char-select"
+                  value={actingCharacterId || ''}
+                  onChange={(e) => setDmActorCharId(e.target.value)}
+                  disabled={busy}
+                >
+                  {partyAdventurers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+            <div className="exp-role-group" role="group" aria-label="Exploration Role">
+              {ROLE_OPTIONS.map((opt) => {
+                const assignedCount = Object.values(exp.partyRoles || {}).filter((r) => r === opt.id).length;
+                const isMine = myRole === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    id={`btn-exp-role-${opt.id}`}
+                    className={`exp-pill-btn${isMine ? ' is-active is-gold' : ''}`}
+                    disabled={busy || isResolvedJourney || !actingCharacterId}
+                    title={opt.hint}
+                    onClick={() =>
+                      void runExplorationSubAction('set_role', {
+                        characterId: actingCharacterId,
+                        role: opt.id,
+                      })
+                    }
+                  >
+                    <span>{opt.icon}</span>
+                    <span>{opt.label}</span>
+                    {assignedCount > 0 && <span className="exp-role-count">{assignedCount}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main className="app-content exp-content">
+        {!isDm && !isLive && (
+          <div className="alert-banner warning exp-banner">
+            <div>
+              <strong>SESSION PAUSED</strong>{' '}
+              <span>{state?.session?.pausedMessage || 'Waiting for DM — peaceful trail prep remains open.'}</span>
+            </div>
+          </div>
+        )}
+
+        {(beat.narration || (isDm && beat.dmSecret)) && (
+          <div className="exp-narration-wrap">
+            {beat.narration && (
+              <div id="beat-detail-narration" className="story-narration exp-narration">
+                {beat.narration}
+              </div>
+            )}
+            {isDm && beat.dmSecret && (
+              <div id="beat-detail-secret" className="story-secret">
+                <strong>DM Secret:</strong> {beat.dmSecret}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="exp-main-grid">
+          {/* Interactive SVG Point-Crawl Map */}
+          <ExplorationMapSvg
+            exploration={exp}
+            isDm={isDm}
+            showSecrets={showSecrets}
+            onToggleSecrets={() => setShowSecrets((v) => !v)}
+            partyCount={livingParty.length}
+            myVoteNodeId={myVoteNodeId}
+            locked={hasLockout || isResolvedJourney}
+            busy={busy}
+            onSelectNode={handleSelectNode}
+          />
+
+          {/* Context Card: Switches cleanly between Skirmish, High-Threat Ambush, and Current Node */}
+          <div className="exp-context-col">
+            {activeSkirmish ? (
+              <ExplorationSkirmishPanel
+                beatId={beat.id}
+                skirmish={activeSkirmish}
+                livingParty={livingParty}
+                myCharacter={me}
+                isDm={isDm}
+                activeLaws={state?.mechanics?.activeLaws}
+              />
+            ) : pendingAmbush ? (
+              <section
+                id="exp-pending-ambush-card"
+                className="panel card-glow-crimson exp-context-card"
+              >
+                <div className="exp-context-head">
+                  <div>
+                    <div className="exp-tag-row">
+                      <span className="tag tag-crimson">HIGH-THREAT AMBUSH</span>
+                      <span className="tag tag-gold">
+                        {(pendingAmbush.enemies || []).length} Hostile Group{(pendingAmbush.enemies || []).length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    <h3 className="exp-context-title">{pendingAmbush.title}</h3>
+                  </div>
+                </div>
+
+                <p className="exp-node-desc">{pendingAmbush.threatReason}</p>
+
+                {isDm ? (
+                  <>
+                    <div className="exp-ambush-roster">
+                      {(pendingAmbush.enemies || []).map((en, idx) => (
+                        <span key={`${en.name}-${idx}`} className="tag tag-crimson">
+                          {en.name} (HP {en.maxHp}, AC {en.ac})
+                        </span>
+                      ))}
+                    </div>
+                    <div className="exp-action-stack">
+                      <button
+                        type="button"
+                        id="btn-exp-launch-ambush-beat"
+                        className="btn btn-crimson"
+                        disabled={busy}
+                        onClick={() => void handleLaunchAmbushBeat()}
+                      >
+                        ⚔️ Launch Tactical Combat Beat
+                      </button>
+                      <div className="exp-action-pair">
+                        <button
+                          type="button"
+                          id="btn-exp-downgrade-ambush"
+                          className="btn btn-sm btn-gold"
+                          disabled={busy}
+                          onClick={() => void runExplorationSubAction('downgrade_ambush')}
+                        >
+                          ⚡ Downgrade to Skirmish
+                        </button>
+                        <button
+                          type="button"
+                          id="btn-exp-dismiss-ambush"
+                          className="btn btn-sm btn-outline"
+                          disabled={busy}
+                          onClick={() => void runExplorationSubAction('dismiss_ambush')}
+                        >
+                          🕊️ Dismiss
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="alert-banner warning" style={{ margin: 0 }}>
+                    <strong>High-Threat Ambush Looming — awaiting DM...</strong>
+                  </div>
+                )}
+              </section>
+            ) : (
+              <section id="exp-current-node-card" className="panel card-glow-cyan exp-context-card">
+                {linkedActiveCombatBeat && (
+                  <div className="exp-linked-combat-alert">
+                    <div>
+                      <strong>Active Combat Encounter:</strong> {linkedActiveCombatBeat.title}
+                    </div>
+                    <button
+                      type="button"
+                      id="btn-exp-open-linked-combat"
+                      className="btn btn-sm btn-crimson"
+                      onClick={() => setActiveBeatDetailId(linkedActiveCombatBeat.id)}
+                    >
+                      ⚔️ Open Combat Arena
+                    </button>
+                  </div>
+                )}
+
+                {currentNode ? (
+                  <>
+                    <div className="exp-context-head">
+                      <div>
+                        <div className="exp-tag-row">
+                          <span className={`tag ${nodeKindMeta.tagClass}`}>{nodeKindMeta.label}</span>
+                          {currentNode.resolved &&
+                            currentNode.kind !== 'origin' &&
+                            currentNode.kind !== 'destination' && (
+                              <span className="tag tag-green">✓ Resolved</span>
+                            )}
+                          {atDestination && (
+                            <span className="tag tag-gold">🏁 Final Waypoint</span>
+                          )}
+                        </div>
+                        <h3 className="exp-context-title">{currentNode.title}</h3>
+                      </div>
+                    </div>
+
+                    <p className="exp-node-desc">
+                      {currentNode.description || 'Survey your surroundings and choose the next trail ahead.'}
+                    </p>
+
+                    {isDm && currentNode.dmNote && (
+                      <div className="story-secret exp-dm-node-note">
+                        <strong>DM Waypoint Note:</strong> {currentNode.dmNote}
+                      </div>
+                    )}
+
+                    {/* Node-specific Interactions */}
+                    {!isResolvedJourney && !hasLockout && (
+                      <div className="exp-node-actions">
+                        {currentNode.kind === 'landmark' && !currentNode.resolved && (
+                          <button
+                            type="button"
+                            id="btn-exp-inspect-landmark"
+                            className="btn btn-purple"
+                            disabled={busy}
+                            onClick={() =>
+                              void runExplorationSubAction('inspect_landmark', {
+                                ...(actingCharacterId ? { characterId: actingCharacterId } : {}),
+                              })
+                            }
+                          >
+                            🔍 Inspect Landmark ({currentNode.checkStat || 'PER'} DC {currentNode.checkDc || 11 + beat.floor})
+                          </button>
+                        )}
+
+                        {currentNode.kind === 'hazard' && !currentNode.resolved && (
+                          <button
+                            type="button"
+                            id="btn-exp-resolve-hazard"
+                            className="btn btn-gold"
+                            disabled={busy}
+                            onClick={() =>
+                              void runExplorationSubAction('resolve_hazard', {
+                                ...(actingCharacterId ? { characterId: actingCharacterId } : {}),
+                              })
+                            }
+                          >
+                            ⚡ Navigate Hazard ({currentNode.checkStat || 'AGI'} DC {currentNode.checkDc || 11 + beat.floor})
+                          </button>
+                        )}
+
+                        {currentNode.kind === 'camp' && !currentNode.resolved && (
+                          <button
+                            type="button"
+                            id="btn-exp-camp-rest"
+                            className="btn exp-btn-green"
+                            disabled={busy}
+                            onClick={() =>
+                              void runExplorationSubAction('camp_rest', {
+                                ...(actingCharacterId ? { characterId: actingCharacterId } : {}),
+                              })
+                            }
+                          >
+                            ⛺ Short Rest (+50% HP/MP, -15 Threat)
+                          </button>
+                        )}
+
+                        {currentNode.kind === 'chest' && !currentNode.resolved && (
+                          <button
+                            type="button"
+                            id="btn-exp-open-chest"
+                            className="btn btn-gold"
+                            disabled={busy}
+                            onClick={() =>
+                              void runExplorationSubAction('open_node_chest', {
+                                ...(actingCharacterId ? { characterId: actingCharacterId } : {}),
+                              })
+                            }
+                          >
+                            📦 Open {currentNode.chestTier || 'Trail'} Cache
+                          </button>
+                        )}
+
+                        {currentNode.kind === 'npc' && currentNode.npc && (
+                          <div className="exp-npc-box">
+                            <div className="exp-npc-head">
+                              <TokenIconSvg
+                                type="npc"
+                                name={currentNode.npc.name}
+                                iconId={currentNode.npc.iconId}
+                                npcRole={currentNode.npc.npcRole}
+                                size={36}
+                              />
+                              <div>
+                                <strong>{currentNode.npc.name}</strong>
+                                <div className="small muted">{currentNode.npc.npcRole}</div>
+                              </div>
+                            </div>
+                            <p className="exp-npc-quote">&ldquo;{currentNode.npc.dialogue}&rdquo;</p>
+                            <div className="exp-action-pair">
+                              <button
+                                type="button"
+                                id="btn-exp-talk-npc"
+                                className="btn btn-sm btn-cyan"
+                                disabled={busy}
+                                onClick={() => void handleTalkNpc()}
+                              >
+                                💬 Speak{currentNode.npc.rewardClaimed ? ' Again' : ' & Greet'}
+                              </button>
+                              <button
+                                type="button"
+                                id="btn-exp-recruit-npc"
+                                className="btn btn-sm btn-gold"
+                                disabled={busy || isNpcRecruited}
+                                onClick={() =>
+                                  void runExplorationSubAction('recruit_node_npc', {
+                                    ...(actingCharacterId ? { characterId: actingCharacterId } : {}),
+                                  })
+                                }
+                              >
+                                {isNpcRecruited ? '🏘️ Joined Settlement ✓' : '🏘️ Recruit to Settlement'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {atDestination && (
+                          <button
+                            type="button"
+                            id="btn-exp-complete-journey"
+                            className="btn btn-gold"
+                            disabled={busy}
+                            onClick={() => void runExplorationSubAction('complete_journey')}
+                          >
+                            🏁 Complete Journey{beat.xpReward > 0 ? ` (+${beat.xpReward} XP)` : ''}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Adjacent Waypoint Quick-Move / Vote Chips */}
+                    {!isResolvedJourney && !hasLockout && adjacentNodes.length > 0 && (
+                      <div className="exp-next-paths">
+                        <div className="exp-sub-label">
+                          {isDm ? 'ADVANCE PARTY TO' : 'VOTE NEXT WAYPOINT'}
+                        </div>
+                        <div className="exp-next-btn-row">
+                          {adjacentNodes.map((adj) => {
+                            const visible = Boolean(adj.revealed || (isDm && showSecrets));
+                            const label = visible ? adj.title : 'Unexplored Waypoint';
+                            const votes = Object.values(exp.moveVotes || {}).filter((id) => id === adj.id).length;
+                            const isMyVote = myVoteNodeId === adj.id;
+                            return (
+                              <button
+                                key={adj.id}
+                                type="button"
+                                className={`btn btn-sm ${isMyVote ? 'btn-gold' : 'btn-outline'}`}
+                                disabled={busy}
+                                onClick={() => handleSelectNode(adj.id)}
+                              >
+                                <span>&rarr; {label}</span>
+                                {votes > 0 && (
+                                  <span className="tag tag-cyan" style={{ padding: '1px 6px' }}>
+                                    {votes}/{Math.max(1, livingParty.length)}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="muted small">No active waypoint selected.</p>
+                )}
+
+                {/* Compact Collapsible Travel Log */}
+                <details className="exp-travel-log">
+                  <summary className="exp-travel-log-summary">
+                    <span>📜 Travel Log</span>
+                    <span className="tag tag-outline">{(exp.travelLog || []).length}</span>
+                  </summary>
+                  <div className="exp-log-scroll">
+                    {(exp.travelLog || []).length > 0 ? (
+                      (exp.travelLog || []).map((entry) => (
+                        <div key={entry.id} className={`exp-log-line is-${entry.tone}`}>
+                          {entry.text}
+                        </div>
+                      ))
+                    ) : (
+                      <div className="small muted">No trail events logged yet.</div>
+                    )}
+                  </div>
+                </details>
+              </section>
+            )}
+          </div>
+        </div>
+      </main>
+    </section>
+  );
+}

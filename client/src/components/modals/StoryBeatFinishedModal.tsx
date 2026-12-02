@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { isCombatBeat, type Character, type StoryBeat } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 import { SegmentedBar } from '../common/SegmentedBar';
+import { ReturnToJourneyButton } from '../exploration/ReturnToJourneyButton';
 
 export function StoryBeatFinishedModal() {
   const {
@@ -379,6 +380,13 @@ export function StoryBeatFinishedModal() {
 
         {/* Footer Actions */}
         <div className="beat-finish-footer">
+          <ReturnToJourneyButton
+            beat={beat}
+            isDm={session.role === 'dm'}
+            id="btn-beat-finish-return-journey"
+            className="btn btn-gold exp-return-journey-btn"
+            onReturned={dismiss}
+          />
           {spawnedCombatPrompt?.spawnedCombatBeatId && (
             <button
               type="button"

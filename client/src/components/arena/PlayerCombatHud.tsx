@@ -26,6 +26,7 @@ import type { BeatActionMode } from '../../canvas/drawBeatArena';
 import { useVtt } from '../../context/VttContext';
 import { findClosestNpcInteractCell } from '../../utils/npcInteraction';
 import { TokenIconSvg } from '../common/TokenIconSvg';
+import { ReturnToJourneyButton } from '../exploration/ReturnToJourneyButton';
 import { BeatArenaCanvas } from './BeatArenaCanvas';
 
 export interface PlayerCombatHudProps {
@@ -579,6 +580,17 @@ export function PlayerCombatHud({
         {beat.status === 'failed' && (
           <div id="beat-detail-defeat-banner" className="pcombat-compact-banner pcombat-defeat-banner">
             <strong>BATTLE LOST ({beat.defeatSummary?.maxRounds || maxRounds} Rounds)</strong>
+          </div>
+        )}
+
+        {beat.returnToBeatId && (
+          <div className="pcombat-compact-banner exp-linked-banner">
+            <span className="small muted">Linked Trail Ambush</span>
+            <ReturnToJourneyButton
+              beat={beat}
+              isDm={false}
+              className="btn btn-sm btn-gold exp-return-journey-btn"
+            />
           </div>
         )}
       </header>

@@ -7,6 +7,7 @@ import {
   formatMonsterAttackArea,
   getMaxAttacksForFloor,
   inferDefaultAttackAreaForMonster,
+  isCombatBeat as checkIsCombatBeat,
   isPartyInCombat,
   type AttackArea,
   type ChestLootSummary,
@@ -18,6 +19,8 @@ import type { BeatActionMode } from '../../canvas/drawBeatArena';
 import { useVtt } from '../../context/VttContext';
 import { findClosestNpcInteractCell } from '../../utils/npcInteraction';
 import { TokenIconSvg } from '../common/TokenIconSvg';
+import { ExplorationBeatView } from '../exploration/ExplorationBeatView';
+import { ReturnToJourneyButton } from '../exploration/ReturnToJourneyButton';
 import { BeatArenaCanvas, useBeatPlayerCellAction } from './BeatArenaCanvas';
 import { DmCombatHud } from './DmCombatHud';
 import { PlayerCombatHud } from './PlayerCombatHud';
@@ -95,6 +98,16 @@ export function BeatDetailView() {
   if (!beat) return null;
 
   const isDm = session.role === 'dm';
+  if (beat.beatType === 'exploration') {
+    return (
+      <ExplorationBeatView
+        beat={beat}
+        isDm={isDm}
+        onClose={() => setActiveBeatDetailId(null)}
+      />
+    );
+  }
+
   const arena = beat.arena || { cols: 20, rows: 20, biome: 'obsidian', terrain: [], tokens: [], chests: [] };
   const myArenaTok = !isDm && session.characterId ? (arena.tokens || []).find((t) => t.id === session.characterId) : null;
   const me = !isDm && session.characterId ? state.characters?.[session.characterId] : undefined;
@@ -546,7 +559,7 @@ export function BeatDetailView() {
     }
   };
 
-  const isCombatBeat = beat.beatType !== 'narration';
+  const isCombatBeat = checkIsCombatBeat(beat);
   const maxRounds = beat.maxRounds || DEFAULT_COMBAT_MAX_ROUNDS;
   const currentRound = combat.round || 1;
   const isFinalRounds = isCombatBeat && currentRound >= Math.max(1, maxRounds - 2);
@@ -758,6 +771,7 @@ export function BeatDetailView() {
           )}
         </div>
         <div className="topbar-right" style={{ gap: '8px' }}>
+          <ReturnToJourneyButton beat={beat} isDm={isDm} className="btn btn-sm btn-gold exp-return-journey-btn" />
           {isDm && (
             <>
               <button
