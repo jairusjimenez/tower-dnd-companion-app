@@ -405,6 +405,8 @@ export function DmStoryTab({
   const [expOrigin, setExpOrigin] = useState('');
   const [expDestination, setExpDestination] = useState('');
   const [expNodeCount, setExpNodeCount] = useState(7);
+  const [expNodeCountInput, setExpNodeCountInput] = useState('7');
+  const [expTrailEdited, setExpTrailEdited] = useState(false);
   const [draftExploration, setDraftExploration] = useState<ExplorationBeatState | null>(null);
   const [selectedExpNodeId, setSelectedExpNodeId] = useState<string | null>(null);
 
@@ -679,6 +681,19 @@ export function DmStoryTab({
     });
   };
 
+  const syncUneditedExplorationNodeCount = (nextCount: number) => {
+    if (expTrailEdited || beatType !== 'exploration') return;
+    const rebuilt = buildDefaultExplorationDraft(
+      floor,
+      draftBiome || activeFloorTheme,
+      expOrigin,
+      expDestination,
+      nextCount,
+    );
+    setDraftExploration(rebuilt);
+    setSelectedExpNodeId(rebuilt.nodes[0]?.id || null);
+  };
+
   const handleSelectPreset = (presetId: BeatPresetId) => {
     const meta = BEAT_PRESETS.find((p) => p.id === presetId);
     if (!meta) return;
@@ -689,7 +704,7 @@ export function DmStoryTab({
     setMaxRounds(defs.maxRounds);
     if (meta.beatType === 'exploration') {
       ensureDraftExploration(floor, draftBiome || activeFloorTheme);
-      if (customizeSection === 'monsters' || customizeSection === 'map') {
+      if (customizeSection === 'monsters' || customizeSection === 'map' || customizeSection === 'npcs') {
         setCustomizeSection('settings');
       }
     } else if (meta.beatType === 'narration' && (customizeSection === 'monsters' || customizeSection === 'map')) {
@@ -698,19 +713,28 @@ export function DmStoryTab({
   };
 
   const handleSwitchBeatType = (nextType: BeatKindType) => {
+    const prevType = beatType;
     setBeatType(nextType);
     if (nextType === 'exploration') {
       setActivePreset('exploration');
       ensureDraftExploration(floor, draftBiome || activeFloorTheme);
-      if (customizeSection === 'monsters' || customizeSection === 'map') {
+      if (customizeSection === 'monsters' || customizeSection === 'map' || customizeSection === 'npcs') {
         setCustomizeSection('settings');
       }
+      return;
+    }
+    if (activePreset === 'exploration' || BEAT_PRESETS.find((p) => p.id === activePreset)?.beatType !== nextType) {
+      setActivePreset(nextType === 'combat' ? 'ambush' : 'camp_npc');
+    }
+    if (prevType === 'exploration') {
+      setCustomizeSection('settings');
     } else if (nextType === 'narration' && (customizeSection === 'monsters' || customizeSection === 'map')) {
-      setCustomizeSection('questions');
+      setCustomizeSection('settings');
     }
   };
 
   const updateDraftExplorationNode = (nodeId: string, patch: Partial<ExplorationNode>) => {
+    setExpTrailEdited(true);
     setDraftExploration((prev) => {
       if (!prev) return prev;
       let nextOriginLabel = prev.originLabel;
@@ -822,7 +846,9 @@ export function DmStoryTab({
     setManifesting(true);
     try {
       const isExplorationMode = beatType === 'exploration' || activePreset === 'exploration';
-      const clampedNodeCount = Math.max(5, Math.min(10, Math.trunc(Number(expNodeCount) || 7)));
+      const clampedNodeCount = Math.max(5, Math.min(10, Math.trunc(Number(expNodeCountInput || expNodeCount) || 7)));
+      setExpNodeCount(clampedNodeCount);
+      setExpNodeCountInput(String(clampedNodeCount));
       const res = await sendAction<ManifestedDraftResponse>('story_action', {
         subAction: 'manifest_beat_draft',
         prompt: scenePrompt.trim(),
@@ -855,13 +881,17 @@ export function DmStoryTab({
       setDraftChests(d.chests || []);
       setStagedTreasures(d.treasures || []);
       if (d.exploration) {
+        const nextCount = Math.max(5, Math.min(10, d.exploration.nodes?.length || clampedNodeCount));
         setDraftExploration(d.exploration);
+        setExpTrailEdited(true);
         setExpOrigin(d.exploration.originLabel || expOrigin);
         setExpDestination(d.exploration.destinationLabel || expDestination);
-        setExpNodeCount(Math.max(5, Math.min(10, d.exploration.nodes?.length || clampedNodeCount)));
+        setExpNodeCount(nextCount);
+        setExpNodeCountInput(String(nextCount));
         setSelectedExpNodeId(d.exploration.nodes?.[0]?.id || null);
       } else if (d.beatType !== 'exploration') {
         setDraftExploration(null);
+        setExpTrailEdited(false);
         setSelectedExpNodeId(null);
       }
       const nextNewRoster: DraftNewRosterEntries = {
@@ -1027,6 +1057,8 @@ export function DmStoryTab({
     setExpOrigin('');
     setExpDestination('');
     setExpNodeCount(7);
+    setExpNodeCountInput('7');
+    setExpTrailEdited(false);
     setDraftExploration(null);
     setSelectedExpNodeId(null);
     setStagedMonsters([]);
@@ -1115,6 +1147,7 @@ export function DmStoryTab({
       treasures: draftNewRoster.treasures.filter((t) => stagedTreasureNames.has(t.name.trim().toLowerCase())),
     };
 
+    const clampedNodeCount = Math.max(5, Math.min(10, Math.trunc(Number(expNodeCountInput || expNodeCount) || 7)));
     const explorationPayload: ExplorationBeatState | undefined =
       beatType === 'exploration' && draftExploration
         ? {
@@ -1122,6 +1155,11 @@ export function DmStoryTab({
             originLabel: expOrigin.trim() || draftExploration.originLabel,
             destinationLabel: expDestination.trim() || draftExploration.destinationLabel,
             biome: draftExploration.biome || activeFloorTheme,
+            nodes: draftExploration.nodes.map((node) =>
+              node.checkDc !== undefined
+                ? { ...node, checkDc: Math.max(5, Math.min(35, Math.trunc(Number(node.checkDc) || 12))) }
+                : node,
+            ),
           }
         : undefined;
 
@@ -1159,7 +1197,7 @@ export function DmStoryTab({
               biome: explorationPayload?.biome || activeFloorTheme,
               originLabel: expOrigin.trim() || undefined,
               destinationLabel: expDestination.trim() || undefined,
-              nodeCount: Math.max(5, Math.min(10, Math.trunc(Number(expNodeCount) || 7))),
+              nodeCount: clampedNodeCount,
               ...(explorationPayload ? { exploration: explorationPayload } : {}),
             }
           : {
@@ -1814,10 +1852,25 @@ export function DmStoryTab({
                     id="dm-exp-node-count"
                     min={5}
                     max={10}
-                    value={expNodeCount}
+                    value={expNodeCountInput}
                     onChange={(e) => {
-                      const nextCount = Math.max(5, Math.min(10, Math.trunc(Number(e.target.value) || 7)));
-                      setExpNodeCount(nextCount);
+                      const raw = e.target.value;
+                      setExpNodeCountInput(raw);
+                      if (raw.trim() === '') return;
+                      const parsed = Math.trunc(Number(raw));
+                      if (Number.isFinite(parsed) && parsed >= 5 && parsed <= 10) {
+                        setExpNodeCount(parsed);
+                        syncUneditedExplorationNodeCount(parsed);
+                      }
+                    }}
+                    onBlur={() => {
+                      const parsed = Math.trunc(Number(expNodeCountInput));
+                      const clamped = Number.isFinite(parsed)
+                        ? Math.max(5, Math.min(10, parsed))
+                        : expNodeCount || 7;
+                      setExpNodeCount(clamped);
+                      setExpNodeCountInput(String(clamped));
+                      syncUneditedExplorationNodeCount(clamped);
                     }}
                   />
                 </label>
@@ -2010,9 +2063,23 @@ export function DmStoryTab({
                               value={node.checkDc ?? ''}
                               onChange={(e) => {
                                 const raw = e.target.value.trim();
-                                updateDraftExplorationNode(node.id, {
-                                  checkDc: raw === '' ? undefined : Math.max(5, Math.min(35, Number(raw) || 12)),
-                                });
+                                if (raw === '') {
+                                  updateDraftExplorationNode(node.id, { checkDc: undefined });
+                                  return;
+                                }
+                                const parsed = Math.trunc(Number(raw));
+                                if (Number.isFinite(parsed)) {
+                                  updateDraftExplorationNode(node.id, { checkDc: parsed });
+                                }
+                              }}
+                              onBlur={(e) => {
+                                const raw = e.target.value.trim();
+                                if (raw === '') return;
+                                const parsed = Math.trunc(Number(raw));
+                                const clamped = Number.isFinite(parsed) ? Math.max(5, Math.min(35, parsed)) : 12;
+                                if (clamped !== node.checkDc) {
+                                  updateDraftExplorationNode(node.id, { checkDc: clamped });
+                                }
                               }}
                             />
                           </label>
