@@ -291,7 +291,7 @@ export function ExplorationMapSvg({
                   </title>
 
                   {/* >= 44px effective touch target even on 375px screens */}
-                  <circle r={canSelect ? 52 : 46} fill="transparent" />
+                  <circle r={canSelect ? 56 : 48} fill="transparent" />
 
                   {/* Pulsing Gold Halo on Current Node */}
                   {isCurrent && (

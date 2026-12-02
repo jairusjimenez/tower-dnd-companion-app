@@ -51,6 +51,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
     state,
     sendAction,
     pushLocalToast,
+    latestStatus,
     setActiveBeatDetailId,
     setActiveNpcDialogue,
   } = useVtt();
@@ -269,6 +270,27 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
 
   const atDestination = Boolean(currentNode && exp.currentNodeId === exp.destinationNodeId);
 
+  const fallbackStatusHint = activeSkirmish
+    ? 'Skirmish active — choose Adventurer orders or resolve the round.'
+    : pendingAmbush
+      ? isDm
+        ? 'High-threat ambush looming — launch Tactical Combat, downgrade, or dismiss.'
+        : 'High-Threat Ambush Looming — awaiting DM...'
+      : isResolvedJourney
+        ? 'Exploration journey completed.'
+        : isDm
+          ? 'Click any waypoint on the trail map to advance the party.'
+          : 'Tap an adjacent glowing waypoint on the trail map to vote to advance.';
+
+  const statusTagClass =
+    latestStatus?.category === 'combat'
+      ? 'tag-crimson'
+      : latestStatus?.category === 'warning'
+        ? 'tag-gold'
+        : latestStatus?.category === 'loot'
+          ? 'tag-green'
+          : 'tag-cyan';
+
   return (
     <section id="beat-detail-view" className="view active app-shell exp-shell">
       {/* Header Bar */}
@@ -412,6 +434,13 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
       </header>
 
       <main className="app-content exp-content">
+        <div id="beat-detail-status-strip" className="dmhud-status-pill exp-status-pill" role="status" aria-live="polite">
+          <span className={`tag ${statusTagClass}`}>
+            {latestStatus?.title || 'TRAIL'}
+          </span>
+          <span className="exp-status-msg">{latestStatus?.message || fallbackStatusHint}</span>
+        </div>
+
         {!isDm && !isLive && (
           <div className="alert-banner warning exp-banner">
             <div>
