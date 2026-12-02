@@ -7,3 +7,4 @@ data/.session-secret
 *.log
 *.pem
 app script keys.txt
+.superpowers/
