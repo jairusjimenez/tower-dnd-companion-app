@@ -220,11 +220,12 @@ function expandEncounterSpecs(specs: BeatEncounterSpec[]): BeatEncounterSpec[] {
     const ext = raw as AmbushEncounterInput;
     const qty = Math.max(1, Math.min(12, Math.trunc(Number(ext.qty ?? 1))));
     const baseHp = Math.max(1, Number(ext.hp ?? raw.maxHp ?? 18));
+    const { qty: _qty, ...rest } = ext;
     for (let i = 0; i < qty; i++) {
       out.push({
-        ...raw,
+        ...rest,
         name: qty > 1 ? `${raw.name} #${i + 1}` : raw.name,
-        maxHp: baseHp,
+        maxHp: Math.max(1, Number(raw.maxHp ?? baseHp)),
       });
     }
   }
@@ -615,7 +616,6 @@ function executeNodeTravel(
   exp.moveVotes = {};
   targetNode.visited = true;
   targetNode.revealed = true;
-  if (targetNode.kind === 'crossroads') targetNode.resolved = true;
 
   const scoutHolders = getLivingRoleHolders(ctx.state, exp, 'scout').sort(
     (a, b) => Number(b.stats?.PER ?? 10) - Number(a.stats?.PER ?? 10),
@@ -712,13 +712,15 @@ function executeNodeTravel(
         threatReason,
         linkedCombatBeatId: null,
       };
-      pushTravelLog(exp, `${threatReason} (${enemyNames})`, 'warning');
+      pushTravelLog(exp, threatReason, 'warning');
       pushSystemToast(ctx, {
         title: 'HIGH-THREAT AMBUSH DETECTED!',
         message: `${threatReason} DM may Launch Combat Beat, Downgrade to Skirmish, or Dismiss.`,
         category: 'warning',
       });
     }
+  } else if (targetNode.kind === 'crossroads') {
+    targetNode.resolved = true;
   }
 
   commitState(ctx);
@@ -1711,11 +1713,15 @@ function resolveSkirmishRound(
         (exp.nodes || []).find((n) => n.kind === 'origin')?.id || exp.nodes?.[0]?.id || exp.currentNodeId;
       exp.currentNodeId = exp.previousNodeId || originId;
       exp.threat = Math.min(100, Number(exp.threat || 0) + 10);
-      skirmish.status = 'fled';
-      skirmish.partyChoices = {};
       const fleeMsg = `Party escaped ${skirmish.title} (${fleeRoll.total} vs DC ${dc}) back to previous waypoint (+10 Threat).`;
       roundLogs.push(fleeMsg);
-      skirmish.log = [...roundLogs, ...(skirmish.log || [])].slice(0, 40);
+      const finalSkirmish: ExplorationSkirmishState = {
+        ...skirmish,
+        status: 'fled',
+        partyChoices: {},
+        log: [...roundLogs, ...(skirmish.log || [])].slice(0, 40),
+      };
+      exp.activeSkirmish = null;
       pushTravelLog(exp, fleeMsg, 'warning');
       pushSystemToast(ctx, {
         title: 'ESCAPED SKIRMISH',
@@ -1728,7 +1734,7 @@ function resolveSkirmishRound(
         fled: true,
         fleeRoll,
         dc,
-        skirmish,
+        skirmish: finalSkirmish,
         ...formatExplorationPayload(beat, exp, ctx.role),
       };
     }

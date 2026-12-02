@@ -4824,7 +4824,8 @@ async function runTests(): Promise<void> {
     assert.ok(exp3AmbushNode && exp3LandmarkNode && exp3CrossroadsNode && exp3OtherNodes.length >= 2);
 
     // 4.1 Low-Threat Skirmish, Lockout Guard, AFK DM Resolve & Majority Run (Review Focus #2 & #4)
-    const lowGobHp = Math.max(8, Math.floor(partyMaxHpT4 * 0.18));
+    // Also verifies qty: 2 expands once (2 enemies / 2x HP, not N^2)
+    const lowGobHp = Math.max(8, Math.floor(partyMaxHpT4 * 0.22));
     await dm.action('exploration_action', {
       subAction: 'update_node',
       beatId: exp3Beat.id,
@@ -4832,18 +4833,10 @@ async function runTests(): Promise<void> {
       ambushTierOverride: 'auto',
       encounterSpecs: [
         {
-          name: 'Bog Goblin #1',
+          name: 'Bog Goblin',
           floor: 2,
           maxHp: lowGobHp,
-          ac: 10,
-          dr: 0,
-          attackFormula: '1d20+3',
-          damageFormula: '1d4+1',
-        },
-        {
-          name: 'Bog Goblin #2',
-          floor: 2,
-          maxHp: lowGobHp,
+          qty: 2,
           ac: 10,
           dr: 0,
           attackFormula: '1d20+3',
@@ -4864,6 +4857,11 @@ async function runTests(): Promise<void> {
     );
     assert.strictEqual(skirmishEnterRes.data.exploration.activeSkirmish.status, 'active');
     assert.strictEqual(skirmishEnterRes.data.exploration.activeSkirmish.enemies.length, 2);
+    assert.strictEqual(
+      skirmishEnterRes.data.exploration.activeSkirmish.enemies.reduce((s: number, e: any) => s + Number(e.maxHp || 0), 0),
+      lowGobHp * 2,
+      'qty: 2 must expand to 2x total HP, not N^2',
+    );
     assert.strictEqual(skirmishEnterRes.data.exploration.pendingHighThreatAmbush, null);
 
     // Lockout guard during activeSkirmish
@@ -4948,6 +4946,11 @@ async function runTests(): Promise<void> {
     assert.strictEqual(runVote2.status, 200);
     assert.strictEqual(runVote2.data.autoResolved, true, 'Unanimous skirmish choices must auto-resolve the round');
     assert.strictEqual(runVote2.data.skirmish.status, 'fled', 'Majority run vote with high AGI + Rearguard must flee');
+    assert.strictEqual(
+      runVote2.data.exploration.activeSkirmish,
+      null,
+      'Successful flee must clear activeSkirmish on exploration state',
+    );
     assert.strictEqual(
       runVote2.data.exploration.currentNodeId,
       previousBeforeFlee,
@@ -5192,6 +5195,12 @@ async function runTests(): Promise<void> {
       [],
       'Player view must mask pendingHighThreatAmbush enemy details',
     );
+    assert.ok(
+      !(playerHighBeat.exploration.travelLog || []).some((entry: any) =>
+        String(entry.text || '').toLowerCase().includes('shadow stalker'),
+      ),
+      'Player travelLog must not leak pendingHighThreatAmbush enemy names',
+    );
 
     // Review Focus #4: Lockout guard blocks vote_move, travel_to_node, and node interactions with 400
     const lockedVoteRes = await heroPlayer.action('exploration_action', {
@@ -5410,6 +5419,11 @@ async function runTests(): Promise<void> {
     assert.ok(
       road100Res.data.exploration.pendingHighThreatAmbush || road100Res.data.exploration.activeSkirmish,
       'Threat >= 100 must guarantee 100% road ambush on unresolved crossroads',
+    );
+    assert.strictEqual(
+      road100Res.data.exploration.nodes.find((n: any) => n.id === exp3CrossroadsNode.id).resolved,
+      false,
+      'Crossroads node must stay unresolved when a road ambush triggers',
     );
 
     const downgradeRes = await dm.action('exploration_action', {
