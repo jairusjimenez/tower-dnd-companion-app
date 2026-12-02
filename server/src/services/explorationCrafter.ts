@@ -507,15 +507,21 @@ async function tryGeminiExplorationPolish(opts: {
   try {
     const ai = new GoogleGenAI({ apiKey });
     const model = (process.env.GEMINI_CHRONICLE_MODEL || 'gemini-4-hydrogen').trim();
-    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500));
-    const call = ai.interactions.create({
-      model,
-      system_instruction:
-        'You design tabletop RPG Exploration Trails for "The Tower". Return strictly valid JSON: {"title":"<floor>F • Short Trail Title","narration":"1-2 vivid sentences introducing the journey to Adventurers."}. Always call players "Adventurers" (never "Climbers").',
-      input: `Floor: ${opts.floor}F (${opts.themeLabel})\nOrigin: ${opts.originLabel}\nDestination: ${opts.destinationLabel}\nDM Prompt: "${opts.prompt || 'Chart a perilous trail across the floor.'}"`,
-      store: false,
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 4500);
     });
+    const call = ai.interactions
+      .create({
+        model,
+        system_instruction:
+          'You design tabletop RPG Exploration Trails for "The Tower". Return strictly valid JSON: {"title":"<floor>F • Short Trail Title","narration":"1-2 vivid sentences introducing the journey to Adventurers."}. Always call players "Adventurers" (never "Climbers").',
+        input: `Floor: ${opts.floor}F (${opts.themeLabel})\nOrigin: ${opts.originLabel}\nDestination: ${opts.destinationLabel}\nDM Prompt: "${opts.prompt || 'Chart a perilous trail across the floor.'}"`,
+        store: false,
+      })
+      .catch(() => null);
     const interaction = await Promise.race([call, timeout]);
+    if (timer) clearTimeout(timer);
     if (!interaction || !('output_text' in interaction)) return null;
     const raw = (interaction.output_text || '').trim();
     const jsonMatch = raw.match(/\{[\s\S]*\}/);

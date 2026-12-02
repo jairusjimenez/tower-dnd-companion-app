@@ -84,6 +84,10 @@ export function maskExplorationForRole(
 ): ExplorationBeatState {
   if (role === 'dm') return exp;
 
+  const revealedSet = new Set(
+    (exp.nodes || []).filter((n) => Boolean(n.revealed)).map((n) => n.id),
+  );
+
   const maskedNodes: ExplorationNode[] = (exp.nodes || []).map((node) => {
     if (!node.revealed) {
       return {
@@ -102,9 +106,18 @@ export function maskExplorationForRole(
     return revealedSafeNode;
   });
 
+  const maskedEdges = (exp.edges || []).map((edge) => {
+    if (!revealedSet.has(edge.from) || !revealedSet.has(edge.to)) {
+      const { label: _label, ...rest } = edge;
+      return rest;
+    }
+    return edge;
+  });
+
   return {
     ...exp,
     nodes: maskedNodes,
+    edges: maskedEdges,
     pendingHighThreatAmbush: exp.pendingHighThreatAmbush
       ? {
           nodeId: exp.pendingHighThreatAmbush.nodeId,

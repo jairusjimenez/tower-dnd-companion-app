@@ -4159,13 +4159,27 @@ async function runTests(): Promise<void> {
     for (const node of playerExpBeat.exploration.nodes.filter((n: any) => n.revealed)) {
       assert.strictEqual(node.dmNote, undefined, 'Revealed node dmNote must also be stripped for players');
     }
+    const playerRevealedIds = new Set(
+      playerExpBeat.exploration.nodes.filter((n: any) => n.revealed).map((n: any) => n.id),
+    );
+    const playerMaskedEdges = playerExpBeat.exploration.edges.filter(
+      (e: any) => !playerRevealedIds.has(e.from) || !playerRevealedIds.has(e.to),
+    );
+    assert.ok(playerMaskedEdges.length >= 1, 'Edges connected to unrevealed nodes must exist to verify label masking');
+    for (const edge of playerMaskedEdges) {
+      assert.strictEqual(edge.label, undefined, 'Edge label to/from unrevealed node must be stripped for players');
+    }
 
-    // DM still sees full unmasked nodes
+    // DM still sees full unmasked nodes & edge labels
     const dmExpState = await dm.get('/api/state');
     const dmExpBeat = (dmExpState.data.storyBeats || []).find((b: any) => b.id === expBeat.id);
     assert.ok(
       dmExpBeat.exploration.nodes.some((n: any) => !n.revealed && n.kind !== 'unknown'),
       'DM must retain full X-ray visibility of unrevealed nodes',
+    );
+    assert.ok(
+      dmExpBeat.exploration.edges.some((e: any) => typeof e.label === 'string' && e.label.length > 0),
+      'DM must retain descriptive edge labels',
     );
 
     // update_beat preserves beatType === 'exploration'
