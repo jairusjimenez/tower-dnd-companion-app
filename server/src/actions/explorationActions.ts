@@ -1,11 +1,27 @@
 import crypto from 'node:crypto';
 import {
   CHEST_TIERS,
+  DEFAULT_COMBAT_MAX_ROUNDS,
   PASSIVE_SKILL_POOL,
+  UNIT_EFFECT_META,
+  buildCharacterVarScope,
+  computeEffectiveSpellMpCost,
+  computePassiveModifiers,
   computeStatModifier,
+  evaluateFormula,
+  generateArenaTerrainFromPrompt,
+  generateThemedStoryBeat,
+  getEquippedTotals,
+  getFloorLootProfile,
+  getMonsterXpReward,
+  getWeaponAttackInfo,
   inferSettlementRoleFromLabel,
+  isBossToken,
   restSpotRestore,
   rollChestLoot,
+  scaleMonsterForFloor,
+  scaleSpellForLevel,
+  type BeatEncounterSpec,
   type Character,
   type ChestLootSummary,
   type ChestPassiveTrigger,
@@ -17,16 +33,24 @@ import {
   type ExplorationNodeKind,
   type ExplorationPace,
   type ExplorationRole,
+  type ExplorationSkirmishChoice,
+  type ExplorationSkirmishEnemy,
+  type ExplorationSkirmishState,
   type GameState,
+  type Monster,
+  type MonsterAttackArea,
   type Settlement,
   type SettlementResident,
   type StoryBeat,
+  type TokenIconId,
 } from '../../../shared';
+import { compareCombatantsByInitiative, saveCombatSnapshotToBeat, syncCombatToBeat } from '../services/beatCombatSync';
 import { rollDiceServer } from '../services/dice';
 import {
   advanceSettlementConstructionOnBeatResolved,
   applyGoldBonus,
   applyIncomingDamageToCharacter,
+  applyUnitEffect,
   commitState,
   createInventoryItem,
   grantXpToCharacter,
@@ -36,8 +60,11 @@ import {
   recordChronicleEvent,
   resolveAuthorizedCharacter,
   syncCharacterDerived,
+  syncMonsterDerived,
 } from '../services/gameHelpers';
 import { maskExplorationForRole } from '../store/filterState';
+import { createDefaultBeatArena } from '../store/initialState';
+import { spawnMonsterAction } from './combat/monsterActions';
 import type { ActionRequestContext, ActionResult } from './types';
 
 const VALID_PACES = new Set<ExplorationPace>(['cautious', 'normal', 'forced']);
@@ -83,9 +110,10 @@ function resolveExplorationBeat(
   return { beat, exp: beat.exploration };
 }
 
-function getLivingPartyAdventurers(state: GameState): Character[] {
+function getPartyAdventurers(state: GameState, includeFallen = false): Character[] {
   const allChars = Object.values(state.characters || {});
   const accounts = Object.values(state.playerAccounts || {});
+  const filterLiving = (ch: Character) => includeFallen || Number(ch.hp || 0) > 0;
   if (accounts.length > 0) {
     const nonMockActivated = new Set(
       accounts
@@ -93,18 +121,236 @@ function getLivingPartyAdventurers(state: GameState): Character[] {
         .map((a) => a.characterId),
     );
     if (nonMockActivated.size > 0) {
-      return allChars.filter((ch) => nonMockActivated.has(ch.id) && Number(ch.hp || 0) > 0);
+      return allChars.filter((ch) => nonMockActivated.has(ch.id) && filterLiving(ch));
     }
     const anyBound = new Set(accounts.filter((a) => a && a.characterId).map((a) => a.characterId));
     if (anyBound.size > 0) {
-      return allChars.filter((ch) => anyBound.has(ch.id) && Number(ch.hp || 0) > 0);
+      return allChars.filter((ch) => anyBound.has(ch.id) && filterLiving(ch));
     }
   }
-  return allChars.filter((ch) => Number(ch.hp || 0) > 0);
+  return allChars.filter(filterLiving);
+}
+
+function getLivingPartyAdventurers(state: GameState): Character[] {
+  return getPartyAdventurers(state, false);
 }
 
 function getLivingRoleHolders(state: GameState, exp: ExplorationBeatState, role: ExplorationRole): Character[] {
   return getLivingPartyAdventurers(state).filter((ch) => exp.partyRoles?.[ch.id] === role);
+}
+
+function getAmbushLockoutError(state: GameState, exp: ExplorationBeatState): ActionResult | null {
+  if (exp.activeSkirmish?.status === 'active') {
+    return { status: 400, error: 'Resolve the active skirmish before continuing exploration.' };
+  }
+  if (exp.pendingHighThreatAmbush) {
+    return { status: 400, error: 'Resolve the pending high-threat ambush before continuing exploration.' };
+  }
+  const currentNode = (exp.nodes || []).find((n) => n.id === exp.currentNodeId);
+  const linkedIds = new Set<string>(
+    [currentNode?.linkedCombatBeatId, ...(exp.nodes || []).map((n) => n.linkedCombatBeatId)].filter(
+      (id): id is string => Boolean(id),
+    ),
+  );
+  for (const linkedId of linkedIds) {
+    const linkedBeat = (state.storyBeats || []).find((b) => b.id === linkedId);
+    if (linkedBeat && linkedBeat.status !== 'resolved' && linkedBeat.status !== 'failed') {
+      return { status: 400, error: 'Resolve the linked combat encounter before continuing exploration.' };
+    }
+  }
+  return null;
+}
+
+type AmbushEncounterInput = BeatEncounterSpec & {
+  hp?: number;
+  qty?: number;
+  tier?: string;
+  isBoss?: boolean;
+  category?: string;
+};
+
+function isBossAmbushEnemy(state: GameState, spec: AmbushEncounterInput): boolean {
+  if (spec.tier === 'Boss' || spec.tier === 'Mini-Boss' || spec.isBoss || spec.category === 'Boss') {
+    return true;
+  }
+  if (/\bmini[\s-]?boss\b/i.test(String(spec.name || ''))) return true;
+  if (isBossToken(spec.name, spec.iconId, spec.category)) return true;
+  const cleanName = String(spec.name || '').replace(/\s*#\d+$/, '').trim().toLowerCase();
+  const bestiaryMatch = (state.bestiary || []).find((b) => b.name.trim().toLowerCase() === cleanName);
+  return bestiaryMatch?.category === 'Boss';
+}
+
+/** Evaluates whether an exploration ambush resolves as an inline skirmish or escalates to a full Combat Beat. */
+export function evaluateAmbushTier(
+  state: GameState,
+  beat: StoryBeat,
+  node: ExplorationNode,
+  enemies: BeatEncounterSpec[],
+): 'skirmish' | 'combat_beat' {
+  if (node.ambushTierOverride === 'skirmish') return 'skirmish';
+  if (node.ambushTierOverride === 'combat_beat') return 'combat_beat';
+
+  const specs = (enemies || []) as AmbushEncounterInput[];
+  if (specs.some((e) => isBossAmbushEnemy(state, e))) {
+    return 'combat_beat';
+  }
+
+  const livingParty = getLivingPartyAdventurers(state);
+  const partyList = livingParty.length > 0 ? livingParty : Object.values(state.characters || {});
+  const partyMaxHp = partyList.reduce((sum, ch) => sum + Math.max(0, Number(ch.maxHp || 0)), 0);
+  const enemyTotalHp = specs.reduce((sum, e) => {
+    const hp = Math.max(0, Number(e.hp ?? e.maxHp ?? 0));
+    const qty = Math.max(1, Number(e.qty ?? 1));
+    return sum + hp * qty;
+  }, 0);
+  if (partyMaxHp > 0 && enemyTotalHp >= partyMaxHp * 0.65) {
+    return 'combat_beat';
+  }
+
+  if (Number(beat.exploration?.threat ?? 0) >= 75) {
+    return 'combat_beat';
+  }
+
+  return 'skirmish';
+}
+
+function expandEncounterSpecs(specs: BeatEncounterSpec[]): BeatEncounterSpec[] {
+  const out: BeatEncounterSpec[] = [];
+  for (const raw of specs) {
+    const ext = raw as AmbushEncounterInput;
+    const qty = Math.max(1, Math.min(12, Math.trunc(Number(ext.qty ?? 1))));
+    const baseHp = Math.max(1, Number(ext.hp ?? raw.maxHp ?? 18));
+    for (let i = 0; i < qty; i++) {
+      out.push({
+        ...raw,
+        name: qty > 1 ? `${raw.name} #${i + 1}` : raw.name,
+        maxHp: baseHp,
+      });
+    }
+  }
+  return out;
+}
+
+function drawRoadAmbushEnemies(state: GameState, floor: number): BeatEncounterSpec[] {
+  const bestiary = state.bestiary || [];
+  const nonBosses = bestiary.filter((b) => b.category !== 'Boss');
+  const pool = nonBosses.length > 0 ? nonBosses : bestiary;
+  const chosen = pool.length > 0 ? pool[crypto.randomInt(0, pool.length)] : null;
+  const base = chosen
+    ? {
+        name: chosen.name,
+        maxHp: chosen.maxHp,
+        ac: chosen.ac,
+        dr: chosen.dr,
+        attackFormula: chosen.attackFormula,
+        damageFormula: chosen.damageFormula,
+        rangeSpaces: chosen.rangeSpaces ?? 1,
+        iconId: (chosen.iconId || 'goblin') as TokenIconId,
+        attackArea: chosen.attackArea || ('single' as MonsterAttackArea),
+      }
+    : {
+        name: 'Trail Stalker',
+        maxHp: 18,
+        ac: 12,
+        dr: 0,
+        attackFormula: '1d20+4',
+        damageFormula: '1d6+2',
+        rangeSpaces: 1,
+        iconId: 'goblin' as TokenIconId,
+        attackArea: 'single' as MonsterAttackArea,
+      };
+  const scaled = scaleMonsterForFloor(base, floor);
+  const count = crypto.randomInt(1, 4);
+  return Array.from({ length: count }, (_, idx) => ({
+    name: count > 1 ? `${base.name} #${idx + 1}` : base.name,
+    floor,
+    maxHp: scaled.maxHp,
+    ac: scaled.ac,
+    dr: scaled.dr,
+    rangeSpaces: base.rangeSpaces,
+    iconId: base.iconId,
+    attackArea: base.attackArea,
+    attackFormula: scaled.attackFormula,
+    damageFormula: scaled.damageFormula,
+    startX: null,
+    startY: null,
+  }));
+}
+
+function parseAttackBonusFromFormula(formula?: string): number {
+  const clean = String(formula || '').replace(/\s+/g, '');
+  const match = clean.match(/d\d+([+-]\d+)/i);
+  if (match) return Number(match[1]);
+  if (/^[+-]?\d+$/.test(clean)) return Math.trunc(Number(clean));
+  return 4;
+}
+
+function buildSkirmishState(
+  state: GameState,
+  nodeId: string,
+  title: string,
+  specs: BeatEncounterSpec[],
+  floor: number,
+  introLog: string,
+): ExplorationSkirmishState {
+  const expanded = expandEncounterSpecs(specs);
+  const enemies: ExplorationSkirmishEnemy[] = expanded.map((spec, idx) => {
+    const ext = spec as AmbushEncounterInput;
+    const isBoss = isBossAmbushEnemy(state, ext);
+    const maxHp = Math.max(1, Math.round(Number(spec.maxHp || 18)));
+    const curHp = Math.max(1, Math.min(maxHp, Math.round(Number(ext.hp ?? maxHp))));
+    return {
+      id: `skm-en-${Date.now().toString(36)}-${idx}-${crypto.randomInt(10, 99)}`,
+      name: spec.name,
+      hp: curHp,
+      maxHp,
+      ac: Math.max(1, Math.round(Number(spec.ac ?? 12))),
+      dr: Math.max(0, Math.round(Number(spec.dr ?? 0))),
+      attackBonus: parseAttackBonusFromFormula(spec.attackFormula),
+      damageDice: spec.damageFormula || '1d6+2',
+      xpValue: Math.max(10, getMonsterXpReward(floor)),
+      goldValue: Math.max(2, getFloorLootProfile(floor, isBoss).baseKillGold),
+      ...(spec.iconId ? { iconId: spec.iconId } : {}),
+    };
+  });
+  return {
+    id: `skm-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+    nodeId,
+    round: 1,
+    title,
+    enemies,
+    partyChoices: {},
+    log: [introLog],
+    status: 'active',
+  };
+}
+
+function describeHighThreatReason(
+  state: GameState,
+  exp: ExplorationBeatState,
+  node: ExplorationNode,
+  enemies: BeatEncounterSpec[],
+): string {
+  if (node.ambushTierOverride === 'combat_beat') {
+    return 'Dungeon Master escalated this ambush to tactical grid combat.';
+  }
+  if ((enemies as AmbushEncounterInput[]).some((e) => isBossAmbushEnemy(state, e))) {
+    return 'A Boss-tier predator blocked the trail!';
+  }
+  const livingParty = getLivingPartyAdventurers(state);
+  const partyList = livingParty.length > 0 ? livingParty : Object.values(state.characters || {});
+  const partyMaxHp = partyList.reduce((sum, ch) => sum + Math.max(0, Number(ch.maxHp || 0)), 0);
+  const enemyTotalHp = (enemies as AmbushEncounterInput[]).reduce(
+    (sum, e) => sum + Math.max(0, Number(e.hp ?? e.maxHp ?? 0)) * Math.max(1, Number(e.qty ?? 1)),
+    0,
+  );
+  if (partyMaxHp > 0 && enemyTotalHp >= partyMaxHp * 0.65) {
+    return 'Overwhelming hostile strength triggered full tactical combat!';
+  }
+  if (Number(exp.threat || 0) >= 75) {
+    return `High Threat (${exp.threat}%) triggered a full-scale ambush!`;
+  }
+  return 'High-threat ambush requires tactical grid combat.';
 }
 
 function findConnectingEdge(exp: ExplorationBeatState, fromId: string, toId: string): ExplorationEdge | undefined {
@@ -359,6 +605,11 @@ function executeNodeTravel(
   const threatDelta = edge?.danger === 'safe' ? rawDelta : Math.max(2, rawDelta);
   exp.threat = Math.max(0, Math.min(100, Math.round(Number(exp.threat || 0) + threatDelta)));
 
+  const wasResolved = Boolean(targetNode.resolved);
+  if (exp.activeSkirmish && exp.activeSkirmish.status !== 'active') {
+    exp.activeSkirmish = null;
+  }
+
   exp.previousNodeId = exp.currentNodeId;
   exp.currentNodeId = targetNode.id;
   exp.moveVotes = {};
@@ -412,12 +663,64 @@ function executeNodeTravel(
     }
   }
 
-  // Task 4 hook: evaluate ambush node / high-threat road ambush triggers on arrival here.
   pushTravelLog(
     exp,
     `${movedBy === 'dm' ? 'Party advanced' : 'Adventurers marched'} to ${targetNode.title} (Threat ${exp.threat}%).`,
     'info',
   );
+
+  let ambushSpecs: BeatEncounterSpec[] | null = null;
+  if (!wasResolved) {
+    if (targetNode.kind === 'ambush') {
+      ambushSpecs = targetNode.encounterSpecs?.length
+        ? expandEncounterSpecs(targetNode.encounterSpecs)
+        : drawRoadAmbushEnemies(ctx.state, floor);
+    } else if ((targetNode.kind === 'crossroads' || targetNode.kind === 'hazard') && !targetNode.encounterSpecs?.length) {
+      const paceMod = pace === 'cautious' ? -10 : pace === 'forced' ? 10 : 0;
+      const weatherMod = Number(exp.weather?.ambushMod || 0);
+      const edgeMod = edge?.danger === 'safe' ? -5 : edge?.danger === 'perilous' ? 8 : 0;
+      const roadChance =
+        exp.threat >= 100
+          ? 100
+          : Math.max(5, Math.min(95, Math.round(exp.threat * 0.45) + paceMod + weatherMod + edgeMod));
+      if (exp.threat >= 100 || crypto.randomInt(1, 101) <= roadChance) {
+        ambushSpecs = drawRoadAmbushEnemies(ctx.state, floor);
+      }
+    }
+  }
+
+  let ambushTier: 'skirmish' | 'combat_beat' | undefined;
+  if (ambushSpecs && ambushSpecs.length > 0) {
+    ambushTier = evaluateAmbushTier(ctx.state, beat, targetNode, ambushSpecs);
+    const enemyNames = ambushSpecs.map((e) => e.name).join(', ');
+    if (ambushTier === 'skirmish') {
+      const skirmishTitle = targetNode.kind === 'ambush' ? targetNode.title : `Road Ambush: ${targetNode.title}`;
+      const intro = `Ambush! ${enemyNames} sprang upon the Adventurers at ${targetNode.title}!`;
+      exp.activeSkirmish = buildSkirmishState(ctx.state, targetNode.id, skirmishTitle, ambushSpecs, floor, intro);
+      pushTravelLog(exp, intro, 'combat');
+      pushSystemToast(ctx, {
+        title: 'TRAIL SKIRMISH!',
+        message: intro,
+        category: 'combat',
+      });
+    } else {
+      const threatReason = describeHighThreatReason(ctx.state, exp, targetNode, ambushSpecs);
+      exp.pendingHighThreatAmbush = {
+        nodeId: targetNode.id,
+        title: targetNode.kind === 'ambush' ? targetNode.title : `High-Threat Ambush: ${targetNode.title}`,
+        enemies: ambushSpecs,
+        threatReason,
+        linkedCombatBeatId: null,
+      };
+      pushTravelLog(exp, `${threatReason} (${enemyNames})`, 'warning');
+      pushSystemToast(ctx, {
+        title: 'HIGH-THREAT AMBUSH DETECTED!',
+        message: `${threatReason} DM may Launch Combat Beat, Downgrade to Skirmish, or Dismiss.`,
+        category: 'warning',
+      });
+    }
+  }
+
   commitState(ctx);
   return {
     ok: true,
@@ -425,6 +728,7 @@ function executeNodeTravel(
     movedBy,
     threatDelta,
     scoutRevealedIds,
+    ...(ambushTier ? { ambushTriggered: true, ambushTier } : { ambushTriggered: false }),
     ...formatExplorationPayload(beat, exp, ctx.role),
   };
 }
@@ -480,9 +784,8 @@ function handleVoteMove(
   exp: ExplorationBeatState,
   payload: Record<string, unknown>,
 ): ActionResult {
-  if (exp.activeSkirmish?.status === 'active' || exp.pendingHighThreatAmbush) {
-    return { status: 400, error: 'Resolve the active ambush before traveling further.' };
-  }
+  const lockErr = getAmbushLockoutError(ctx.state, exp);
+  if (lockErr) return lockErr;
   const { ch, error } = resolveActorCharacter(ctx, payload, 'vote on travel');
   if (error || !ch) return error!;
   const targetNode = (exp.nodes || []).find((n) => n.id === String(payload.targetNodeId || ''));
@@ -523,9 +826,8 @@ function handleTravelToNode(
   exp: ExplorationBeatState,
   payload: Record<string, unknown>,
 ): ActionResult {
-  if (exp.activeSkirmish?.status === 'active' || exp.pendingHighThreatAmbush) {
-    return { status: 400, error: 'Resolve the active ambush before traveling further.' };
-  }
+  const lockErr = getAmbushLockoutError(ctx.state, exp);
+  if (lockErr) return lockErr;
   const targetNode = (exp.nodes || []).find((n) => n.id === String(payload.targetNodeId || ''));
   if (!targetNode) return { status: 404, error: 'Target waypoint not found.' };
   if (targetNode.id === exp.currentNodeId) {
@@ -555,6 +857,8 @@ function handleInspectLandmark(
   exp: ExplorationBeatState,
   payload: Record<string, unknown>,
 ): ActionResult {
+  const lockErr = getAmbushLockoutError(ctx.state, exp);
+  if (lockErr) return lockErr;
   const { node, error: nodeErr } = resolveNodeForAction(exp, payload, ctx.role);
   if (nodeErr || !node) return nodeErr!;
   if (node.kind !== 'landmark') return { status: 400, error: 'Current waypoint is not a landmark.' };
@@ -646,6 +950,8 @@ function handleResolveHazard(
   exp: ExplorationBeatState,
   payload: Record<string, unknown>,
 ): ActionResult {
+  const lockErr = getAmbushLockoutError(ctx.state, exp);
+  if (lockErr) return lockErr;
   const { node, error: nodeErr } = resolveNodeForAction(exp, payload, ctx.role);
   if (nodeErr || !node) return nodeErr!;
   if (node.kind !== 'hazard') return { status: 400, error: 'Current waypoint is not a hazard.' };
@@ -725,9 +1031,8 @@ function handleCampRest(
   exp: ExplorationBeatState,
   payload: Record<string, unknown>,
 ): ActionResult {
-  if (exp.activeSkirmish?.status === 'active') {
-    return { status: 400, error: 'Cannot rest at camp while a skirmish is active.' };
-  }
+  const lockErr = getAmbushLockoutError(ctx.state, exp);
+  if (lockErr) return lockErr;
   const { node, error: nodeErr } = resolveNodeForAction(exp, payload, ctx.role);
   if (nodeErr || !node) return nodeErr!;
   if (node.kind !== 'camp') return { status: 400, error: 'Current waypoint is not a campsite.' };
@@ -801,6 +1106,8 @@ function handleOpenNodeChest(
   exp: ExplorationBeatState,
   payload: Record<string, unknown>,
 ): ActionResult {
+  const lockErr = getAmbushLockoutError(ctx.state, exp);
+  if (lockErr) return lockErr;
   const { node, error: nodeErr } = resolveNodeForAction(exp, payload, ctx.role);
   if (nodeErr || !node) return nodeErr!;
   if (node.kind !== 'chest') return { status: 400, error: 'Current waypoint does not contain a trail chest.' };
@@ -839,6 +1146,8 @@ function handleTalkNodeNpc(
   exp: ExplorationBeatState,
   payload: Record<string, unknown>,
 ): ActionResult {
+  const lockErr = getAmbushLockoutError(ctx.state, exp);
+  if (lockErr) return lockErr;
   const { node, error: nodeErr } = resolveNodeForAction(exp, payload, ctx.role);
   if (nodeErr || !node) return nodeErr!;
   if (node.kind !== 'npc' || !node.npc) {
@@ -927,6 +1236,8 @@ function handleRecruitNodeNpc(
   exp: ExplorationBeatState,
   payload: Record<string, unknown>,
 ): ActionResult {
+  const lockErr = getAmbushLockoutError(ctx.state, exp);
+  if (lockErr) return lockErr;
   const isDm = ctx.role === 'dm';
   const { node, error: nodeErr } = resolveNodeForAction(exp, payload, ctx.role);
   if (nodeErr || !node) return nodeErr!;
@@ -1018,9 +1329,8 @@ function handleCompleteJourney(
   if (exp.currentNodeId !== exp.destinationNodeId) {
     return { status: 400, error: 'Adventurers must reach the destination waypoint before completing the journey.' };
   }
-  if (exp.activeSkirmish?.status === 'active' || exp.pendingHighThreatAmbush) {
-    return { status: 400, error: 'Resolve the active ambush before completing the journey.' };
-  }
+  const lockErr = getAmbushLockoutError(ctx.state, exp);
+  if (lockErr) return lockErr;
 
   const xpAmt = Math.max(0, Number(beat.xpReward || 0));
   if (xpAmt > 0) {
@@ -1070,9 +1380,942 @@ function handleCompleteJourney(
   };
 }
 
-/** Handles all exploration beat actions: pace, roles, voting/travel, node interactions, and journey completion. */
+function resolveSkirmishTargetEnemy(
+  skirmish: ExplorationSkirmishState,
+  targetEnemyId?: string,
+): ExplorationSkirmishEnemy | undefined {
+  return (
+    (targetEnemyId ? skirmish.enemies.find((e) => e.id === targetEnemyId && Number(e.hp || 0) > 0) : undefined) ||
+    skirmish.enemies.find((e) => Number(e.hp || 0) > 0)
+  );
+}
+
+function executeSkirmishAttack(
+  ctx: ActionRequestContext,
+  skirmish: ExplorationSkirmishState,
+  ch: Character,
+  choice: ExplorationSkirmishChoice,
+  logs: string[],
+): void {
+  const target = resolveSkirmishTargetEnemy(skirmish, choice.targetEnemyId);
+  if (!target) return;
+
+  const totals = getEquippedTotals(ch);
+  const { isRanged } = getWeaponAttackInfo(ch);
+  const pMods = computePassiveModifiers(ch);
+  const hitStatKey = isRanged && ch.stats?.PER !== undefined ? 'PER' : 'STR';
+  const statMod = computeStatModifier(Number(ch.stats?.[hitStatKey] ?? 10), ctx.state.mechanics, ch);
+  const hitBonus =
+    statMod + totals.attackBonus + pMods.bonusAttackHit + (isRanged ? pMods.bonusRangedHit : pMods.bonusMeleeHit);
+  const hitRoll = rollDiceServer({ count: 1, sides: 20, modifier: hitBonus });
+  const baseCrit = Math.max(2, Number(ctx.state.mechanics?.critThreshold || 20));
+  const critThreshold = pMods.critThreshold !== null ? Math.min(baseCrit, pMods.critThreshold) : baseCrit;
+  const isCrit = hitRoll.rolls[0] >= critThreshold;
+  const isFumble = hitRoll.rolls[0] === 1;
+
+  if (!isCrit && (isFumble || hitRoll.total < Number(target.ac || 10))) {
+    logs.push(`${ch.name} swung at ${target.name} and missed (${hitRoll.total} vs AC ${target.ac}).`);
+    return;
+  }
+
+  const dmgFormula = totals.mainWeapon?.damageDice || '1d6';
+  const dmgRoll = rollDiceServer({ formula: dmgFormula });
+  const passiveDmg =
+    pMods.bonusWeaponDamage +
+    (isRanged ? pMods.bonusRangedDamage : pMods.bonusMeleeDamage) +
+    (isCrit ? pMods.bonusCritDamage : 0);
+  const rawTotal = dmgRoll.total + passiveDmg;
+  const critMult = isCrit ? Math.max(Number(ctx.state.mechanics?.critMultiplier || 2), pMods.critMultiplier || 0) : 1;
+  const effDr = pMods.ignoreAllEnemyDr ? 0 : Math.max(0, Number(target.dr || 0) - pMods.ignoreEnemyDr);
+  let finalDmg = Math.max(1, Math.round(rawTotal * critMult) + statMod - effDr);
+  try {
+    const scope = buildCharacterVarScope(ch, ctx.state.mechanics, {
+      RAW_DMG: rawTotal,
+      STAT_MOD: statMod,
+      TARGET_DR: effDr,
+      TARGET_AC: Number(target.ac || 10),
+      CRIT_MULT: critMult,
+    });
+    finalDmg = Math.max(1, Math.round(evaluateFormula(ctx.state.mechanics.damageFormula, scope)));
+  } catch {
+    // Keep default calculated damage if custom formula cannot be evaluated
+  }
+
+  target.hp = Math.max(0, Number(target.hp || 0) - finalDmg);
+  logs.push(
+    `${ch.name} ${isCrit ? 'CRIT ' : 'hit '}${target.name} for ${finalDmg} damage (${target.hp}/${target.maxHp} HP)${target.hp === 0 ? ' [DEFEATED!]' : ''}.`,
+  );
+}
+
+function executeSkirmishSpell(
+  ctx: ActionRequestContext,
+  skirmish: ExplorationSkirmishState,
+  ch: Character,
+  choice: ExplorationSkirmishChoice,
+  livingParty: Character[],
+  defendingIds: Set<string>,
+  logs: string[],
+): void {
+  const rawSp =
+    (ch.spells || []).find((s) => s.id === choice.spellId) ||
+    (ctx.state.grimoire || []).find((g) => g.id === choice.spellId);
+  if (!rawSp) {
+    defendingIds.add(ch.id);
+    logs.push(`${ch.name}'s spell fizzled and they braced to defend.`);
+    return;
+  }
+
+  const sp = scaleSpellForLevel(rawSp, ch.level);
+  const pMods = computePassiveModifiers(ch);
+  const cost = pMods.zeroCostAllSpells
+    ? 0
+    : computeEffectiveSpellMpCost(Number(sp.mpCost || 0), pMods.spellMpDiscount, ctx.state.mechanics?.activeLaws);
+  if (Number(ch.mp || 0) < cost) {
+    defendingIds.add(ch.id);
+    logs.push(`${ch.name} lacked Mana for ${sp.name} and braced to defend.`);
+    return;
+  }
+
+  ch.mp = Math.max(0, Number(ch.mp || 0) - cost);
+  const intMod = computeStatModifier(Number(ch.stats?.INT ?? 10), ctx.state.mechanics, ch);
+  const hasDamageDice = Boolean(sp.damageDice && sp.damageDice.trim() !== '0');
+  let acted = false;
+
+  if (hasDamageDice) {
+    acted = true;
+    const isAoE = Boolean(sp.attackArea && sp.attackArea !== 'single');
+    if (isAoE) {
+      const dmgRoll = rollDiceServer({ formula: sp.damageDice });
+      const rawAoE = Math.max(1, Math.round((dmgRoll.total + intMod + pMods.bonusSpellPower) * 0.75));
+      const livingEnemies = skirmish.enemies.filter((e) => Number(e.hp || 0) > 0);
+      for (const enemy of livingEnemies) {
+        const effDr = pMods.ignoreAllEnemyDr ? 0 : Math.max(0, Number(enemy.dr || 0) - pMods.ignoreEnemyDr);
+        const finalDmg = Math.max(1, rawAoE - effDr);
+        enemy.hp = Math.max(0, Number(enemy.hp || 0) - finalDmg);
+      }
+      logs.push(`${ch.name} cast ${sp.name} (AoE 75%) across ${livingEnemies.length} foe(s) for ~${rawAoE} ${sp.element} damage.`);
+    } else {
+      const target = resolveSkirmishTargetEnemy(skirmish, choice.targetEnemyId);
+      if (target) {
+        const hitRoll = rollDiceServer({
+          count: 1,
+          sides: 20,
+          modifier: intMod + pMods.bonusAttackHit + pMods.bonusSpellHit,
+        });
+        const baseCrit = Math.max(2, Number(ctx.state.mechanics?.critThreshold || 20));
+        const critThreshold = pMods.critThreshold !== null ? Math.min(baseCrit, pMods.critThreshold) : baseCrit;
+        const isCrit = hitRoll.rolls[0] >= critThreshold;
+        const isFumble = hitRoll.rolls[0] === 1;
+        if (!isCrit && (isFumble || hitRoll.total < Number(target.ac || 10))) {
+          logs.push(`${ch.name} cast ${sp.name} at ${target.name} and missed (${hitRoll.total} vs AC ${target.ac}).`);
+        } else {
+          const dmgRoll = rollDiceServer({ formula: sp.damageDice });
+          const effDr = pMods.ignoreAllEnemyDr ? 0 : Math.max(0, Number(target.dr || 0) - pMods.ignoreEnemyDr);
+          const critMult = isCrit ? Math.max(Number(ctx.state.mechanics?.critMultiplier || 2), pMods.critMultiplier || 0) : 1;
+          const finalDmg = Math.max(1, Math.round((dmgRoll.total + pMods.bonusSpellPower) * critMult) + intMod - effDr);
+          target.hp = Math.max(0, Number(target.hp || 0) - finalDmg);
+          logs.push(
+            `${ch.name} cast ${sp.name} on ${target.name} for ${finalDmg} ${sp.element} damage (${target.hp}/${target.maxHp} HP)${target.hp === 0 ? ' [DEFEATED!]' : ''}.`,
+          );
+        }
+      }
+    }
+  }
+
+  if (sp.healFormula) {
+    acted = true;
+    const healRoll = rollDiceServer({ formula: sp.healFormula });
+    const healAmt = Math.max(1, healRoll.total);
+    if (sp.effectSpec?.target === 'all_allies') {
+      for (const ally of livingParty) {
+        ally.hp = Math.min(ally.maxHp, Number(ally.hp || 0) + healAmt);
+        syncCharacterDerived(ctx, ally.id);
+      }
+      logs.push(`${ch.name} cast ${sp.name}, healing the party for +${healAmt} HP.`);
+    } else {
+      const targetChar =
+        (choice.targetCharacterId ? ctx.state.characters?.[choice.targetCharacterId] : undefined) || ch;
+      if (Number(targetChar.hp || 0) > 0) {
+        targetChar.hp = Math.min(targetChar.maxHp, Number(targetChar.hp || 0) + healAmt);
+        syncCharacterDerived(ctx, targetChar.id);
+      }
+      logs.push(`${ch.name} cast ${sp.name} on ${targetChar.name} (+${healAmt} HP).`);
+    }
+  }
+
+  if (sp.effectSpec && sp.effectSpec.kind && UNIT_EFFECT_META[sp.effectSpec.kind] && sp.effectSpec.target !== 'enemy') {
+    acted = true;
+    if (sp.effectSpec.target === 'all_allies') {
+      for (const ally of livingParty) {
+        applyUnitEffect(ally, sp.effectSpec, sp.name, ch.id);
+        recalculateCharacterAcAndDr(ctx.state, ally);
+        syncCharacterDerived(ctx, ally.id);
+      }
+      logs.push(`${ch.name} blessed the party with ${sp.name}.`);
+    } else {
+      const targetChar =
+        (choice.targetCharacterId ? ctx.state.characters?.[choice.targetCharacterId] : undefined) || ch;
+      applyUnitEffect(targetChar, sp.effectSpec, sp.name, ch.id);
+      recalculateCharacterAcAndDr(ctx.state, targetChar);
+      syncCharacterDerived(ctx, targetChar.id);
+      logs.push(`${ch.name} buffed ${targetChar.name} with ${sp.name}.`);
+    }
+  }
+
+  if (!acted) {
+    defendingIds.add(ch.id);
+    logs.push(`${ch.name} channeled ${sp.name} defensively.`);
+  }
+  syncCharacterDerived(ctx, ch.id);
+}
+
+function applySkirmishEnemyStrike(
+  ctx: ActionRequestContext,
+  enemy: ExplorationSkirmishEnemy,
+  target: Character,
+  defendingIds: Set<string>,
+  isPartingStrike: boolean,
+  hasRearguard: boolean,
+  logs: string[],
+): void {
+  const atkRoll = rollDiceServer({ count: 1, sides: 20, modifier: Number(enemy.attackBonus || 0) });
+  const isCrit = atkRoll.rolls[0] === 20;
+  const isFumble = atkRoll.rolls[0] === 1;
+  if (!isCrit && (isFumble || atkRoll.total < Number(target.ac || 10))) {
+    logs.push(`${enemy.name} lunged at ${target.name} and missed (${atkRoll.total} vs AC ${target.ac}).`);
+    return;
+  }
+
+  const dmgRoll = rollDiceServer({ formula: enemy.damageDice || '1d6+2' });
+  const isDefending = defendingIds.has(target.id);
+  const rawDmg = isPartingStrike
+    ? Math.max(1, Math.ceil(dmgRoll.total * 0.6))
+    : isCrit
+      ? dmgRoll.total * 2
+      : dmgRoll.total;
+  const halveAfterDr = isPartingStrike ? hasRearguard || isDefending : isDefending;
+
+  if (isDefending) {
+    target.dr = Number(target.dr || 0) + 3;
+  }
+  const hitRes = applyIncomingDamageToCharacter(ctx, target, rawDmg, {
+    damageType: 'Physical',
+    isCrit,
+    halveAfterDr,
+  });
+  if (isDefending) {
+    recalculateCharacterAcAndDr(ctx.state, target);
+    syncCharacterDerived(ctx, target.id);
+  }
+  logs.push(
+    hitRes.evaded
+      ? `${target.name} evaded ${enemy.name}'s ${isPartingStrike ? 'parting ' : ''}strike!`
+      : `${enemy.name}'s ${isPartingStrike ? 'parting ' : ''}strike hit ${target.name} for ${hitRes.dmgTaken} dmg (HP: ${target.hp}/${target.maxHp}).`,
+  );
+}
+
+function handleSkirmishPartyDefeat(
+  ctx: ActionRequestContext,
+  beat: StoryBeat,
+  exp: ExplorationBeatState,
+  skirmish: ExplorationSkirmishState,
+  roundLogs: string[],
+): ActionResult {
+  const partyAll = getPartyAdventurers(ctx.state, true);
+  let totalGoldLost = 0;
+  for (const ch of partyAll) {
+    if (Number(ch.hp || 0) <= 0) ch.hp = 1;
+    ch.currency = ch.currency || { gold: 0, manaStones: 0 };
+    const curGold = Math.max(0, Number(ch.currency.gold || 0));
+    const toll = curGold > 0 ? Math.max(1, Math.floor(curGold * 0.1)) : 0;
+    ch.currency.gold = Math.max(0, curGold - toll);
+    totalGoldLost += toll;
+    recalculateCharacterAcAndDr(ctx.state, ch);
+    syncCharacterDerived(ctx, ch.id);
+    logPlayerHistory(
+      ctx.state,
+      ch.id,
+      'combat',
+      `Overwhelmed in skirmish "${skirmish.title}"; retreated at 1 HP (-${toll}G toll).`,
+    );
+  }
+
+  const originId = (exp.nodes || []).find((n) => n.kind === 'origin')?.id || exp.nodes?.[0]?.id || exp.currentNodeId;
+  exp.currentNodeId = exp.previousNodeId || originId;
+  const defeatedMsg = `Adventurers were overwhelmed in ${skirmish.title}, rallied at 1 HP back at the previous waypoint (-${totalGoldLost}G total toll).`;
+  const finalSkirmish: ExplorationSkirmishState = {
+    ...skirmish,
+    status: 'defeated',
+    partyChoices: {},
+    log: [...roundLogs, defeatedMsg, ...(skirmish.log || [])].slice(0, 40),
+  };
+  exp.activeSkirmish = null;
+  pushTravelLog(exp, defeatedMsg, 'warning');
+  pushSystemToast(ctx, {
+    title: 'SKIRMISH DEFEAT — RETREATED',
+    message: defeatedMsg,
+    category: 'warning',
+  });
+  recordChronicleEvent(ctx.state, {
+    floor: beat.floor,
+    beatId: beat.id,
+    beatTitle: beat.title,
+    category: 'combat',
+    actor: 'The Party',
+    target: skirmish.title,
+    summary: defeatedMsg,
+  });
+
+  commitState(ctx);
+  return {
+    ok: true,
+    skirmish: finalSkirmish,
+    goldLost: totalGoldLost,
+    ...formatExplorationPayload(beat, exp, ctx.role),
+  };
+}
+
+function resolveSkirmishRound(
+  ctx: ActionRequestContext,
+  beat: StoryBeat,
+  exp: ExplorationBeatState,
+): ActionResult {
+  const skirmish = exp.activeSkirmish;
+  if (!skirmish || skirmish.status !== 'active') {
+    return { status: 400, error: 'There is no active skirmish to resolve.' };
+  }
+
+  const floor = Math.max(1, Math.trunc(Number(beat.floor || 1)));
+  const livingParty = getLivingPartyAdventurers(ctx.state);
+  if (livingParty.length === 0) {
+    return handleSkirmishPartyDefeat(ctx, beat, exp, skirmish, ['No living Adventurers remained standing.']);
+  }
+
+  const roundLogs: string[] = [];
+  const hasRearguard = getLivingRoleHolders(ctx.state, exp, 'rearguard').length > 0;
+  const runVotes = livingParty.filter((ch) => skirmish.partyChoices?.[ch.id]?.action === 'run').length;
+
+  // Strict majority 'run' vote attempts escape before enemy counterattacks
+  if (runVotes > livingParty.length / 2) {
+    const avgAgiMod = Math.round(
+      livingParty.reduce(
+        (sum, ch) => sum + computeStatModifier(Number(ch.stats?.AGI ?? ch.stats?.DEX ?? 10), ctx.state.mechanics, ch),
+        0,
+      ) / livingParty.length,
+    );
+    const rearguardBonus = hasRearguard ? 2 : 0;
+    const dc = 10 + floor;
+    const fleeRoll = rollDiceServer({ count: 1, sides: 20, modifier: avgAgiMod + rearguardBonus });
+    if (fleeRoll.total >= dc) {
+      const originId =
+        (exp.nodes || []).find((n) => n.kind === 'origin')?.id || exp.nodes?.[0]?.id || exp.currentNodeId;
+      exp.currentNodeId = exp.previousNodeId || originId;
+      exp.threat = Math.min(100, Number(exp.threat || 0) + 10);
+      skirmish.status = 'fled';
+      skirmish.partyChoices = {};
+      const fleeMsg = `Party escaped ${skirmish.title} (${fleeRoll.total} vs DC ${dc}) back to previous waypoint (+10 Threat).`;
+      roundLogs.push(fleeMsg);
+      skirmish.log = [...roundLogs, ...(skirmish.log || [])].slice(0, 40);
+      pushTravelLog(exp, fleeMsg, 'warning');
+      pushSystemToast(ctx, {
+        title: 'ESCAPED SKIRMISH',
+        message: fleeMsg,
+        category: 'warning',
+      });
+      commitState(ctx);
+      return {
+        ok: true,
+        fled: true,
+        fleeRoll,
+        dc,
+        skirmish,
+        ...formatExplorationPayload(beat, exp, ctx.role),
+      };
+    }
+
+    roundLogs.push(
+      `Retreat failed (${fleeRoll.total} vs DC ${dc})! Surviving foes unleashed parting strikes!`,
+    );
+    const defendingOnFlee = new Set<string>();
+    for (const enemy of skirmish.enemies) {
+      if (Number(enemy.hp || 0) <= 0) continue;
+      const aliveTargets = getLivingPartyAdventurers(ctx.state);
+      if (aliveTargets.length === 0) break;
+      const target = aliveTargets[crypto.randomInt(0, aliveTargets.length)];
+      applySkirmishEnemyStrike(ctx, enemy, target, defendingOnFlee, true, hasRearguard, roundLogs);
+    }
+    if (getLivingPartyAdventurers(ctx.state).length === 0) {
+      return handleSkirmishPartyDefeat(ctx, beat, exp, skirmish, roundLogs);
+    }
+    skirmish.round = Number(skirmish.round || 1) + 1;
+    skirmish.partyChoices = {};
+    skirmish.log = [...roundLogs, ...(skirmish.log || [])].slice(0, 40);
+    pushTravelLog(exp, `Party failed to flee ${skirmish.title}; skirmish enters Round ${skirmish.round}.`, 'warning');
+    commitState(ctx);
+    return {
+      ok: true,
+      fled: false,
+      fleeRoll,
+      dc,
+      skirmish,
+      ...formatExplorationPayload(beat, exp, ctx.role),
+    };
+  }
+
+  // Standard Skirmish Round: Adventurer actions (AFK/unpicked default to 'defend')
+  const defendingIds = new Set<string>();
+  for (const ch of livingParty) {
+    const choice: ExplorationSkirmishChoice = skirmish.partyChoices?.[ch.id] || { action: 'defend' };
+    if (choice.action === 'attack') {
+      executeSkirmishAttack(ctx, skirmish, ch, choice, roundLogs);
+    } else if (choice.action === 'spell') {
+      executeSkirmishSpell(ctx, skirmish, ch, choice, livingParty, defendingIds, roundLogs);
+    } else {
+      defendingIds.add(ch.id);
+      roundLogs.push(`${ch.name} took a defensive stance (+3 DR, half damage this round).`);
+    }
+  }
+
+  // Check if all enemies are defeated
+  if (skirmish.enemies.every((e) => Number(e.hp || 0) <= 0)) {
+    const totalXp = skirmish.enemies.reduce((sum, e) => sum + Math.max(0, Number(e.xpValue || 0)), 0);
+    const totalGold = skirmish.enemies.reduce((sum, e) => sum + Math.max(0, Number(e.goldValue || 0)), 0);
+    const recipients = getLivingPartyAdventurers(ctx.state);
+    const rewardTargets = recipients.length > 0 ? recipients : livingParty;
+    const perCharXp = Math.max(1, Math.ceil(totalXp / Math.max(1, rewardTargets.length)));
+    const perCharGold = Math.max(1, Math.ceil(totalGold / Math.max(1, rewardTargets.length)));
+    for (const ch of rewardTargets) {
+      grantXpToCharacter(ctx.state, ch, perCharXp);
+      ch.currency = ch.currency || { gold: 0, manaStones: 0 };
+      const finalGold = applyGoldBonus(ch, perCharGold, false);
+      ch.currency.gold = Number(ch.currency.gold || 0) + finalGold;
+      syncCharacterDerived(ctx, ch.id);
+      logPlayerHistory(
+        ctx.state,
+        ch.id,
+        'combat',
+        `Skirmish victory (${skirmish.title}): +${perCharXp} XP, +${finalGold}G`,
+      );
+    }
+
+    exp.threat = Math.max(0, Number(exp.threat || 0) - 10);
+    const node = (exp.nodes || []).find((n) => n.id === skirmish.nodeId);
+    if (node) node.resolved = true;
+
+    const victoryMsg = `Skirmish victory at ${node?.title || skirmish.title}! Earned +${perCharXp} XP & +${perCharGold}G each (-10 Threat).`;
+    const finalSkirmish: ExplorationSkirmishState = {
+      ...skirmish,
+      status: 'victory',
+      partyChoices: {},
+      log: [...roundLogs, victoryMsg, ...(skirmish.log || [])].slice(0, 40),
+    };
+    exp.activeSkirmish = null;
+    pushTravelLog(exp, victoryMsg, 'loot');
+    pushSystemToast(ctx, {
+      title: 'SKIRMISH VICTORY!',
+      message: victoryMsg,
+      category: 'loot',
+    });
+    recordChronicleEvent(ctx.state, {
+      floor,
+      beatId: beat.id,
+      beatTitle: beat.title,
+      category: 'combat',
+      actor: 'The Party',
+      target: skirmish.title,
+      summary: victoryMsg,
+    });
+
+    commitState(ctx);
+    return {
+      ok: true,
+      skirmish: finalSkirmish,
+      xpAwarded: perCharXp,
+      goldAwarded: perCharGold,
+      ...(node ? { node: sanitizeNodeForRole(node, ctx.role) } : {}),
+      ...formatExplorationPayload(beat, exp, ctx.role),
+    };
+  }
+
+  // Surviving enemies counterattack 1 random living Adventurer each
+  for (const enemy of skirmish.enemies) {
+    if (Number(enemy.hp || 0) <= 0) continue;
+    const aliveTargets = getLivingPartyAdventurers(ctx.state);
+    if (aliveTargets.length === 0) break;
+    const target = aliveTargets[crypto.randomInt(0, aliveTargets.length)];
+    applySkirmishEnemyStrike(ctx, enemy, target, defendingIds, false, hasRearguard, roundLogs);
+  }
+
+  if (getLivingPartyAdventurers(ctx.state).length === 0) {
+    return handleSkirmishPartyDefeat(ctx, beat, exp, skirmish, roundLogs);
+  }
+
+  skirmish.round = Number(skirmish.round || 1) + 1;
+  skirmish.partyChoices = {};
+  skirmish.log = [...roundLogs, ...(skirmish.log || [])].slice(0, 40);
+  pushTravelLog(
+    exp,
+    `Skirmish Round ${skirmish.round - 1} resolved (${skirmish.enemies.filter((e) => e.hp > 0).length} hostiles left).`,
+    'combat',
+  );
+  commitState(ctx);
+  return {
+    ok: true,
+    skirmish,
+    ...formatExplorationPayload(beat, exp, ctx.role),
+  };
+}
+
+function handleSkirmishChoose(
+  ctx: ActionRequestContext,
+  beat: StoryBeat,
+  exp: ExplorationBeatState,
+  payload: Record<string, unknown>,
+): ActionResult {
+  const skirmish = exp.activeSkirmish;
+  if (!skirmish || skirmish.status !== 'active') {
+    return { status: 400, error: 'There is no active skirmish.' };
+  }
+  const { ch, error } = resolveActorCharacter(ctx, payload, 'act in this skirmish');
+  if (error || !ch) return error!;
+
+  const action = String(payload.action || '') as ExplorationSkirmishChoice['action'];
+  if (!['attack', 'spell', 'defend', 'run'].includes(action)) {
+    return { status: 400, error: 'Invalid skirmish action. Use "attack", "spell", "defend", or "run".' };
+  }
+
+  if (action === 'spell') {
+    const spellId = payload.spellId ? String(payload.spellId) : '';
+    const rawSp =
+      (ch.spells || []).find((s) => s.id === spellId) ||
+      (ctx.state.grimoire || []).find((g) => g.id === spellId);
+    if (!rawSp) return { status: 404, error: 'Selected spell not found.' };
+    const sp = scaleSpellForLevel(rawSp, ch.level);
+    const pMods = computePassiveModifiers(ch);
+    const cost = pMods.zeroCostAllSpells
+      ? 0
+      : computeEffectiveSpellMpCost(Number(sp.mpCost || 0), pMods.spellMpDiscount, ctx.state.mechanics?.activeLaws);
+    if (Number(ch.mp || 0) < cost) {
+      return { status: 400, error: `Not enough Mana for ${sp.name} (needs ${cost}).` };
+    }
+  }
+
+  skirmish.partyChoices = skirmish.partyChoices || {};
+  skirmish.partyChoices[ch.id] = {
+    action,
+    ...(payload.spellId ? { spellId: String(payload.spellId) } : {}),
+    ...(payload.targetEnemyId ? { targetEnemyId: String(payload.targetEnemyId) } : {}),
+    ...(payload.targetCharacterId ? { targetCharacterId: String(payload.targetCharacterId) } : {}),
+  };
+
+  const living = getLivingPartyAdventurers(ctx.state);
+  if (living.length > 0 && living.every((c) => Boolean(skirmish.partyChoices[c.id]))) {
+    return { ...resolveSkirmishRound(ctx, beat, exp), autoResolved: true };
+  }
+
+  commitState(ctx);
+  return {
+    ok: true,
+    autoResolved: false,
+    skirmish,
+    ...formatExplorationPayload(beat, exp, ctx.role),
+  };
+}
+
+function handleSkirmishResolveRound(
+  ctx: ActionRequestContext,
+  beat: StoryBeat,
+  exp: ExplorationBeatState,
+): ActionResult {
+  if (ctx.role !== 'dm') {
+    return { status: 403, error: 'Only the Dungeon Master can force-resolve a skirmish round.' };
+  }
+  return resolveSkirmishRound(ctx, beat, exp);
+}
+
+interface LinkedEnemySpawnInput {
+  spec: BeatEncounterSpec;
+  currentHp?: number;
+}
+
+function createLinkedCombatBeatFromExploration(
+  ctx: ActionRequestContext,
+  expBeat: StoryBeat,
+  exp: ExplorationBeatState,
+  node: ExplorationNode | undefined,
+  title: string,
+  enemyInputs: LinkedEnemySpawnInput[],
+  sourceLabel: string,
+): ActionResult {
+  const floor = Math.max(1, Math.trunc(Number(expBeat.floor || 1)));
+  const biome = exp.biome || expBeat.arena?.biome || 'forest';
+  const themed = generateThemedStoryBeat(floor, biome);
+  const combatArena = createDefaultBeatArena(20, 20, ctx.state.characters);
+  combatArena.biome = biome;
+  const occ = new Set(combatArena.tokens.map((t) => `${t.x},${t.y}`));
+  const genTerrain = generateArenaTerrainFromPrompt(`${title} ${themed.terrainPrompt}`, 20, 20, biome, occ);
+  combatArena.terrain = genTerrain.terrain;
+
+  const encounters: BeatEncounterSpec[] = enemyInputs.map((item) => ({
+    ...item.spec,
+    floor: item.spec.floor || floor,
+  }));
+
+  const combatBeatId = `beat-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`;
+  const combatBeat: StoryBeat = {
+    id: combatBeatId,
+    order: (ctx.state.storyBeats?.length || 0) + 1,
+    floor,
+    beatType: 'combat',
+    returnToBeatId: expBeat.id,
+    title: `${floor}F • ${title}`.slice(0, 80),
+    narration: `${sourceLabel} along "${expBeat.title}" — Adventurers engage on the tactical grid!`,
+    dmSecret: themed.dmSecret,
+    presented: true,
+    status: 'active',
+    xpReward: Math.max(80, themed.xpReward),
+    maxRounds: DEFAULT_COMBAT_MAX_ROUNDS,
+    aiDmEnabled: Boolean(expBeat.aiDmEnabled),
+    arena: combatArena,
+    encounters,
+    treasures: [],
+  };
+
+  const startX = Math.max(1, Math.floor(combatArena.cols / 2) - Math.floor(enemyInputs.length));
+  for (let idx = 0; idx < enemyInputs.length; idx++) {
+    const { spec, currentHp } = enemyInputs[idx];
+    const spawnRes = spawnMonsterAction({ ...ctx, role: 'dm' }, { ...spec, floor: spec.floor || floor });
+    const spawnedMon = spawnRes.monster as Monster | undefined;
+    if (!spawnedMon) continue;
+    const finalHp =
+      currentHp !== undefined
+        ? Math.max(1, Math.min(Number(spawnedMon.maxHp ?? spec.maxHp), Math.round(currentHp)))
+        : Number(spawnedMon.hp ?? spawnedMon.maxHp ?? spec.maxHp);
+    spawnedMon.hp = finalHp;
+    const mx =
+      spec.startX !== undefined && spec.startX !== '' && spec.startX !== null
+        ? Math.max(0, Math.min(combatArena.cols - 1, Math.trunc(Number(spec.startX)) - 1))
+        : Math.min(combatArena.cols - 1, startX + idx * 2);
+    const my =
+      spec.startY !== undefined && spec.startY !== '' && spec.startY !== null
+        ? Math.max(0, Math.min(combatArena.rows - 1, Math.trunc(Number(spec.startY)) - 1))
+        : 3;
+    combatArena.tokens.push({
+      id: spawnedMon.id,
+      name: spawnedMon.name,
+      type: 'monster',
+      x: mx,
+      y: my,
+      color: '#ef4444',
+      hp: finalHp,
+      maxHp: spawnedMon.maxHp,
+      hiddenFromPlayers: Boolean(spawnedMon.hiddenFromPlayers),
+      label: spawnedMon.name.split(/\s+/).map((w) => w[0]).join('').toUpperCase().slice(0, 2) || 'MN',
+      ...(spawnedMon.iconId ? { iconId: spawnedMon.iconId } : {}),
+    });
+    syncMonsterDerived(ctx, spawnedMon.id);
+  }
+
+  ctx.state.storyBeats = ctx.state.storyBeats || [];
+  ctx.state.storyBeats.push(combatBeat);
+  syncCombatToBeat(ctx.state, combatBeat.id, { forceRebuild: true });
+
+  // Apply Rearguard +3 initiative bonus to living party combatants when a Rearguard is stationed
+  const hasRearguard = getLivingRoleHolders(ctx.state, exp, 'rearguard').length > 0;
+  if (hasRearguard) {
+    for (const c of ctx.state.combat.combatants || []) {
+      if (c.type === 'player' && Number(c.hp || 0) > 0) {
+        c.initMod = Number(c.initMod || 0) + 3;
+        c.initiative = Number(c.initiative || 0) + 3;
+      }
+    }
+    ctx.state.combat.combatants.sort((a, b) => compareCombatantsByInitiative(ctx.state, a, b));
+    ctx.state.combat.turnIndex = 0;
+    saveCombatSnapshotToBeat(ctx.state, combatBeat.id);
+  }
+
+  if (node) node.linkedCombatBeatId = combatBeat.id;
+  expBeat.presented = false;
+  combatBeat.presented = true;
+  exp.activeSkirmish = null;
+  exp.pendingHighThreatAmbush = null;
+
+  pushTravelLog(exp, `${sourceLabel}: transitioned to Combat Beat "${combatBeat.title}".`, 'combat');
+  pushSystemToast(ctx, {
+    title: 'AMBUSH COMBAT LAUNCHED!',
+    message: `"${combatBeat.title}" is now active!${hasRearguard ? ' (Rearguard +3 Initiative!)' : ''}`,
+    category: 'combat',
+  });
+  recordChronicleEvent(ctx.state, {
+    floor,
+    beatId: combatBeat.id,
+    beatTitle: combatBeat.title,
+    category: 'combat',
+    actor: 'Dungeon Master',
+    summary: `Launched Combat Beat "${combatBeat.title}" from Exploration "${expBeat.title}".`,
+  });
+
+  commitState(ctx);
+  return {
+    ok: true,
+    combatBeat,
+    explorationBeat: expBeat,
+    ...formatExplorationPayload(expBeat, exp, ctx.role),
+  };
+}
+
+function handleSkirmishEscalate(
+  ctx: ActionRequestContext,
+  beat: StoryBeat,
+  exp: ExplorationBeatState,
+): ActionResult {
+  if (ctx.role !== 'dm') {
+    return { status: 403, error: 'Only the Dungeon Master can escalate a skirmish to a Combat Beat.' };
+  }
+  const skirmish = exp.activeSkirmish;
+  if (!skirmish || skirmish.status !== 'active') {
+    return { status: 400, error: 'There is no active skirmish to escalate.' };
+  }
+  const survivors = skirmish.enemies.filter((e) => Number(e.hp || 0) > 0);
+  if (survivors.length === 0) {
+    return { status: 400, error: 'No surviving skirmish enemies remain to escalate.' };
+  }
+
+  const floor = Math.max(1, Math.trunc(Number(beat.floor || 1)));
+  const node =
+    (exp.nodes || []).find((n) => n.id === skirmish.nodeId) ||
+    (exp.nodes || []).find((n) => n.id === exp.currentNodeId);
+  const enemyInputs: LinkedEnemySpawnInput[] = survivors.map((e) => ({
+    currentHp: Number(e.hp),
+    spec: {
+      name: e.name,
+      floor,
+      maxHp: Number(e.maxHp || e.hp),
+      ac: Number(e.ac || 12),
+      dr: Number(e.dr || 0),
+      attackFormula: `1d20${e.attackBonus >= 0 ? `+${e.attackBonus}` : e.attackBonus}`,
+      damageFormula: e.damageDice || '1d6+2',
+      ...(e.iconId ? { iconId: e.iconId } : {}),
+    },
+  }));
+
+  return createLinkedCombatBeatFromExploration(
+    ctx,
+    beat,
+    exp,
+    node,
+    skirmish.title,
+    enemyInputs,
+    'Skirmish escalated',
+  );
+}
+
+function handleLaunchAmbushBeat(
+  ctx: ActionRequestContext,
+  beat: StoryBeat,
+  exp: ExplorationBeatState,
+): ActionResult {
+  if (ctx.role !== 'dm') {
+    return { status: 403, error: 'Only the Dungeon Master can launch an ambush Combat Beat.' };
+  }
+  const pending = exp.pendingHighThreatAmbush;
+  if (!pending) {
+    return { status: 400, error: 'There is no pending high-threat ambush to launch.' };
+  }
+  const floor = Math.max(1, Math.trunc(Number(beat.floor || 1)));
+  const node =
+    (exp.nodes || []).find((n) => n.id === pending.nodeId) ||
+    (exp.nodes || []).find((n) => n.id === exp.currentNodeId);
+  const expanded = expandEncounterSpecs(pending.enemies?.length ? pending.enemies : drawRoadAmbushEnemies(ctx.state, floor));
+  const enemyInputs: LinkedEnemySpawnInput[] = expanded.map((spec) => {
+    const ext = spec as AmbushEncounterInput;
+    return {
+      spec,
+      ...(ext.hp !== undefined ? { currentHp: Number(ext.hp) } : {}),
+    };
+  });
+
+  return createLinkedCombatBeatFromExploration(
+    ctx,
+    beat,
+    exp,
+    node,
+    pending.title,
+    enemyInputs,
+    'High-threat ambush',
+  );
+}
+
+function handleDowngradeAmbush(
+  ctx: ActionRequestContext,
+  beat: StoryBeat,
+  exp: ExplorationBeatState,
+): ActionResult {
+  if (ctx.role !== 'dm') {
+    return { status: 403, error: 'Only the Dungeon Master can downgrade an ambush to a Skirmish.' };
+  }
+  const pending = exp.pendingHighThreatAmbush;
+  if (!pending) {
+    return { status: 400, error: 'There is no pending high-threat ambush to downgrade.' };
+  }
+  const floor = Math.max(1, Math.trunc(Number(beat.floor || 1)));
+  const specs = pending.enemies?.length ? pending.enemies : drawRoadAmbushEnemies(ctx.state, floor);
+  const intro = `DM downgraded "${pending.title}" into an inline trail Skirmish!`;
+  exp.activeSkirmish = buildSkirmishState(ctx.state, pending.nodeId, pending.title, specs, floor, intro);
+  exp.pendingHighThreatAmbush = null;
+  pushTravelLog(exp, intro, 'combat');
+  commitState(ctx);
+  return {
+    ok: true,
+    skirmish: exp.activeSkirmish,
+    ...formatExplorationPayload(beat, exp, ctx.role),
+  };
+}
+
+function handleDismissAmbush(
+  ctx: ActionRequestContext,
+  beat: StoryBeat,
+  exp: ExplorationBeatState,
+): ActionResult {
+  if (ctx.role !== 'dm') {
+    return { status: 403, error: 'Only the Dungeon Master can dismiss an ambush.' };
+  }
+  const pending = exp.pendingHighThreatAmbush;
+  if (!pending) {
+    return { status: 400, error: 'There is no pending high-threat ambush to dismiss.' };
+  }
+  const node = (exp.nodes || []).find((n) => n.id === pending.nodeId);
+  if (node) node.resolved = true;
+  exp.pendingHighThreatAmbush = null;
+  pushTravelLog(exp, `Dungeon Master cleared the ambush threat at ${node?.title || pending.title}.`, 'info');
+  commitState(ctx);
+  return {
+    ok: true,
+    ...(node ? { node: sanitizeNodeForRole(node, ctx.role) } : {}),
+    ...formatExplorationPayload(beat, exp, ctx.role),
+  };
+}
+
+function handleReturnToExploration(ctx: ActionRequestContext, payload: Record<string, unknown>): ActionResult {
+  const beats = ctx.state.storyBeats || [];
+  const rawBeatId = payload.beatId ? String(payload.beatId) : '';
+  const rawCombatId = payload.combatBeatId ? String(payload.combatBeatId) : '';
+
+  let combatBeat: StoryBeat | undefined = rawCombatId ? beats.find((b) => b.id === rawCombatId) : undefined;
+  let expBeat: StoryBeat | undefined;
+
+  if (!combatBeat && rawBeatId) {
+    const byId = beats.find((b) => b.id === rawBeatId);
+    if (byId?.returnToBeatId) {
+      combatBeat = byId;
+    } else if (byId?.beatType === 'exploration') {
+      expBeat = byId;
+    }
+  }
+
+  if (combatBeat && !expBeat && combatBeat.returnToBeatId) {
+    expBeat = beats.find((b) => b.id === combatBeat!.returnToBeatId);
+  }
+  if (!combatBeat && expBeat) {
+    combatBeat =
+      beats.find((b) => b.returnToBeatId === expBeat!.id && b.presented) ||
+      [...beats].reverse().find((b) => b.returnToBeatId === expBeat!.id);
+  }
+  if (!combatBeat && !expBeat) {
+    combatBeat =
+      beats.find((b) => Boolean(b.returnToBeatId) && b.presented) ||
+      [...beats].reverse().find((b) => Boolean(b.returnToBeatId));
+    if (combatBeat?.returnToBeatId) {
+      expBeat = beats.find((b) => b.id === combatBeat!.returnToBeatId);
+    }
+  }
+
+  if (!combatBeat || !expBeat || expBeat.beatType !== 'exploration' || !expBeat.exploration) {
+    return { status: 404, error: 'Linked combat or exploration beat not found.' };
+  }
+
+  if (ctx.role !== 'dm') {
+    if (!combatBeat.presented || (combatBeat.status !== 'resolved' && combatBeat.status !== 'failed')) {
+      return { status: 403, error: 'Only the DM can return to exploration before combat concludes.' };
+    }
+  }
+
+  combatBeat.presented = false;
+  expBeat.presented = true;
+  if (ctx.state.combat?.activeBeatId === combatBeat.id && (combatBeat.status === 'resolved' || combatBeat.status === 'failed')) {
+    ctx.state.combat.active = false;
+  }
+
+  pushTravelLog(expBeat.exploration, `Returned to exploration trail from "${combatBeat.title}".`, 'info');
+  commitState(ctx);
+  return {
+    ok: true,
+    ...(ctx.role === 'dm' ? { combatBeat } : { combatBeatId: combatBeat.id }),
+    ...formatExplorationPayload(expBeat, expBeat.exploration, ctx.role),
+  };
+}
+
+/** Syncs parent Exploration node resolution, ambush state, and Threat when a linked Combat Beat ends. */
+export function syncLinkedExplorationOnCombatEnd(
+  ctx: ActionRequestContext,
+  combatBeat: StoryBeat,
+  outcome: 'resolved' | 'failed',
+): void {
+  if (!combatBeat?.returnToBeatId) return;
+  const parentBeat = (ctx.state.storyBeats || []).find((b) => b.id === combatBeat.returnToBeatId);
+  if (!parentBeat || parentBeat.beatType !== 'exploration' || !parentBeat.exploration) return;
+
+  const exp = parentBeat.exploration;
+  const linkedNode =
+    (exp.nodes || []).find((n) => n.linkedCombatBeatId === combatBeat.id) ||
+    (exp.pendingHighThreatAmbush?.linkedCombatBeatId === combatBeat.id
+      ? (exp.nodes || []).find((n) => n.id === exp.pendingHighThreatAmbush?.nodeId)
+      : undefined) ||
+    (exp.nodes || []).find((n) => n.id === exp.currentNodeId);
+
+  exp.pendingHighThreatAmbush = null;
+  if (exp.activeSkirmish?.status === 'active') {
+    exp.activeSkirmish = null;
+  }
+
+  if (outcome === 'resolved') {
+    if (linkedNode) linkedNode.resolved = true;
+    exp.threat = Math.max(0, Number(exp.threat || 0) - 25);
+    pushTravelLog(
+      exp,
+      `Ambush "${combatBeat.title}" cleared! Waypoint resolved and Threat dropped to ${exp.threat}%.`,
+      'loot',
+    );
+    pushSystemToast(ctx, {
+      title: 'EXPLORATION AMBUSH CLEARED!',
+      message: `"${combatBeat.title}" resolved — Threat reduced by 25 to ${exp.threat}%!`,
+      category: 'loot',
+    });
+  } else {
+    if (linkedNode) linkedNode.resolved = false;
+    const originId = (exp.nodes || []).find((n) => n.kind === 'origin')?.id || exp.nodes?.[0]?.id || exp.currentNodeId;
+    exp.currentNodeId = exp.previousNodeId || originId;
+    exp.threat = Math.max(0, Number(exp.threat || 0) - 10);
+    pushTravelLog(
+      exp,
+      `Retreated from "${combatBeat.title}" back to previous waypoint (Threat lowered to ${exp.threat}%).`,
+      'warning',
+    );
+    pushSystemToast(ctx, {
+      title: 'AMBUSH RETREAT',
+      message: `Party fell back along "${parentBeat.title}" (Threat reduced by 10 to ${exp.threat}%).`,
+      category: 'warning',
+    });
+  }
+}
+
+/** Handles all exploration beat actions: pace, roles, voting/travel, skirmish, ambush handoffs, and completion. */
 export function explorationAction(ctx: ActionRequestContext, payload: Record<string, unknown>): ActionResult {
   const sub = String(payload.subAction || '');
+  if (sub === 'return_to_exploration') {
+    return handleReturnToExploration(ctx, payload);
+  }
+
   const { beat, exp, error: beatErr } = resolveExplorationBeat(ctx.state, payload.beatId, ctx.role);
   if (beatErr || !beat || !exp) return beatErr!;
 
@@ -1125,6 +2368,18 @@ export function explorationAction(ctx: ActionRequestContext, payload: Record<str
       return handleTalkNodeNpc(ctx, beat, exp, payload);
     case 'recruit_node_npc':
       return handleRecruitNodeNpc(ctx, beat, exp, payload);
+    case 'skirmish_choose':
+      return handleSkirmishChoose(ctx, beat, exp, payload);
+    case 'skirmish_resolve_round':
+      return handleSkirmishResolveRound(ctx, beat, exp);
+    case 'skirmish_escalate':
+      return handleSkirmishEscalate(ctx, beat, exp);
+    case 'launch_ambush_beat':
+      return handleLaunchAmbushBeat(ctx, beat, exp);
+    case 'downgrade_ambush':
+      return handleDowngradeAmbush(ctx, beat, exp);
+    case 'dismiss_ambush':
+      return handleDismissAmbush(ctx, beat, exp);
     case 'complete_journey':
       return handleCompleteJourney(ctx, beat, exp);
     default:

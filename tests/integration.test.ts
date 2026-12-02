@@ -34,6 +34,7 @@ import {
   xpToNextForLevel,
 } from '../shared';
 import { buildApp } from '../server/src/app';
+import { evaluateAmbushTier } from '../server/src/actions/explorationActions';
 import { rollDiceServer } from '../server/src/services/dice';
 import { parseDeityTextIntoEntries } from '../server/src/services/deities';
 import { recalculateCharacterAcAndDr } from '../server/src/services/gameHelpers';
@@ -4274,6 +4275,37 @@ async function runTests(): Promise<void> {
     assert.strictEqual(setForcedRes.status, 200);
     assert.strictEqual(setForcedRes.data.exploration.pace, 'forced');
 
+    const clearRandomRoadAmbush = async (beatId: string, nodeId?: string, restoreUnresolved = false) => {
+      const curState = await dm.get('/api/state');
+      const curBeat = (curState.data.storyBeats || []).find((b: any) => b.id === beatId);
+      const curExp = curBeat?.exploration;
+      if (!curExp) return;
+      if (curExp.pendingHighThreatAmbush) {
+        await dm.action('exploration_action', { subAction: 'dismiss_ambush', beatId });
+      } else if (curExp.activeSkirmish?.status === 'active') {
+        const escRes = await dm.action('exploration_action', { subAction: 'skirmish_escalate', beatId });
+        if (escRes.status === 200 && escRes.data.combatBeat?.id) {
+          await dm.action('story_action', {
+            subAction: 'set_status',
+            beatId: escRes.data.combatBeat.id,
+            status: 'resolved',
+          });
+          await dm.action('exploration_action', {
+            subAction: 'return_to_exploration',
+            beatId: escRes.data.combatBeat.id,
+          });
+        }
+      }
+      if (restoreUnresolved && nodeId) {
+        await dm.action('exploration_action', {
+          subAction: 'update_node',
+          beatId,
+          nodeId,
+          resolved: false,
+        });
+      }
+    };
+
     // DM travels to adjacent non-ambush node ('node-1' crossroads) with 0 player votes
     const dmMove1Res = await dm.action('exploration_action', {
       subAction: 'travel_to_node',
@@ -4282,6 +4314,7 @@ async function runTests(): Promise<void> {
     });
     assert.strictEqual(dmMove1Res.status, 200, 'DM must travel with 0 player votes (Review Focus #2)');
     assert.strictEqual(dmMove1Res.data.exploration.currentNodeId, 'node-1');
+    await clearRandomRoadAmbush(expBeat.id);
     const afterForcedState = await dm.get('/api/state');
     assert.strictEqual(
       afterForcedState.data.characters[heroCharId].hp,
@@ -4555,6 +4588,7 @@ async function runTests(): Promise<void> {
       beatId: exp2Beat.id,
       targetNodeId: hazardNode.id,
     });
+    await clearRandomRoadAmbush(exp2Beat.id, hazardNode.id, true);
     const hazardRes = await heroPlayer.action('exploration_action', {
       subAction: 'resolve_hazard',
       beatId: exp2Beat.id,
@@ -4664,11 +4698,988 @@ async function runTests(): Promise<void> {
       playerHiddenFallbackRes.status === 403 || playerHiddenFallbackRes.status === 404,
       `Player fallback lookup must ignore unpresented exploration beats (got ${playerHiddenFallbackRes.status})`,
     );
-
-    console.log('ALL 42 PRODUCTION TEST SUITES PASSED!');
   } finally {
     await app.close();
     fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+
+  // =========================================================================
+  // Task 4: Server Tiered Ambush Engine — Inline Skirmish & Linked Combat Beat
+  // (Isolated Fastify instance with clean party state & fresh rate-limit window)
+  // =========================================================================
+  {
+    const t4TempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tower-vtt-t4-'));
+    const { app: t4App } = await buildApp({
+      port: 0,
+      host: '127.0.0.1',
+      dataDir: t4TempDir,
+      stateFile: path.join(t4TempDir, 'state.json'),
+      backupDir: path.join(t4TempDir, 'backups'),
+      dmPasscode: 'dm123',
+      sessionSecret: 'integration-test-session-secret-32chars!',
+      isProduction: false,
+    });
+    await t4App.listen({ port: 0, host: '127.0.0.1' });
+    const t4Addr = t4App.server.address() as AddressInfo;
+    const t4BaseUrl = `http://127.0.0.1:${t4Addr.port}`;
+    const dm = new CookieClient(t4BaseUrl);
+    const firstPlayer = new CookieClient(t4BaseUrl);
+    const heroPlayer = new CookieClient(t4BaseUrl);
+
+    try {
+    const t4DmLogin = await dm.post('/api/auth/login', { identifier: 'admin', password: 'dm123' });
+    assert.strictEqual(t4DmLogin.status, 200);
+    await dm.action('dm_manage_invites', {
+      subAction: 'add',
+      email: 't4first@tower.gg',
+      characterId: '__new__',
+      characterName: 'Kael Vanguard',
+      race: 'Human',
+      className: 'Guardian',
+    });
+    await dm.action('dm_manage_invites', {
+      subAction: 'add',
+      email: 't4hero@test.gg',
+      characterId: '__new__',
+      characterName: 'Lyra Scout',
+      race: 'Elf',
+      className: 'Ranger',
+    });
+    const t4State0 = await dm.get('/api/state');
+    const firstCharId = t4State0.data.playerAccounts['t4first@tower.gg'].characterId;
+    const heroCharId = t4State0.data.playerAccounts['t4hero@test.gg'].characterId;
+    assert.ok(firstCharId && heroCharId);
+    const t4P1Login = await firstPlayer.post('/api/auth/login', {
+      identifier: 't4first@tower.gg',
+      password: 'firstpass123',
+    });
+    assert.strictEqual(t4P1Login.status, 200);
+    const t4P2Login = await heroPlayer.post('/api/auth/login', {
+      identifier: 't4hero@test.gg',
+      password: 'heropass123',
+    });
+    assert.strictEqual(t4P2Login.status, 200);
+    await dm.action('session_control', { action: 'start' });
+    const exp3DraftRes = await dm.action('story_action', {
+      subAction: 'manifest_beat_draft',
+      preset: 'exploration',
+      prompt: 'Cross the goblin-haunted ravine toward Dawn Keep',
+      floor: 2,
+      originLabel: 'Ravine Camp',
+      destinationLabel: 'Dawn Keep',
+      nodeCount: 7,
+      skipAi: true,
+    });
+    assert.strictEqual(exp3DraftRes.status, 200);
+    const exp3AddRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      beatType: 'exploration',
+      title: exp3DraftRes.data.draft.title,
+      narration: exp3DraftRes.data.draft.narration,
+      floor: 2,
+      xpReward: exp3DraftRes.data.draft.xpReward,
+      exploration: exp3DraftRes.data.draft.exploration,
+      presentNow: true,
+    });
+    assert.strictEqual(exp3AddRes.status, 200);
+    const exp3Beat = exp3AddRes.data.beat;
+
+    const preT4State = await dm.get('/api/state');
+    const preT4Hero = preT4State.data.characters[heroCharId];
+    const preT4First = preT4State.data.characters[firstCharId];
+    await dm.action('update_character', {
+      characterId: heroCharId,
+      updates: { hp: preT4Hero.maxHp, mp: preT4Hero.maxMp },
+    });
+    await dm.action('update_character', {
+      characterId: firstCharId,
+      updates: { hp: preT4First.maxHp, mp: preT4First.maxMp },
+    });
+    const partyMaxHpT4 = Number(preT4Hero.maxHp || 20) + Number(preT4First.maxHp || 20);
+
+    await dm.action('exploration_action', {
+      subAction: 'set_role',
+      beatId: exp3Beat.id,
+      characterId: heroCharId,
+      role: 'scout',
+    });
+    await dm.action('exploration_action', {
+      subAction: 'set_role',
+      beatId: exp3Beat.id,
+      characterId: firstCharId,
+      role: 'rearguard',
+    });
+
+    const exp3AmbushNode = exp3Beat.exploration.nodes.find((n: any) => n.kind === 'ambush');
+    const exp3LandmarkNode = exp3Beat.exploration.nodes.find((n: any) => n.kind === 'landmark');
+    const exp3CrossroadsNode = exp3Beat.exploration.nodes.find((n: any) => n.kind === 'crossroads');
+    const exp3OtherNodes = exp3Beat.exploration.nodes.filter(
+      (n: any) =>
+        n.id !== exp3AmbushNode?.id &&
+        n.id !== exp3LandmarkNode?.id &&
+        n.id !== exp3CrossroadsNode?.id &&
+        n.kind !== 'origin' &&
+        n.kind !== 'destination',
+    );
+    assert.ok(exp3AmbushNode && exp3LandmarkNode && exp3CrossroadsNode && exp3OtherNodes.length >= 2);
+
+    // 4.1 Low-Threat Skirmish, Lockout Guard, AFK DM Resolve & Majority Run (Review Focus #2 & #4)
+    const lowGobHp = Math.max(8, Math.floor(partyMaxHpT4 * 0.18));
+    await dm.action('exploration_action', {
+      subAction: 'update_node',
+      beatId: exp3Beat.id,
+      nodeId: exp3AmbushNode.id,
+      ambushTierOverride: 'auto',
+      encounterSpecs: [
+        {
+          name: 'Bog Goblin #1',
+          floor: 2,
+          maxHp: lowGobHp,
+          ac: 10,
+          dr: 0,
+          attackFormula: '1d20+3',
+          damageFormula: '1d4+1',
+        },
+        {
+          name: 'Bog Goblin #2',
+          floor: 2,
+          maxHp: lowGobHp,
+          ac: 10,
+          dr: 0,
+          attackFormula: '1d20+3',
+          damageFormula: '1d4+1',
+        },
+      ],
+    });
+
+    const skirmishEnterRes = await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp3Beat.id,
+      targetNodeId: exp3AmbushNode.id,
+    });
+    assert.strictEqual(skirmishEnterRes.status, 200);
+    assert.ok(
+      skirmishEnterRes.data.exploration.activeSkirmish,
+      'Low-threat ambush arrival must create activeSkirmish',
+    );
+    assert.strictEqual(skirmishEnterRes.data.exploration.activeSkirmish.status, 'active');
+    assert.strictEqual(skirmishEnterRes.data.exploration.activeSkirmish.enemies.length, 2);
+    assert.strictEqual(skirmishEnterRes.data.exploration.pendingHighThreatAmbush, null);
+
+    // Lockout guard during activeSkirmish
+    const voteLockedRes = await heroPlayer.action('exploration_action', {
+      subAction: 'vote_move',
+      beatId: exp3Beat.id,
+      characterId: heroCharId,
+      targetNodeId: exp3Beat.exploration.destinationNodeId,
+    });
+    assert.strictEqual(voteLockedRes.status, 400, 'vote_move must return 400 during activeSkirmish');
+
+    const dmTravelLockedRes = await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp3Beat.id,
+      targetNodeId: exp3Beat.exploration.destinationNodeId,
+    });
+    assert.strictEqual(dmTravelLockedRes.status, 400, 'travel_to_node must return 400 during activeSkirmish');
+
+    const skirmishEnemies = skirmishEnterRes.data.exploration.activeSkirmish.enemies;
+    const spoofChooseRes = await heroPlayer.action('exploration_action', {
+      subAction: 'skirmish_choose',
+      beatId: exp3Beat.id,
+      characterId: firstCharId,
+      action: 'defend',
+    });
+    assert.strictEqual(spoofChooseRes.status, 403, 'Player cannot choose skirmish action for another Adventurer');
+
+    const playerResolveBlockedRes = await heroPlayer.action('exploration_action', {
+      subAction: 'skirmish_resolve_round',
+      beatId: exp3Beat.id,
+    });
+    assert.strictEqual(playerResolveBlockedRes.status, 403, 'Only DM can force-resolve skirmish round');
+
+    // Hero chooses attack; First Player stays AFK; DM resolves round without stalling
+    const heroChooseRes = await heroPlayer.action('exploration_action', {
+      subAction: 'skirmish_choose',
+      beatId: exp3Beat.id,
+      characterId: heroCharId,
+      action: 'attack',
+      targetEnemyId: skirmishEnemies[0].id,
+    });
+    assert.strictEqual(heroChooseRes.status, 200, 'skirmish_choose must succeed');
+    assert.strictEqual(heroChooseRes.data.autoResolved, false, 'Single player choice must wait when partner is AFK');
+
+    const afkResolveRes = await dm.action('exploration_action', {
+      subAction: 'skirmish_resolve_round',
+      beatId: exp3Beat.id,
+    });
+    assert.strictEqual(afkResolveRes.status, 200, 'DM must resolve skirmish round with AFK player (Review Focus #2)');
+    assert.strictEqual(afkResolveRes.data.exploration.activeSkirmish.status, 'active');
+    assert.strictEqual(afkResolveRes.data.exploration.activeSkirmish.round, 2);
+
+    // Majority 'run' vote succeeding -> returns to previousNodeId and adds +10 Threat
+    const savedHeroAgi = Number(preT4Hero.stats?.AGI ?? 12);
+    const savedFirstAgi = Number(preT4First.stats?.AGI ?? 12);
+    const threatBeforeFlee = Number(afkResolveRes.data.exploration.threat);
+    const previousBeforeFlee = afkResolveRes.data.exploration.previousNodeId;
+    await dm.action('update_character', {
+      characterId: heroCharId,
+      updates: { stats: { ...preT4Hero.stats, AGI: 60 } },
+    });
+    await dm.action('update_character', {
+      characterId: firstCharId,
+      updates: { stats: { ...preT4First.stats, AGI: 60 } },
+    });
+
+    const runVote1 = await heroPlayer.action('exploration_action', {
+      subAction: 'skirmish_choose',
+      beatId: exp3Beat.id,
+      characterId: heroCharId,
+      action: 'run',
+    });
+    assert.strictEqual(runVote1.status, 200);
+    assert.strictEqual(runVote1.data.autoResolved, false);
+
+    const runVote2 = await firstPlayer.action('exploration_action', {
+      subAction: 'skirmish_choose',
+      beatId: exp3Beat.id,
+      characterId: firstCharId,
+      action: 'run',
+    });
+    assert.strictEqual(runVote2.status, 200);
+    assert.strictEqual(runVote2.data.autoResolved, true, 'Unanimous skirmish choices must auto-resolve the round');
+    assert.strictEqual(runVote2.data.skirmish.status, 'fled', 'Majority run vote with high AGI + Rearguard must flee');
+    assert.strictEqual(
+      runVote2.data.exploration.currentNodeId,
+      previousBeforeFlee,
+      'Successful flee must return currentNodeId to previousNodeId',
+    );
+    assert.strictEqual(
+      runVote2.data.exploration.threat,
+      Math.min(100, threatBeforeFlee + 10),
+      'Successful flee must add +10 Threat',
+    );
+
+    await dm.action('update_character', {
+      characterId: heroCharId,
+      updates: { stats: { ...preT4Hero.stats, AGI: savedHeroAgi } },
+    });
+    await dm.action('update_character', {
+      characterId: firstCharId,
+      updates: { stats: { ...preT4First.stats, AGI: savedFirstAgi } },
+    });
+
+    // 4.2 Skirmish Escalate with Damaged Enemy HP Carry-Over
+    const escalateEnemyMaxHp = Math.max(24, Math.floor(partyMaxHpT4 * 0.45));
+    await dm.action('exploration_action', {
+      subAction: 'update_node',
+      beatId: exp3Beat.id,
+      nodeId: exp3AmbushNode.id,
+      ambushTierOverride: 'skirmish',
+      resolved: false,
+      encounterSpecs: [
+        {
+          name: 'Cave Stalker',
+          floor: 2,
+          maxHp: escalateEnemyMaxHp,
+          ac: 2,
+          dr: 0,
+          attackFormula: '1d20+2',
+          damageFormula: '1d2',
+        },
+      ],
+    });
+    const reenterRes = await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp3Beat.id,
+      targetNodeId: exp3AmbushNode.id,
+    });
+    assert.strictEqual(reenterRes.status, 200);
+    assert.strictEqual(reenterRes.data.exploration.activeSkirmish?.status, 'active');
+
+    let damagedEnemy: any = null;
+    for (let roundTry = 0; roundTry < 6; roundTry++) {
+      const sState = await dm.get('/api/state');
+      const sHero = sState.data.characters[heroCharId];
+      if (Number(sHero.hp) < 12) {
+        await dm.action('update_character', { characterId: heroCharId, updates: { hp: sHero.maxHp } });
+      }
+      const curSkirmish = (sState.data.storyBeats || []).find((b: any) => b.id === exp3Beat.id)?.exploration
+        ?.activeSkirmish;
+      const targetEnemy = curSkirmish?.enemies?.[0];
+      if (!targetEnemy) break;
+      await heroPlayer.action('exploration_action', {
+        subAction: 'skirmish_choose',
+        beatId: exp3Beat.id,
+        characterId: heroCharId,
+        action: 'attack',
+        targetEnemyId: targetEnemy.id,
+      });
+      const rRes = await dm.action('exploration_action', {
+        subAction: 'skirmish_resolve_round',
+        beatId: exp3Beat.id,
+      });
+      assert.strictEqual(rRes.status, 200);
+      const afterEnemy = rRes.data.exploration.activeSkirmish?.enemies?.[0];
+      if (afterEnemy && afterEnemy.hp > 0 && afterEnemy.hp < afterEnemy.maxHp) {
+        damagedEnemy = afterEnemy;
+        break;
+      }
+    }
+    assert.ok(
+      damagedEnemy && damagedEnemy.hp > 0 && damagedEnemy.hp < damagedEnemy.maxHp,
+      'Enemy must take damage below maxHp before skirmish_escalate',
+    );
+
+    const escalateRes = await dm.action('exploration_action', {
+      subAction: 'skirmish_escalate',
+      beatId: exp3Beat.id,
+    });
+    assert.strictEqual(escalateRes.status, 200, 'skirmish_escalate must succeed');
+    const escCombatBeat = escalateRes.data.combatBeat;
+    assert.ok(escCombatBeat, 'skirmish_escalate must create a linked combatBeat');
+    assert.strictEqual(escCombatBeat.beatType, 'combat');
+    assert.strictEqual(escCombatBeat.returnToBeatId, exp3Beat.id);
+    assert.strictEqual(escCombatBeat.presented, true);
+
+    const afterEscState = await dm.get('/api/state');
+    const escParentBeat = afterEscState.data.storyBeats.find((b: any) => b.id === exp3Beat.id);
+    const escChildBeat = afterEscState.data.storyBeats.find((b: any) => b.id === escCombatBeat.id);
+    assert.strictEqual(escParentBeat.presented, false, 'skirmish_escalate must hide parent exploration beat');
+    assert.strictEqual(escParentBeat.exploration.activeSkirmish, null, 'skirmish_escalate must clear activeSkirmish');
+    assert.strictEqual(escChildBeat.presented, true);
+    const escNode = escParentBeat.exploration.nodes.find((n: any) => n.id === exp3AmbushNode.id);
+    assert.strictEqual(escNode.linkedCombatBeatId, escCombatBeat.id);
+    const escMonTok = escChildBeat.arena.tokens.find((t: any) => t.type === 'monster');
+    assert.ok(escMonTok, 'Escalated combat beat must spawn monster token');
+    const escMonster = afterEscState.data.monsters.find((m: any) => m.id === escMonTok.id);
+    assert.ok(escMonster, 'Escalated monster must exist in state.monsters');
+    assert.strictEqual(
+      escMonster.hp,
+      damagedEnemy.hp,
+      'skirmish_escalate must carry over current remaining HP to spawned monster',
+    );
+    assert.strictEqual(escMonster.maxHp, escalateEnemyMaxHp);
+
+    // Resolve escalated combat beat and return to exploration
+    await dm.action('story_action', {
+      subAction: 'set_status',
+      beatId: escCombatBeat.id,
+      status: 'resolved',
+    });
+    const returnEscRes = await dm.action('exploration_action', {
+      subAction: 'return_to_exploration',
+      beatId: escCombatBeat.id,
+    });
+    assert.strictEqual(returnEscRes.status, 200);
+
+    // 4.3 Skirmish Victory (all enemies <= 0 HP -> victory, XP/Gold, -10 Threat, node.resolved = true)
+    await dm.action('exploration_action', {
+      subAction: 'update_node',
+      beatId: exp3Beat.id,
+      nodeId: exp3CrossroadsNode.id,
+      kind: 'ambush',
+      ambushTierOverride: 'skirmish',
+      resolved: false,
+      encounterSpecs: [
+        {
+          name: 'Frail Imp',
+          floor: 2,
+          maxHp: 1,
+          ac: 1,
+          dr: 0,
+          attackFormula: '1d20+1',
+          damageFormula: '1d2',
+        },
+      ],
+    });
+    const enterVicSkirmishRes = await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp3Beat.id,
+      targetNodeId: exp3CrossroadsNode.id,
+    });
+    assert.strictEqual(enterVicSkirmishRes.status, 200);
+    assert.strictEqual(enterVicSkirmishRes.data.exploration.activeSkirmish?.status, 'active');
+
+    const preVicState = await dm.get('/api/state');
+    const preVicHeroXp = Number(preVicState.data.characters[heroCharId].xp || 0);
+    const preVicHeroGold = Number(preVicState.data.characters[heroCharId].currency?.gold || 0);
+    const preVicThreat = Number(enterVicSkirmishRes.data.exploration.threat);
+
+    let skirmishVictoryRes: any = null;
+    for (let vTry = 0; vTry < 5; vTry++) {
+      const sNow = await dm.get('/api/state');
+      const sSkirm = sNow.data.storyBeats.find((b: any) => b.id === exp3Beat.id)?.exploration?.activeSkirmish;
+      if (!sSkirm || sSkirm.status !== 'active') break;
+      await heroPlayer.action('exploration_action', {
+        subAction: 'skirmish_choose',
+        beatId: exp3Beat.id,
+        characterId: heroCharId,
+        action: 'attack',
+        targetEnemyId: sSkirm.enemies[0].id,
+      });
+      const vRes = await firstPlayer.action('exploration_action', {
+        subAction: 'skirmish_choose',
+        beatId: exp3Beat.id,
+        characterId: firstCharId,
+        action: 'attack',
+        targetEnemyId: sSkirm.enemies[0].id,
+      });
+      if (vRes.data.skirmish?.status === 'victory') {
+        skirmishVictoryRes = vRes;
+        break;
+      }
+    }
+    assert.ok(skirmishVictoryRes && skirmishVictoryRes.data.skirmish?.status === 'victory', 'Skirmish must end in victory');
+    assert.strictEqual(skirmishVictoryRes.data.node.resolved, true, 'Skirmish victory must set node.resolved = true');
+    assert.strictEqual(
+      skirmishVictoryRes.data.exploration.threat,
+      Math.max(0, preVicThreat - 10),
+      'Skirmish victory must lower Threat by 10',
+    );
+    const postVicState = await dm.get('/api/state');
+    assert.ok(Number(postVicState.data.characters[heroCharId].xp || 0) > preVicHeroXp, 'Skirmish victory must award XP');
+    assert.ok(
+      Number(postVicState.data.characters[heroCharId].currency?.gold || 0) > preVicHeroGold,
+      'Skirmish victory must award Gold',
+    );
+
+    // 4.4 High-Threat Ambush (Threat = 80), Lockout Guard, Launch Combat Beat, Rearguard +3 Init & -25 Threat (Review Focus #4 & #5)
+    const highThreatNode = exp3OtherNodes[0];
+    await dm.action('exploration_action', {
+      subAction: 'update_node',
+      beatId: exp3Beat.id,
+      nodeId: highThreatNode.id,
+      kind: 'ambush',
+      ambushTierOverride: 'auto',
+      resolved: false,
+      encounterSpecs: [
+        {
+          name: 'Shadow Stalker #1',
+          floor: 2,
+          maxHp: 12,
+          ac: 12,
+          dr: 0,
+          attackFormula: '1d20+4',
+          damageFormula: '1d6+2',
+        },
+      ],
+    });
+    const preHighState = await dm.get('/api/state');
+    const preHighExpBeat = preHighState.data.storyBeats.find((b: any) => b.id === exp3Beat.id);
+    await dm.action('story_action', {
+      subAction: 'update_beat',
+      beatId: exp3Beat.id,
+      exploration: { ...preHighExpBeat.exploration, threat: 80 },
+    });
+
+    const enterHighRes = await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp3Beat.id,
+      targetNodeId: highThreatNode.id,
+    });
+    assert.strictEqual(enterHighRes.status, 200);
+    assert.ok(
+      enterHighRes.data.exploration.pendingHighThreatAmbush,
+      'Entering ambush node at threat >= 75 must set pendingHighThreatAmbush',
+    );
+    assert.strictEqual(enterHighRes.data.exploration.pendingHighThreatAmbush.nodeId, highThreatNode.id);
+
+    // Player masking check for pendingHighThreatAmbush.enemies
+    const playerHighState = await heroPlayer.get('/api/state');
+    const playerHighBeat = playerHighState.data.storyBeats.find((b: any) => b.id === exp3Beat.id);
+    assert.deepStrictEqual(
+      playerHighBeat.exploration.pendingHighThreatAmbush.enemies,
+      [],
+      'Player view must mask pendingHighThreatAmbush enemy details',
+    );
+
+    // Review Focus #4: Lockout guard blocks vote_move, travel_to_node, and node interactions with 400
+    const lockedVoteRes = await heroPlayer.action('exploration_action', {
+      subAction: 'vote_move',
+      beatId: exp3Beat.id,
+      characterId: heroCharId,
+      targetNodeId: exp3Beat.exploration.destinationNodeId,
+    });
+    assert.strictEqual(lockedVoteRes.status, 400, 'vote_move must return 400 during pendingHighThreatAmbush');
+
+    const lockedInspectRes = await heroPlayer.action('exploration_action', {
+      subAction: 'inspect_landmark',
+      beatId: exp3Beat.id,
+      nodeId: exp3LandmarkNode.id,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(
+      lockedInspectRes.status,
+      400,
+      'inspect_landmark must return 400 during pendingHighThreatAmbush (Review Focus #4)',
+    );
+
+    const lockedDmInspectRes = await dm.action('exploration_action', {
+      subAction: 'inspect_landmark',
+      beatId: exp3Beat.id,
+      nodeId: exp3LandmarkNode.id,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(lockedDmInspectRes.status, 400, 'DM inspect_landmark must also return 400 during lockout');
+
+    const preLaunchState = await dm.get('/api/state');
+    const firstCharLive = preLaunchState.data.characters[firstCharId];
+    const baseRearguardInitMod =
+      computeStatModifier(
+        Number(firstCharLive.stats?.AGI ?? firstCharLive.stats?.DEX ?? 10),
+        preLaunchState.data.mechanics,
+        firstCharLive,
+      ) + computePassiveModifiers(firstCharLive).bonusInitiative;
+    const threatBeforeLaunch = Number(
+      preLaunchState.data.storyBeats.find((b: any) => b.id === exp3Beat.id).exploration.threat,
+    );
+
+    const launchRes = await dm.action('exploration_action', {
+      subAction: 'launch_ambush_beat',
+      beatId: exp3Beat.id,
+    });
+    assert.strictEqual(launchRes.status, 200, 'launch_ambush_beat must succeed');
+    const launchedCombatBeat = launchRes.data.combatBeat;
+    assert.ok(launchedCombatBeat, 'launch_ambush_beat must return created combatBeat');
+    assert.strictEqual(launchedCombatBeat.returnToBeatId, exp3Beat.id);
+    assert.strictEqual(launchedCombatBeat.presented, true);
+    assert.ok((launchedCombatBeat.arena?.terrain || []).length > 0, 'Launched combat beat must have biome terrain');
+    assert.ok(
+      (launchedCombatBeat.arena?.tokens || []).some((t: any) => t.type === 'monster'),
+      'Launched combat beat must pre-spawn monsters',
+    );
+
+    const duringCombatState = await dm.get('/api/state');
+    const parentDuringCombat = duringCombatState.data.storyBeats.find((b: any) => b.id === exp3Beat.id);
+    assert.strictEqual(parentDuringCombat.presented, false, 'launch_ambush_beat must flip parent presented = false');
+    assert.strictEqual(parentDuringCombat.exploration.pendingHighThreatAmbush, null);
+    const linkedNodeAfterLaunch = parentDuringCombat.exploration.nodes.find((n: any) => n.id === highThreatNode.id);
+    assert.strictEqual(linkedNodeAfterLaunch.linkedCombatBeatId, launchedCombatBeat.id);
+
+    const rearguardCombatant = (duringCombatState.data.combat?.combatants || []).find(
+      (c: any) => c.id === firstCharId,
+    );
+    assert.ok(rearguardCombatant, 'Rearguard must be in combat turn order');
+    assert.strictEqual(
+      rearguardCombatant.initMod,
+      baseRearguardInitMod + 3,
+      'Rearguard must receive +3 initiative bonus on ambush launch',
+    );
+
+    // Review Focus #5: Resolve Combat Beat via set_status 'resolved' -> node.resolved = true & threat -25
+    const resolveCombatRes = await dm.action('story_action', {
+      subAction: 'set_status',
+      beatId: launchedCombatBeat.id,
+      status: 'resolved',
+    });
+    assert.strictEqual(resolveCombatRes.status, 200);
+
+    const afterResolveState = await dm.get('/api/state');
+    const parentAfterResolve = afterResolveState.data.storyBeats.find((b: any) => b.id === exp3Beat.id);
+    const resolvedHighNode = parentAfterResolve.exploration.nodes.find((n: any) => n.id === highThreatNode.id);
+    assert.strictEqual(resolvedHighNode.resolved, true, 'Resolving linked combat beat must mark parent node resolved');
+    assert.strictEqual(
+      parentAfterResolve.exploration.threat,
+      Math.max(0, threatBeforeLaunch - 25),
+      'Resolving linked combat beat must lower Threat by 25 (Review Focus #5)',
+    );
+
+    const returnRes = await dm.action('exploration_action', {
+      subAction: 'return_to_exploration',
+      beatId: launchedCombatBeat.id,
+    });
+    assert.strictEqual(returnRes.status, 200, 'return_to_exploration must succeed');
+    const afterReturnState = await dm.get('/api/state');
+    assert.strictEqual(
+      afterReturnState.data.storyBeats.find((b: any) => b.id === launchedCombatBeat.id).presented,
+      false,
+      'return_to_exploration must set combatBeat.presented = false',
+    );
+    assert.strictEqual(
+      afterReturnState.data.storyBeats.find((b: any) => b.id === exp3Beat.id).presented,
+      true,
+      'return_to_exploration must set parent explorationBeat.presented = true',
+    );
+
+    // 4.5 combatVictory.ts auto-sync hook, downgrade_ambush, dismiss_ambush, failed outcome, & 100% road ambush
+    const victoryNode = exp3OtherNodes[1];
+    await dm.action('exploration_action', {
+      subAction: 'update_node',
+      beatId: exp3Beat.id,
+      nodeId: victoryNode.id,
+      kind: 'ambush',
+      ambushTierOverride: 'combat_beat',
+      resolved: false,
+      encounterSpecs: [
+        {
+          name: 'Glass Imp',
+          floor: 2,
+          maxHp: 4,
+          ac: 10,
+          dr: 0,
+          attackFormula: '1d20+2',
+          damageFormula: '1d4',
+        },
+      ],
+    });
+    const preAutoState = await dm.get('/api/state');
+    const preAutoExp = preAutoState.data.storyBeats.find((b: any) => b.id === exp3Beat.id).exploration;
+    await dm.action('story_action', {
+      subAction: 'update_beat',
+      beatId: exp3Beat.id,
+      exploration: { ...preAutoExp, threat: 50 },
+    });
+    await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp3Beat.id,
+      targetNodeId: victoryNode.id,
+    });
+    const autoLaunchRes = await dm.action('exploration_action', {
+      subAction: 'launch_ambush_beat',
+      beatId: exp3Beat.id,
+    });
+    assert.strictEqual(autoLaunchRes.status, 200);
+    const autoCombatBeat = autoLaunchRes.data.combatBeat;
+    const preKillState = await dm.get('/api/state');
+    const threatBeforeAutoKill = Number(
+      preKillState.data.storyBeats.find((b: any) => b.id === exp3Beat.id).exploration.threat,
+    );
+    const autoMonToks = autoCombatBeat.arena.tokens.filter((t: any) => t.type === 'monster');
+    assert.ok(autoMonToks.length >= 1);
+    for (const mTok of autoMonToks) {
+      await dm.action('inflict_damage', {
+        monsterId: mTok.id,
+        attackerId: heroCharId,
+        beatId: autoCombatBeat.id,
+        rawDamage: 50,
+        damageType: 'Slashing',
+        ignoreFormula: true,
+      });
+    }
+    const postKillState = await dm.get('/api/state');
+    const postKillCombatBeat = postKillState.data.storyBeats.find((b: any) => b.id === autoCombatBeat.id);
+    const postKillParentBeat = postKillState.data.storyBeats.find((b: any) => b.id === exp3Beat.id);
+    assert.strictEqual(postKillCombatBeat.status, 'resolved', 'combatVictory must resolve launched combat beat');
+    assert.strictEqual(
+      postKillParentBeat.exploration.nodes.find((n: any) => n.id === victoryNode.id).resolved,
+      true,
+      'combatVictory must resolve linked exploration node',
+    );
+    assert.strictEqual(
+      postKillParentBeat.exploration.threat,
+      Math.max(0, threatBeforeAutoKill - 25),
+      'combatVictory must drop Threat by 25',
+    );
+    await dm.action('exploration_action', {
+      subAction: 'return_to_exploration',
+      beatId: autoCombatBeat.id,
+    });
+
+    // downgrade_ambush, failed combat outcome, & dismiss_ambush
+    await dm.action('exploration_action', {
+      subAction: 'update_node',
+      beatId: exp3Beat.id,
+      nodeId: exp3AmbushNode.id,
+      kind: 'ambush',
+      ambushTierOverride: 'combat_beat',
+      resolved: false,
+    });
+    const preFailSetupState = await dm.get('/api/state');
+    const preFailExp = preFailSetupState.data.storyBeats.find((b: any) => b.id === exp3Beat.id).exploration;
+    await dm.action('story_action', {
+      subAction: 'update_beat',
+      beatId: exp3Beat.id,
+      exploration: { ...preFailExp, threat: 100 },
+    });
+    // Reset crossroads to unresolved at threat=100 to verify 100% road ambush trigger
+    await dm.action('exploration_action', {
+      subAction: 'update_node',
+      beatId: exp3Beat.id,
+      nodeId: exp3CrossroadsNode.id,
+      kind: 'crossroads',
+      ambushTierOverride: 'auto',
+      resolved: false,
+      encounterSpecs: [],
+    });
+    const road100Res = await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp3Beat.id,
+      targetNodeId: exp3CrossroadsNode.id,
+    });
+    assert.strictEqual(road100Res.status, 200);
+    assert.ok(
+      road100Res.data.exploration.pendingHighThreatAmbush || road100Res.data.exploration.activeSkirmish,
+      'Threat >= 100 must guarantee 100% road ambush on unresolved crossroads',
+    );
+
+    const downgradeRes = await dm.action('exploration_action', {
+      subAction: 'downgrade_ambush',
+      beatId: exp3Beat.id,
+    });
+    assert.strictEqual(downgradeRes.status, 200, 'downgrade_ambush must convert pendingHighThreatAmbush to activeSkirmish');
+    assert.strictEqual(downgradeRes.data.exploration.pendingHighThreatAmbush, null);
+    assert.strictEqual(downgradeRes.data.exploration.activeSkirmish?.status, 'active');
+
+    const escFailRes = await dm.action('exploration_action', {
+      subAction: 'skirmish_escalate',
+      beatId: exp3Beat.id,
+    });
+    assert.strictEqual(escFailRes.status, 200);
+    const failCombatBeatId = escFailRes.data.combatBeat.id;
+    const preFailState = await dm.get('/api/state');
+    const preFailExpSnap = preFailState.data.storyBeats.find((b: any) => b.id === exp3Beat.id).exploration;
+    await dm.action('story_action', {
+      subAction: 'set_status',
+      beatId: failCombatBeatId,
+      status: 'failed',
+    });
+    const postFailState = await dm.get('/api/state');
+    const postFailExp = postFailState.data.storyBeats.find((b: any) => b.id === exp3Beat.id).exploration;
+    assert.strictEqual(
+      postFailExp.nodes.find((n: any) => n.id === exp3CrossroadsNode.id).resolved,
+      false,
+      'Failed linked combat beat must leave node unresolved',
+    );
+    assert.strictEqual(
+      postFailExp.currentNodeId,
+      preFailExpSnap.previousNodeId,
+      'Failed linked combat beat must return party to previousNodeId',
+    );
+    assert.strictEqual(
+      postFailExp.threat,
+      Math.max(0, Number(preFailExpSnap.threat) - 10),
+      'Failed linked combat beat must reduce Threat by 10',
+    );
+    await dm.action('exploration_action', {
+      subAction: 'return_to_exploration',
+      beatId: failCombatBeatId,
+    });
+
+    // dismiss_ambush check
+    await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp3Beat.id,
+      targetNodeId: exp3AmbushNode.id,
+    });
+    const dismissRes = await dm.action('exploration_action', {
+      subAction: 'dismiss_ambush',
+      beatId: exp3Beat.id,
+    });
+    assert.strictEqual(dismissRes.status, 200, 'dismiss_ambush must succeed');
+    assert.strictEqual(dismissRes.data.exploration.pendingHighThreatAmbush, null);
+    assert.strictEqual(dismissRes.data.node.resolved, true, 'dismiss_ambush must mark node resolved = true');
+
+    // 4.6 Skirmish Spell casting (MP deduction + heal) & Party Defeat (1 HP revive + -10% gold toll + retreat)
+    await dm.action('exploration_action', {
+      subAction: 'update_node',
+      beatId: exp3Beat.id,
+      nodeId: exp3AmbushNode.id,
+      kind: 'ambush',
+      ambushTierOverride: 'skirmish',
+      resolved: false,
+      encounterSpecs: [
+        {
+          name: 'Training Slime',
+          floor: 2,
+          maxHp: 40,
+          ac: 10,
+          dr: 0,
+          attackFormula: '1d20+2',
+          damageFormula: '1d2',
+        },
+      ],
+    });
+    const spellSetupState = await dm.get('/api/state');
+    const spellHero = spellSetupState.data.characters[heroCharId];
+    const spellFirst = spellSetupState.data.characters[firstCharId];
+    await dm.action('update_character', {
+      characterId: heroCharId,
+      updates: {
+        hp: Math.max(1, spellHero.maxHp - 6),
+        mp: spellHero.maxMp,
+      },
+    });
+    await dm.action('update_character', {
+      characterId: firstCharId,
+      updates: {
+        hp: spellFirst.maxHp,
+        mp: spellFirst.maxMp,
+      },
+    });
+    await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp3Beat.id,
+      targetNodeId: 'node-origin',
+    });
+    const enterSpellSkirmishRes = await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp3Beat.id,
+      targetNodeId: exp3AmbushNode.id,
+    });
+    assert.strictEqual(enterSpellSkirmishRes.status, 200);
+    assert.strictEqual(enterSpellSkirmishRes.data.exploration.activeSkirmish?.status, 'active');
+
+    const preSpellHeroMp = (await dm.get('/api/state')).data.characters[heroCharId].mp;
+    const spellChooseRes = await heroPlayer.action('exploration_action', {
+      subAction: 'skirmish_choose',
+      beatId: exp3Beat.id,
+      characterId: heroCharId,
+      action: 'spell',
+      spellId: 'sp-mending-light',
+      targetCharacterId: heroCharId,
+    });
+    assert.strictEqual(spellChooseRes.status, 200, 'skirmish_choose spell must succeed');
+    const spellResolveRes = await dm.action('exploration_action', {
+      subAction: 'skirmish_resolve_round',
+      beatId: exp3Beat.id,
+    });
+    assert.strictEqual(spellResolveRes.status, 200);
+    const postSpellState = await dm.get('/api/state');
+    assert.ok(
+      postSpellState.data.characters[heroCharId].mp < preSpellHeroMp,
+      'skirmish spell cast must deduct MP',
+    );
+    // Cleanly escalate & resolve the slime skirmish so we can set up the defeat test
+    const slimeEscRes = await dm.action('exploration_action', { subAction: 'skirmish_escalate', beatId: exp3Beat.id });
+    await dm.action('story_action', { subAction: 'set_status', beatId: slimeEscRes.data.combatBeat.id, status: 'resolved' });
+    await dm.action('exploration_action', { subAction: 'return_to_exploration', beatId: slimeEscRes.data.combatBeat.id });
+
+    // Trigger party defeat at 1 HP with overwhelming enemies
+    await dm.action('exploration_action', {
+      subAction: 'update_node',
+      beatId: exp3Beat.id,
+      nodeId: exp3AmbushNode.id,
+      kind: 'ambush',
+      ambushTierOverride: 'skirmish',
+      resolved: false,
+      encounterSpecs: [
+        { name: 'Dread Executioner #1', floor: 2, maxHp: 30, ac: 18, dr: 2, attackFormula: '1d20+30', damageFormula: '25' },
+        { name: 'Dread Executioner #2', floor: 2, maxHp: 30, ac: 18, dr: 2, attackFormula: '1d20+30', damageFormula: '25' },
+        { name: 'Dread Executioner #3', floor: 2, maxHp: 30, ac: 18, dr: 2, attackFormula: '1d20+30', damageFormula: '25' },
+        { name: 'Dread Executioner #4', floor: 2, maxHp: 30, ac: 18, dr: 2, attackFormula: '1d20+30', damageFormula: '25' },
+      ],
+    });
+    await dm.action('update_character', {
+      characterId: heroCharId,
+      updates: { hp: 1, currency: { gold: 100, manaStones: 0 } },
+    });
+    await dm.action('update_character', {
+      characterId: firstCharId,
+      updates: { hp: 1, currency: { gold: 100, manaStones: 0 } },
+    });
+    await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp3Beat.id,
+      targetNodeId: 'node-origin',
+    });
+    const enterDefeatSkirmishRes = await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp3Beat.id,
+      targetNodeId: exp3AmbushNode.id,
+    });
+    assert.strictEqual(enterDefeatSkirmishRes.status, 200);
+    assert.strictEqual(enterDefeatSkirmishRes.data.exploration.activeSkirmish?.status, 'active');
+
+    let defeatRes: any = null;
+    for (let dTry = 0; dTry < 5; dTry++) {
+      const dState = await dm.get('/api/state');
+      const dExp = dState.data.storyBeats.find((b: any) => b.id === exp3Beat.id)?.exploration;
+      if (!dExp?.activeSkirmish || dExp.activeSkirmish.status !== 'active') break;
+      const rRes = await dm.action('exploration_action', {
+        subAction: 'skirmish_resolve_round',
+        beatId: exp3Beat.id,
+      });
+      if (rRes.data.skirmish?.status === 'defeated') {
+        defeatRes = rRes;
+        break;
+      }
+    }
+    assert.ok(defeatRes && defeatRes.data.skirmish?.status === 'defeated', 'Overwhelmed party must trigger skirmish defeat');
+    assert.strictEqual(defeatRes.data.exploration.activeSkirmish, null, 'Skirmish defeat must clear activeSkirmish');
+    assert.strictEqual(
+      defeatRes.data.exploration.currentNodeId,
+      enterDefeatSkirmishRes.data.exploration.previousNodeId,
+      'Skirmish defeat must return party to previousNodeId',
+    );
+    const postDefeatState = await dm.get('/api/state');
+    assert.strictEqual(postDefeatState.data.characters[heroCharId].hp, 1, 'Skirmish defeat must revive party at 1 HP');
+    assert.strictEqual(postDefeatState.data.characters[firstCharId].hp, 1, 'Skirmish defeat must revive ally at 1 HP');
+    assert.strictEqual(postDefeatState.data.characters[heroCharId].currency.gold, 90, 'Skirmish defeat must apply -10% gold toll');
+    assert.strictEqual(postDefeatState.data.characters[firstCharId].currency.gold, 90, 'Skirmish defeat must apply -10% gold toll to ally');
+
+    // Unit assertions for evaluateAmbushTier
+    const unitState = getInitialState();
+    const unitChars = Object.values(unitState.characters || {});
+    if (unitChars.length === 0) {
+      unitState.characters.u1 = { id: 'u1', name: 'Ayla', maxHp: 40, hp: 40 } as any;
+    }
+    const unitPartyHp = Object.values(unitState.characters).reduce((s, c) => s + Number(c.maxHp || 0), 0);
+    const makeUnitBeat = (threat: number): any => ({
+      id: 'b-unit',
+      floor: 1,
+      beatType: 'exploration',
+      exploration: { threat },
+    });
+    assert.strictEqual(
+      evaluateAmbushTier(
+        unitState,
+        makeUnitBeat(10),
+        { id: 'n1', ambushTierOverride: 'combat_beat' } as any,
+        [{ name: 'Goblin', maxHp: 5, ac: 10, dr: 0, attackFormula: '1d20+2', damageFormula: '1d4' }],
+      ),
+      'combat_beat',
+    );
+    assert.strictEqual(
+      evaluateAmbushTier(
+        unitState,
+        makeUnitBeat(95),
+        { id: 'n1', ambushTierOverride: 'skirmish' } as any,
+        [{ name: 'Floor Boss', maxHp: 500, ac: 18, dr: 5, attackFormula: '1d20+9', damageFormula: '2d8', iconId: 'boss' }],
+      ),
+      'skirmish',
+    );
+    assert.strictEqual(
+      evaluateAmbushTier(
+        unitState,
+        makeUnitBeat(10),
+        { id: 'n1', ambushTierOverride: 'auto' } as any,
+        [{ name: 'Goblin Chief', tier: 'Mini-Boss', maxHp: 10, ac: 12, dr: 0, attackFormula: '1d20+4', damageFormula: '1d6' } as any],
+      ),
+      'combat_beat',
+    );
+    assert.strictEqual(
+      evaluateAmbushTier(
+        unitState,
+        makeUnitBeat(10),
+        { id: 'n1', ambushTierOverride: 'auto' } as any,
+        [{ name: 'Brute', maxHp: Math.ceil(unitPartyHp * 0.7), ac: 12, dr: 0, attackFormula: '1d20+4', damageFormula: '1d8' }],
+      ),
+      'combat_beat',
+    );
+    assert.strictEqual(
+      evaluateAmbushTier(
+        unitState,
+        makeUnitBeat(75),
+        { id: 'n1', ambushTierOverride: 'auto' } as any,
+        [{ name: 'Goblin', maxHp: 5, ac: 10, dr: 0, attackFormula: '1d20+2', damageFormula: '1d4' }],
+      ),
+      'combat_beat',
+    );
+    assert.strictEqual(
+      evaluateAmbushTier(
+        unitState,
+        makeUnitBeat(40),
+        { id: 'n1', ambushTierOverride: 'auto' } as any,
+        [{ name: 'Goblin', maxHp: 5, ac: 10, dr: 0, attackFormula: '1d20+2', damageFormula: '1d4' }],
+      ),
+      'skirmish',
+    );
+
+    console.log('ALL 42 PRODUCTION TEST SUITES PASSED!');
+    } finally {
+      await t4App.close();
+      fs.rmSync(t4TempDir, { recursive: true, force: true });
+    }
   }
 }
 

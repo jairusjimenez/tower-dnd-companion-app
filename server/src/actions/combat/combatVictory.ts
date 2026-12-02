@@ -25,6 +25,7 @@ import {
   removeMonsterTokensFromMaps,
   syncCharacterDerived,
 } from '../../services/gameHelpers';
+import { syncLinkedExplorationOnCombatEnd } from '../explorationActions';
 import { type ActionRequestContext } from '../types';
 
 export function checkAndTriggerBeatVictory(ctx: ActionRequestContext, beat: StoryBeat | null | undefined): boolean {
@@ -59,6 +60,7 @@ export function checkAndTriggerBeatVictory(ctx: ActionRequestContext, beat: Stor
     category: 'loot',
   });
   advanceSettlementConstructionOnBeatResolved(ctx, beat.title);
+  syncLinkedExplorationOnCombatEnd(ctx, beat, 'resolved');
   return true;
 }
 

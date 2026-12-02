@@ -83,7 +83,37 @@ import {
 import { createDefaultBeatArena, ensureBeatArena } from '../store/initialState';
 import { maskMonsterForRole } from '../store/filterState';
 import { spawnMonsterAction } from './combatActions';
+import { syncLinkedExplorationOnCombatEnd } from './explorationActions';
 import type { ActionRequestContext, ActionResult } from './types';
+
+function applyStoryBeatStatusTransition(ctx: ActionRequestContext, beat: StoryBeat, nextStatus: string): void {
+  if (!['upcoming', 'active', 'resolved', 'failed'].includes(nextStatus)) return;
+  const prevStatus = beat.status;
+  beat.status = nextStatus;
+  if (nextStatus === 'resolved') {
+    ctx.state.pendingReactions = [];
+    ctx.state.lastResolvedClash = null;
+    if (prevStatus !== 'resolved') {
+      advanceSettlementConstructionOnBeatResolved(ctx, beat.title);
+      syncLinkedExplorationOnCombatEnd(ctx, beat, 'resolved');
+    }
+    if (isCombatBeat(beat) && !beat.victorySummary) {
+      const log = beat.defeatedLog || [];
+      beat.victorySummary = {
+        timestamp: new Date().toISOString(),
+        roundsTaken: Math.max(1, Number(ctx.state.combat?.round || 1)),
+        monstersDefeated: log.length,
+        defeatedMonsterNames: log.map((d) => d.monsterName),
+        totalXpGained: log.reduce((acc, d) => acc + Number(d.xpGained || 0), 0),
+        totalGoldGained: log.reduce((acc, d) => acc + Number(d.goldGained || 0), 0),
+        totalManaStonesGained: log.reduce((acc, d) => acc + Number(d.manaStonesGained || 0), 0),
+        itemsLooted: log.flatMap((d) => d.items || []),
+      };
+    }
+  } else if (nextStatus === 'failed' && prevStatus !== 'failed') {
+    syncLinkedExplorationOnCombatEnd(ctx, beat, 'failed');
+  }
+}
 
 function createNpcArenaToken(n: Record<string, unknown>, idx: number, gridCols: number, gridRows: number): MapToken {
   const npcName = String(n.name || 'NPC').trim().slice(0, 50) || 'NPC';
@@ -1144,29 +1174,8 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
   } else if (sub === 'hide_beat') {
     beat.presented = false;
   } else if (sub === 'set_status') {
-    if (typeof payload.status === 'string' && ['upcoming', 'active', 'resolved', 'failed'].includes(payload.status)) {
-      const prevStatus = beat.status;
-      beat.status = payload.status;
-      if (payload.status === 'resolved') {
-        ctx.state.pendingReactions = [];
-        ctx.state.lastResolvedClash = null;
-        if (prevStatus !== 'resolved') {
-          advanceSettlementConstructionOnBeatResolved(ctx, beat.title);
-        }
-      }
-      if (payload.status === 'resolved' && isCombatBeat(beat) && !beat.victorySummary) {
-        const log = beat.defeatedLog || [];
-        beat.victorySummary = {
-          timestamp: new Date().toISOString(),
-          roundsTaken: Math.max(1, Number(ctx.state.combat?.round || 1)),
-          monstersDefeated: log.length,
-          defeatedMonsterNames: log.map((d) => d.monsterName),
-          totalXpGained: log.reduce((acc, d) => acc + Number(d.xpGained || 0), 0),
-          totalGoldGained: log.reduce((acc, d) => acc + Number(d.goldGained || 0), 0),
-          totalManaStonesGained: log.reduce((acc, d) => acc + Number(d.manaStonesGained || 0), 0),
-          itemsLooted: log.flatMap((d) => d.items || []),
-        };
-      }
+    if (typeof payload.status === 'string') {
+      applyStoryBeatStatusTransition(ctx, beat, payload.status);
     }
     if (payload.maxRounds !== undefined) {
       beat.maxRounds = clampCombatMaxRounds(payload.maxRounds);
@@ -2415,29 +2424,8 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       beat.presented = Boolean(payload.presented);
       if (beat.presented && beat.status === 'upcoming') beat.status = 'active';
     }
-    if (typeof payload.status === 'string' && ['upcoming', 'active', 'resolved', 'failed'].includes(payload.status)) {
-      const prevStatus = beat.status;
-      beat.status = payload.status;
-      if (payload.status === 'resolved') {
-        ctx.state.pendingReactions = [];
-        ctx.state.lastResolvedClash = null;
-        if (prevStatus !== 'resolved') {
-          advanceSettlementConstructionOnBeatResolved(ctx, beat.title);
-        }
-      }
-      if (payload.status === 'resolved' && isCombatBeat(beat) && !beat.victorySummary) {
-        const log = beat.defeatedLog || [];
-        beat.victorySummary = {
-          timestamp: new Date().toISOString(),
-          roundsTaken: Math.max(1, Number(ctx.state.combat?.round || 1)),
-          monstersDefeated: log.length,
-          defeatedMonsterNames: log.map((d) => d.monsterName),
-          totalXpGained: log.reduce((acc, d) => acc + Number(d.xpGained || 0), 0),
-          totalGoldGained: log.reduce((acc, d) => acc + Number(d.goldGained || 0), 0),
-          totalManaStonesGained: log.reduce((acc, d) => acc + Number(d.manaStonesGained || 0), 0),
-          itemsLooted: log.flatMap((d) => d.items || []),
-        };
-      }
+    if (typeof payload.status === 'string') {
+      applyStoryBeatStatusTransition(ctx, beat, payload.status);
     }
     if (payload.maxRounds !== undefined) {
       beat.maxRounds = clampCombatMaxRounds(payload.maxRounds);
