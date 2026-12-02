@@ -59,16 +59,24 @@ const MOCK_EMAILS = new Set(['mock.player@tower.gg', 'story.showcase@tower.gg'])
 function resolveExplorationBeat(
   state: GameState,
   beatIdRaw: unknown,
+  role: ActionRequestContext['role'],
 ): { beat?: StoryBeat; exp?: ExplorationBeatState; error?: ActionResult } {
   const beats = state.storyBeats || [];
   const beatId = beatIdRaw ? String(beatIdRaw) : '';
+  const isDm = role === 'dm';
   const beat = beatId
     ? beats.find((b) => b.id === beatId)
-    : beats.find((b) => b.beatType === 'exploration' && b.presented && b.status === 'active') ||
-      beats.find((b) => b.beatType === 'exploration' && b.status !== 'resolved') ||
-      beats.find((b) => b.beatType === 'exploration');
+    : isDm
+      ? beats.find((b) => b.beatType === 'exploration' && b.presented && b.status === 'active') ||
+        beats.find((b) => b.beatType === 'exploration' && b.status !== 'resolved') ||
+        beats.find((b) => b.beatType === 'exploration')
+      : beats.find((b) => b.beatType === 'exploration' && b.presented && b.status === 'active') ||
+        beats.find((b) => b.beatType === 'exploration' && b.presented && b.status !== 'resolved');
 
   if (!beat) return { error: { status: 404, error: 'Exploration story beat not found.' } };
+  if (!isDm && !beat.presented) {
+    return { error: { status: 403, error: 'This exploration beat has not been presented yet.' } };
+  }
   if (beat.beatType !== 'exploration' || !beat.exploration) {
     return { error: { status: 400, error: 'Story beat is not an exploration journey.' } };
   }
@@ -446,7 +454,7 @@ function handleUpdateNode(
   if (payload.dmNote !== undefined) {
     node.dmNote = payload.dmNote === null ? null : String(payload.dmNote).slice(0, 500);
   }
-  if (payload.checkDc !== undefined) {
+  if (payload.checkDc !== undefined && Number.isFinite(Number(payload.checkDc))) {
     node.checkDc = Math.max(1, Math.min(40, Math.trunc(Number(payload.checkDc))));
   }
   if (
@@ -1065,7 +1073,7 @@ function handleCompleteJourney(
 /** Handles all exploration beat actions: pace, roles, voting/travel, node interactions, and journey completion. */
 export function explorationAction(ctx: ActionRequestContext, payload: Record<string, unknown>): ActionResult {
   const sub = String(payload.subAction || '');
-  const { beat, exp, error: beatErr } = resolveExplorationBeat(ctx.state, payload.beatId);
+  const { beat, exp, error: beatErr } = resolveExplorationBeat(ctx.state, payload.beatId, ctx.role);
   if (beatErr || !beat || !exp) return beatErr!;
 
   if (sub === 'update_node') return handleUpdateNode(ctx, beat, exp, payload);

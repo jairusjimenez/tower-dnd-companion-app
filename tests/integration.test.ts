@@ -4622,6 +4622,49 @@ async function runTests(): Promise<void> {
     });
     assert.strictEqual(complete2Res.status, 200);
 
+    // 10. Security check: players cannot access or mutate unpresented exploration beats
+    const hiddenExpDraftRes = await dm.action('story_action', {
+      subAction: 'manifest_beat_draft',
+      preset: 'exploration',
+      prompt: 'Secret shadow path behind the sanctum',
+      floor: 2,
+      nodeCount: 5,
+      skipAi: true,
+    });
+    assert.strictEqual(hiddenExpDraftRes.status, 200);
+    const hiddenExpAddRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      beatType: 'exploration',
+      title: hiddenExpDraftRes.data.draft.title,
+      narration: hiddenExpDraftRes.data.draft.narration,
+      floor: 2,
+      xpReward: hiddenExpDraftRes.data.draft.xpReward,
+      exploration: hiddenExpDraftRes.data.draft.exploration,
+      presentNow: false,
+    });
+    assert.strictEqual(hiddenExpAddRes.status, 200);
+    const hiddenExpBeat = hiddenExpAddRes.data.beat;
+    assert.strictEqual(hiddenExpBeat.presented, false);
+
+    const playerHiddenWithIdRes = await heroPlayer.action('exploration_action', {
+      subAction: 'set_pace',
+      beatId: hiddenExpBeat.id,
+      pace: 'forced',
+    });
+    assert.ok(
+      playerHiddenWithIdRes.status === 403 || playerHiddenWithIdRes.status === 404,
+      `Player must be blocked from accessing unpresented exploration beat by beatId (got ${playerHiddenWithIdRes.status})`,
+    );
+
+    const playerHiddenFallbackRes = await heroPlayer.action('exploration_action', {
+      subAction: 'set_pace',
+      pace: 'forced',
+    });
+    assert.ok(
+      playerHiddenFallbackRes.status === 403 || playerHiddenFallbackRes.status === 404,
+      `Player fallback lookup must ignore unpresented exploration beats (got ${playerHiddenFallbackRes.status})`,
+    );
+
     console.log('ALL 42 PRODUCTION TEST SUITES PASSED!');
   } finally {
     await app.close();
