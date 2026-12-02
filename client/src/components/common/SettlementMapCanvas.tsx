@@ -104,15 +104,16 @@ export function SettlementMapCanvas({
       for (const [cid, anim] of Object.entries(animStateRef.current)) {
         const totalSegs = anim.path.length - 1;
         if (totalSegs <= 0) continue;
-        const elapsed = ts - anim.startedAt;
+        const elapsed = Math.max(0, ts - anim.startedAt);
         const totalMs = totalSegs * STEP_MS;
         if (elapsed < totalMs) {
           stillMoving = true;
           const exactIdx = elapsed / STEP_MS;
-          const idx = Math.min(totalSegs - 1, Math.floor(exactIdx));
+          const idx = Math.max(0, Math.min(totalSegs - 1, Math.floor(exactIdx)));
           const frac = exactIdx - idx;
           const a = anim.path[idx];
           const b = anim.path[idx + 1];
+          if (!a || !b) continue;
           const stepMotion = evaluateStepMotion(frac, idx, cellPx);
           motionPoses[cid] = {
             x: a.x + (b.x - a.x) * frac,

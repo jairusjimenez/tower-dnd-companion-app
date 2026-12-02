@@ -244,6 +244,9 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
     if (!isDm && ctx.state.session?.status !== 'active') {
       return { status: 403, error: 'Cannot cast spells while the session is paused/locked.' };
     }
+    if (!isDm && Number(authChar.hp ?? 0) <= 0) {
+      return { status: 400, error: 'You have fallen (0 HP) and cannot cast spells until healed.' };
+    }
     const rawSp = authChar.spells.find((s) => s.id === payload.spellId) || ctx.state.grimoire.find((g) => g.id === payload.spellId);
     if (!rawSp) return { status: 404, error: 'Spell not found.' };
     const sp = scaleSpellForLevel(rawSp, authChar.level);
@@ -409,7 +412,7 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
       const hRoll = rollDiceServer({ formula: castHealFormula });
       const healAmt = Math.max(1, hRoll.total);
       if (castEffectSpec?.target === 'all_allies') {
-        const allies = Object.values(ctx.state.characters).filter((c) => Number(c.hp || 0) > 0);
+        const allies = Object.values(ctx.state.characters);
         for (const ally of allies) {
           ally.hp = Math.min(ally.maxHp, ally.hp + healAmt);
           syncCharacterDerived(ctx, ally.id);
@@ -427,11 +430,13 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
         const allies = Object.values(ctx.state.characters).filter((c) => Number(c.hp || 0) > 0);
         for (const ally of allies) {
           applyUnitEffect(ally, castEffectSpec, sp.name, authChar.id);
+          recalculateCharacterAcAndDr(ctx.state, ally);
           syncCharacterDerived(ctx, ally.id);
         }
         effectNotes.push(`Party ${meta.label} (${castEffectSpec.duration}t)`);
       } else {
         applyUnitEffect(authChar, castEffectSpec, sp.name, authChar.id);
+        recalculateCharacterAcAndDr(ctx.state, authChar);
         effectNotes.push(`${meta.label} (${castEffectSpec.duration}t)`);
       }
     }
@@ -786,6 +791,7 @@ export async function deityAction(ctx: ActionRequestContext, payload: Record<str
       const ch = ctx.state.characters?.[targetId];
       if (!ch) return { status: 404, error: 'Target Adventurer not found.' };
       applyUnitEffect(ch, { kind: effectKind, potency: 3, duration: 2, target: 'enemy' }, curseLabel, deity.id);
+      recalculateCharacterAcAndDr(ctx.state, ch);
       syncCharacterDerived(ctx, ch.id);
       pushSystemToast(ctx, {
         title: `DIVINE WRATH: ${curseLabel.toUpperCase()}`,
@@ -985,22 +991,29 @@ export function inventoryAction(ctx: ActionRequestContext, payload: Record<strin
     const found = ch.inventory.find((i) => i.id === itemId);
     if (!found) return { status: 404, error: 'Item not found.' };
     const isDm = ctx.role === 'dm';
-    const activeCombatBeat = (ctx.state.storyBeats || []).find(
-      (b) =>
-        b.beatType !== 'narration' &&
-        b.status !== 'resolved' &&
-        b.status !== 'failed' &&
-        (b.arena?.tokens || []).some((t) => t.id === ch.id) &&
-        (b.arena?.tokens || []).some(
-          (t) => t.type === 'monster' && Number(ctx.state.monsters.find((m) => m.id === t.id)?.hp ?? 0) > 0,
-        ),
-    );
+    if (!isDm && Number(ch.hp ?? 0) <= 0) {
+      return { status: 400, error: 'You have fallen (0 HP) and cannot use items until healed.' };
+    }
+    const activeCombatBeatId = ctx.state.combat?.activeBeatId;
+    const activeCombatBeat = activeCombatBeatId
+      ? (ctx.state.storyBeats || []).find(
+          (b) =>
+            b.id === activeCombatBeatId &&
+            b.beatType !== 'narration' &&
+            b.status !== 'resolved' &&
+            b.status !== 'failed' &&
+            (b.arena?.tokens || []).some((t) => t.id === ch.id) &&
+            (b.arena?.tokens || []).some(
+              (t) => t.type === 'monster' && Number(ctx.state.monsters.find((m) => m.id === t.id)?.hp ?? 0) > 0,
+            ),
+        )
+      : undefined;
     const playerBeatTok = activeCombatBeat?.arena?.tokens?.find((t) => t.id === ch.id);
-    if (!isDm && activeCombatBeat && playerBeatTok) {
-      const combatants = ctx.state.combat?.combatants || [];
+    const combatants = ctx.state.combat?.combatants || [];
+    const isPlayerInCombatants = combatants.some((c) => c.id === ch.id);
+    if (!isDm && activeCombatBeat && playerBeatTok && isPlayerInCombatants) {
       const activeComb = combatants[ctx.state.combat?.turnIndex ?? 0];
-      const hasBeatCombatants = combatants.some((c) => (activeCombatBeat.arena?.tokens || []).some((t) => t.id === c.id));
-      if (hasBeatCombatants && activeComb && activeComb.id !== ch.id) {
+      if (activeComb && activeComb.id !== ch.id) {
         return {
           status: 400,
           error: `It is currently ${activeComb.name}'s turn! Wait for your turn to use a consumable.`,
@@ -1027,6 +1040,7 @@ export function inventoryAction(ctx: ActionRequestContext, payload: Record<strin
     }
     if (found.effectSpec) {
       applyUnitEffect(ch, found.effectSpec, found.name);
+      recalculateCharacterAcAndDr(ctx.state, ch);
     }
     found.qty -= 1;
     if (found.qty <= 0) ch.inventory = ch.inventory.filter((i) => i.id !== itemId);

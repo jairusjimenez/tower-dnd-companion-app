@@ -3751,7 +3751,276 @@ async function runTests(): Promise<void> {
     assert.strictEqual(sessUpdateRes.data.session.title, 'Updated Tower Session');
     assert.strictEqual(sessUpdateRes.data.session.pausedMessage, 'Back in 10 minutes!');
 
-    console.log('ALL 39 PRODUCTION TEST SUITES PASSED!');
+    console.log('Running Suite 40: Pass 1 Combat Integrity (Temp HP, 0-HP Guards/Revive, Turn-Order Stability & Skill Charges)...');
+    await dm.action('session_control', { action: 'start' });
+    // 1. Temp HP absorbs DM negative hpDelta first
+    await dm.action('update_character', { characterId: heroCharId, updates: { hp: 20, tempHp: 5 } });
+    await dm.action('update_character', { characterId: heroCharId, updates: { hpDelta: -3 } });
+    let s40 = await dm.get('/api/state');
+    assert.strictEqual(Number(s40.data.characters[heroCharId].tempHp), 2, 'Temp HP should absorb 3 of 5');
+    assert.strictEqual(Number(s40.data.characters[heroCharId].hp), 20, 'HP should remain 20 while Temp HP absorbs');
+    await dm.action('update_character', { characterId: heroCharId, updates: { hpDelta: -5 } });
+    s40 = await dm.get('/api/state');
+    assert.strictEqual(Number(s40.data.characters[heroCharId].tempHp), 0, 'Remaining 2 Temp HP absorbed');
+    assert.strictEqual(Number(s40.data.characters[heroCharId].hp), 17, 'Overflow 3 dmg subtracted from HP (20 -> 17)');
+
+    // 2. 0-HP guards block spell cast & consumable, and healing above 0 HP re-enters combat.combatants
+    const combat40Res = await dm.action('story_action', {
+      subAction: 'add_beat',
+      title: '1F • Pass 1 Integrity Arena',
+      beatType: 'combat',
+      floor: 1,
+      description: 'Arena for Pass 1 checks.',
+      monsters: [
+        { name: 'Orc Brute', hp: 30, maxHp: 30, ac: 12, dr: 0, attackFormula: '1d20+4', damageFormula: '1d8+2', rangeSpaces: 1, iconId: 'orc',
+          skills: [{ id: 'sk-cleave', name: 'Cleave', damageFormula: '2d6+2', attackBonus: 5, baseUsesPerCombat: 2, maxUsesPerCombat: 2, usesRemaining: 2, minFloor: 1 }] },
+        { name: 'Orc Shaman', hp: 20, maxHp: 20, ac: 11, dr: 0, attackFormula: '1d20+3', damageFormula: '1d6+2', rangeSpaces: 1, iconId: 'orc' },
+      ],
+    });
+    const beat40Id = combat40Res.data.beat.id;
+    await dm.action('story_action', { subAction: 'present_beat', beatId: beat40Id });
+    await dm.action('initiative_action', { subAction: 'roll_all', beatId: beat40Id });
+
+    // Drop hero to 0 HP -> removed from turn order & blocked from spell/item
+    await dm.action('update_character', { characterId: heroCharId, updates: { hp: 0 } });
+    s40 = await dm.get('/api/state');
+    assert.ok(!s40.data.combat.combatants.some((c: any) => c.id === heroCharId), '0-HP hero removed from turn order');
+
+    const deadCastRes = await heroPlayer.action('spell_action', {
+      characterId: heroCharId,
+      subAction: 'cast',
+      spellId: s40.data.grimoire[0]?.id,
+    });
+    assert.strictEqual(deadCastRes.status, 400, '0-HP player must be blocked from casting spells');
+
+    const potionItem = (s40.data.characters[heroCharId].inventory || []).find((i: any) => i.category === 'consumable');
+    if (potionItem) {
+      const deadPotRes = await heroPlayer.action('inventory_action', {
+        characterId: heroCharId,
+        subAction: 'use_consumable',
+        itemId: potionItem.id,
+      });
+      assert.strictEqual(deadPotRes.status, 400, '0-HP player must be blocked from using consumables');
+    }
+
+    // Heal hero above 0 HP -> automatically re-enters active combat.combatants
+    await dm.action('update_character', { characterId: heroCharId, updates: { hpDelta: 15 } });
+    s40 = await dm.get('/api/state');
+    assert.ok(s40.data.combat.combatants.some((c: any) => c.id === heroCharId), 'Healed hero must rejoin turn order');
+
+    // 3. Turn-order stability on set_initiative, reorder_combatant & remove earlier combatant
+    const combs40 = s40.data.combat.combatants;
+    if (combs40.length >= 3) {
+      // Advance to index 1 so index 0 is before active turn
+      await dm.action('initiative_action', { subAction: 'set_initiative', combatantId: combs40[0].id, initiative: 25, beatId: beat40Id });
+      await dm.action('initiative_action', { subAction: 'set_initiative', combatantId: combs40[1].id, initiative: 20, beatId: beat40Id });
+      await dm.action('initiative_action', { subAction: 'set_initiative', combatantId: combs40[2].id, initiative: 15, beatId: beat40Id });
+      // Set turn to index 1
+      await dm.action('initiative_action', { subAction: 'roll_all', beatId: beat40Id });
+      await dm.action('initiative_action', { subAction: 'next_turn', beatId: beat40Id });
+      const beforeRem = await dm.get('/api/state');
+      const activeBefore = beforeRem.data.combat.combatants[beforeRem.data.combat.turnIndex];
+      const firstMon = beforeRem.data.combat.combatants.find((c: any, idx: number) => idx === 0 && c.type === 'monster');
+      if (firstMon && activeBefore && firstMon.id !== activeBefore.id) {
+        await dm.action('update_monster', { monsterId: firstMon.id, remove: true });
+        const afterRem = await dm.get('/api/state');
+        const activeAfter = afterRem.data.combat.combatants[afterRem.data.combat.turnIndex];
+        assert.strictEqual(activeAfter?.id, activeBefore.id, 'Removing earlier combatant must preserve active combatant turn');
+      }
+    }
+
+    // 4. Out-of-range monster skill must NOT consume usesRemaining
+    s40 = await dm.get('/api/state');
+    const brute = s40.data.monsters.find((m: any) => m.name.includes('Orc Brute'));
+    const b40 = s40.data.storyBeats.find((b: any) => b.id === beat40Id);
+    if (brute && b40) {
+      const heroTok = b40.arena.tokens.find((t: any) => t.id === heroCharId);
+      const bruteTok = b40.arena.tokens.find((t: any) => t.id === brute.id);
+      if (heroTok && bruteTok) {
+        bruteTok.x = 0;
+        bruteTok.y = 0;
+        heroTok.x = 15;
+        heroTok.y = 15;
+        await dm.action('story_action', { subAction: 'move_token', beatId: beat40Id, tokenId: brute.id, x: 0, y: 0 });
+        await dm.action('story_action', { subAction: 'move_token', beatId: beat40Id, tokenId: heroCharId, x: 15, y: 15 });
+        const failSkillRes = await dm.action('monster_attack', {
+          monsterId: brute.id,
+          targetCharacterId: heroCharId,
+          skillId: 'sk-cleave',
+          forceAction: true,
+        });
+        assert.strictEqual(failSkillRes.status, 400);
+        const afterFailState = await dm.get('/api/state');
+        const bruteAfter = afterFailState.data.monsters.find((m: any) => m.id === brute.id);
+        assert.strictEqual(bruteAfter.skills[0].usesRemaining, 2, 'Failed out-of-range skill must not burn usesRemaining');
+      }
+    }
+
+    // =========================================================================
+    // SUITE 41: Pass 2 Effect-Synced AC/DR, Short/Long Rest, Inn Cleanup & Out-of-Combat Potions
+    // =========================================================================
+    console.log('Running Suite 41: Pass 2 Effect-Synced AC/DR, Rests & Potions...');
+
+    // 1. armor_break immediately updates ch.ac on server state; clear_all_effects restores base AC
+    const preEffState = await dm.get('/api/state');
+    const baseHeroAc = Number(preEffState.data.characters[heroCharId].ac);
+    const applyBreakRes = await dm.action('unit_effect_action', {
+      targetType: 'player',
+      targetId: heroCharId,
+      sourceName: 'Test Sundering',
+      effectSpec: { kind: 'armor_break', potency: 2, duration: 3, target: 'enemy' },
+    });
+    assert.strictEqual(applyBreakRes.status, 200);
+    const brokenState = await dm.get('/api/state');
+    assert.strictEqual(
+      brokenState.data.characters[heroCharId].ac,
+      Math.max(1, baseHeroAc - 2),
+      'armor_break must immediately reduce character AC on server state',
+    );
+    const clearAllRes = await dm.action('unit_effect_action', {
+      subAction: 'clear_all_effects',
+      targetType: 'player',
+      targetId: heroCharId,
+    });
+    assert.strictEqual(clearAllRes.status, 200);
+    const clearedState = await dm.get('/api/state');
+    assert.strictEqual(clearedState.data.characters[heroCharId].ac, baseHeroAc, 'clear_all_effects must restore base AC');
+    assert.strictEqual((clearedState.data.characters[heroCharId].activeEffects || []).length, 0);
+
+    // 2. Player rest_action is blocked (400) while combat is active
+    const combatShortRestRes = await heroPlayer.action('rest_action', {
+      subAction: 'short_rest',
+      characterId: heroCharId,
+    });
+    assert.strictEqual(combatShortRestRes.status, 400, 'Player Short Rest must be blocked during active combat');
+
+    // 3. Player not in active beat combatants can still use a consumable from Dashboard/Inventory
+    const allChars41 = Object.values(clearedState.data.characters) as any[];
+    const combatantIds41 = new Set((clearedState.data.combat?.combatants || []).map((c: any) => c.id));
+    const benchChar = allChars41.find((c) => !combatantIds41.has(c.id));
+    if (benchChar) {
+      await dm.action('inventory_action', {
+        subAction: 'add',
+        characterId: benchChar.id,
+        item: { name: 'Bench Tonic', qty: 1, category: 'consumable', healHp: 5 },
+      });
+      const benchState = await dm.get('/api/state');
+      const tonic = (benchState.data.characters[benchChar.id]?.inventory || []).find((i: any) => i.name === 'Bench Tonic');
+      if (tonic) {
+        const dmBenchPotRes = await dm.action('inventory_action', {
+          subAction: 'use_consumable',
+          characterId: benchChar.id,
+          itemId: tonic.id,
+        });
+        assert.strictEqual(dmBenchPotRes.status, 200);
+      }
+    }
+
+    // Resolve beat40Id so party is out of combat for rest_action & Sanctuary Inn tests
+    const setStatusRes = await dm.action('story_action', { subAction: 'set_status', beatId: beat40Id, status: 'resolved' });
+    assert.strictEqual(setStatusRes.status, 200);
+    // Ensure any lingering living monsters on other beats are cleared so party is out of combat
+    const preRestState = await dm.get('/api/state');
+    for (const m of preRestState.data.monsters || []) {
+      if (Number(m.hp ?? 0) > 0) {
+        await dm.action('update_monster', { monsterId: m.id, remove: true });
+      }
+    }
+
+    // 4. Short Rest: +50% HP/MP, strips debuffs (armor_break, poison), keeps buffs (shield)
+    await dm.action('update_character', {
+      characterId: heroCharId,
+      updates: { hp: 5, mp: 2, tempHp: 6 },
+    });
+    await dm.action('unit_effect_action', {
+      targetType: 'player',
+      targetId: heroCharId,
+      sourceName: 'Goblin Venom',
+      effectSpec: { kind: 'poison', potency: 2, duration: 2, target: 'enemy' },
+    });
+    await dm.action('unit_effect_action', {
+      targetType: 'player',
+      targetId: heroCharId,
+      sourceName: 'Armor Shatter',
+      effectSpec: { kind: 'armor_break', potency: 2, duration: 2, target: 'enemy' },
+    });
+    await dm.action('unit_effect_action', {
+      targetType: 'player',
+      targetId: heroCharId,
+      sourceName: 'Arcane Ward',
+      effectSpec: { kind: 'shield', potency: 2, duration: 2, target: 'self' },
+    });
+
+    const shortRestRes = await heroPlayer.action('rest_action', {
+      subAction: 'short_rest',
+      characterId: heroCharId,
+    });
+    assert.strictEqual(shortRestRes.status, 200);
+    const afterShortState = await dm.get('/api/state');
+    const heroAfterShort = afterShortState.data.characters[heroCharId];
+    assert.ok(heroAfterShort.hp > 5, 'Short rest must restore HP');
+    assert.ok(heroAfterShort.mp >= 2, 'Short rest must restore MP');
+    assert.ok(
+      !(heroAfterShort.activeEffects || []).some((e: any) => e.kind === 'poison' || e.kind === 'armor_break'),
+      'Short rest must clear debuffs',
+    );
+    assert.ok(
+      (heroAfterShort.activeEffects || []).some((e: any) => e.kind === 'shield'),
+      'Short rest must preserve positive buffs',
+    );
+    assert.strictEqual(heroAfterShort.ac, baseHeroAc + 2, 'Short rest must recalculate AC with remaining Shield buff');
+
+    // 5. Long Rest: 100% HP/MP, zeroes tempHp, clears ALL effects & conditions, restores base AC
+    await dm.action('update_character', {
+      characterId: heroCharId,
+      updates: { conditions: ['Exhausted'] },
+    });
+    const longRestRes = await heroPlayer.action('rest_action', {
+      subAction: 'long_rest',
+      characterId: heroCharId,
+    });
+    assert.strictEqual(longRestRes.status, 200);
+    const afterLongState = await dm.get('/api/state');
+    const heroAfterLong = afterLongState.data.characters[heroCharId];
+    assert.strictEqual(heroAfterLong.hp, heroAfterLong.maxHp, 'Long rest must restore full HP');
+    assert.strictEqual(heroAfterLong.mp, heroAfterLong.maxMp, 'Long rest must restore full MP');
+    assert.strictEqual(heroAfterLong.tempHp, 0, 'Long rest must clear Temp HP');
+    assert.strictEqual((heroAfterLong.activeEffects || []).length, 0, 'Long rest must clear all activeEffects');
+    assert.strictEqual((heroAfterLong.conditions || []).length, 0, 'Long rest must clear all conditions');
+    assert.strictEqual(heroAfterLong.ac, baseHeroAc, 'Long rest must restore base AC');
+
+    // 6. DM Party-wide Long Rest (characterId: 'all')
+    const dmPartyRestRes = await dm.action('rest_action', {
+      subAction: 'long_rest',
+      characterId: 'all',
+    });
+    assert.strictEqual(dmPartyRestRes.status, 200);
+    assert.ok(Array.isArray(dmPartyRestRes.data.restedIds) && dmPartyRestRes.data.restedIds.length >= 1);
+
+    // 7. Sanctuary Inn rest clears activeEffects and restores base AC
+    await dm.action('unit_effect_action', {
+      targetType: 'player',
+      targetId: heroCharId,
+      sourceName: 'Inn Test Curse',
+      effectSpec: { kind: 'armor_break', potency: 2, duration: 3, target: 'enemy' },
+    });
+    const stBeforeInn = await dm.get('/api/state');
+    const settlementWithInn = (stBeforeInn.data.settlements || []).find((s: any) =>
+      (s.buildings || []).some((b: any) => b.type === 'inn' && b.level >= 1),
+    );
+    if (settlementWithInn) {
+      const innRes = await heroPlayer.action('settlement_action', {
+        subAction: 'rest_at_inn',
+        settlementId: settlementWithInn.id,
+      });
+      assert.strictEqual(innRes.status, 200);
+      const stAfterInn = await dm.get('/api/state');
+      const heroAfterInn = stAfterInn.data.characters[heroCharId];
+      assert.strictEqual((heroAfterInn.activeEffects || []).length, 0, 'Sanctuary Inn must clear activeEffects');
+      assert.strictEqual(heroAfterInn.ac, baseHeroAc, 'Sanctuary Inn must restore base AC');
+    }
+
+    console.log('ALL 41 PRODUCTION TEST SUITES PASSED!');
   } finally {
     await app.close();
     fs.rmSync(tempDir, { recursive: true, force: true });

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { computeStatModifier, type RollLogEntry } from '@shared/index';
+import { computeStatModifier, formatActiveUnitEffect, type RollLogEntry } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 import { DiceTrayStage } from '../common/DiceTrayStage';
 import { SegmentedBar } from '../common/SegmentedBar';
@@ -68,6 +68,16 @@ export function DmPartyTab() {
         message: `Awarded +50 XP to all ${chars.length} Adventurer(s).`,
         category: 'info',
       });
+    } finally {
+      setMassBusy(false);
+    }
+  };
+
+  const handlePartyRest = async (kind: 'short_rest' | 'long_rest') => {
+    if (massBusy || chars.length === 0) return;
+    setMassBusy(true);
+    try {
+      await sendAction('rest_action', { subAction: kind, characterId: 'all' });
     } finally {
       setMassBusy(false);
     }
@@ -150,6 +160,24 @@ export function DmPartyTab() {
                 >
                   ✨ Party +50 XP
                 </button>
+                <button
+                  type="button"
+                  id="btn-dm-party-short-rest"
+                  className="btn btn-xs btn-outline"
+                  disabled={massBusy}
+                  onClick={() => void handlePartyRest('short_rest')}
+                >
+                  ☕ Party Short Rest
+                </button>
+                <button
+                  type="button"
+                  id="btn-dm-party-long-rest"
+                  className="btn btn-xs btn-gold"
+                  disabled={massBusy}
+                  onClick={() => void handlePartyRest('long_rest')}
+                >
+                  🏕️ Party Long Rest
+                </button>
               </div>
             )}
 
@@ -186,6 +214,7 @@ export function DmPartyTab() {
                           </div>
                         </div>
                         <div className="dm-adv-badges">
+                          {c.hp <= 0 && <span className="tag tag-crimson">💀 FALLEN</span>}
                           <span className="tag tag-cyan">AC {c.ac}</span>
                           <span className="tag tag-outline">DR {c.dr || 0}</span>
                           {(c.unspentStatPoints || 0) > 0 && (
@@ -200,6 +229,7 @@ export function DmPartyTab() {
                             <span>HP</span>
                             <strong>
                               {c.hp}/{c.maxHp}
+                              {(c.tempHp || 0) > 0 ? ` (+${c.tempHp} Temp)` : ''}
                             </strong>
                           </div>
                           <SegmentedBar
@@ -235,10 +265,42 @@ export function DmPartyTab() {
                         <span>🪙 {c.currency?.gold || 0}G</span>
                         <span>💎 {c.currency?.manaStones || 0} Stones</span>
                         <span>✨ Favor {c.favor || 0}</span>
-                        {activeEffCount > 0 && (
-                          <span className="tag tag-purple">{activeEffCount} Effect{activeEffCount > 1 ? 's' : ''}</span>
-                        )}
                       </div>
+
+                      {activeEffCount > 0 && (
+                        <div className="btn-row mt-xs" style={{ flexWrap: 'wrap', gap: '4px', alignItems: 'center' }}>
+                          {(c.activeEffects || []).slice(0, 3).map((eff) => (
+                            <span
+                              key={eff.id}
+                              className={`tag ${eff.category === 'buff' ? 'tag-green' : 'tag-crimson'}`}
+                              title={`${formatActiveUnitEffect(eff)} (${eff.sourceName || 'Effect'})`}
+                            >
+                              {formatActiveUnitEffect(eff)}
+                            </span>
+                          ))}
+                          {activeEffCount > 3 && (
+                            <span
+                              className="tag tag-outline"
+                              title={(c.activeEffects || []).slice(3).map((e) => formatActiveUnitEffect(e)).join(' • ')}
+                            >
+                              +{activeEffCount - 3} more
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-danger-outline"
+                            onClick={() =>
+                              sendAction('unit_effect_action', {
+                                subAction: 'clear_all_effects',
+                                targetType: 'player',
+                                targetId: c.id,
+                              })
+                            }
+                          >
+                            ✕ Clear Effects
+                          </button>
+                        </div>
+                      )}
 
                       <div className="dm-adv-actions">
                         <div className="dm-adv-primary-row">
@@ -287,6 +349,20 @@ export function DmPartyTab() {
                             onClick={() => sendAction('deity_action', { subAction: 'grant_favor', characterId: c.id, delta: 1 })}
                           >
                             +1 Favor
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-outline"
+                            onClick={() => sendAction('rest_action', { subAction: 'short_rest', characterId: c.id })}
+                          >
+                            ☕ Short
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-outline"
+                            onClick={() => sendAction('rest_action', { subAction: 'long_rest', characterId: c.id })}
+                          >
+                            🏕️ Long
                           </button>
                         </div>
                       </div>

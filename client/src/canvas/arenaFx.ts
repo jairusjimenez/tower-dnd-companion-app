@@ -339,10 +339,11 @@ export class ArenaFxManager {
       const eased = 1 - Math.pow(1 - t, 1.85);
       const segCount = Math.max(1, w.path.length - 1);
       const scaled = eased * segCount;
-      const idx = Math.min(segCount - 1, Math.floor(scaled));
+      const idx = Math.max(0, Math.min(segCount - 1, Math.floor(scaled)));
       const segT = scaled - idx;
       const a = w.path[idx];
       const b = w.path[idx + 1] || a;
+      if (!a || !b) continue;
       tokenPositions.set(w.tokenId, {
         x: a.x + (b.x - a.x) * segT,
         y: a.y + (b.y - a.y) * segT,

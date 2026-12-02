@@ -24,7 +24,7 @@ const WHISPER_PROMPTS = [
 ];
 
 export function DmRulesTab() {
-  const { state, sendAction, pushLocalToast } = useVtt();
+  const { state, sendAction, pushLocalToast, setUnsavedDraft } = useVtt();
   const mech = state?.mechanics;
 
   const [viewTab, setViewTab] = useState<RulesViewTab>('rules');
@@ -93,6 +93,12 @@ export function DmRulesTab() {
     setStatsList(mech.stats || []);
     setMilestones(mech.statMilestones || []);
   }, [dirty, mech, state?.version]);
+
+  useEffect(() => {
+    const hasDraft = dirty || Boolean(dName.trim() || dTitle.trim() || dBlessingName.trim() || gdocText.trim());
+    setUnsavedDraft('dm-rules', hasDraft);
+    return () => setUnsavedDraft('dm-rules', false);
+  }, [dirty, dName, dTitle, dBlessingName, gdocText, setUnsavedDraft]);
 
   const deities = state?.deities || [];
   const characters = Object.values(state?.characters || {});

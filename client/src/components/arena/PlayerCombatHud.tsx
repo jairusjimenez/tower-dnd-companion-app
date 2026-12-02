@@ -474,6 +474,15 @@ export function PlayerCombatHud({
                 {formatActiveUnitEffect(eff)}
               </span>
             ))}
+            {(me.activeEffects || []).length > 3 && (
+              <span
+                className="tag tag-outline"
+                style={{ fontSize: '0.62rem', padding: '1px 5px' }}
+                title={(me.activeEffects || []).slice(3).map((e) => formatActiveUnitEffect(e)).join(' • ')}
+              >
+                +{(me.activeEffects || []).length - 3}
+              </span>
+            )}
           </div>
 
           <div className="pcombat-bars">
@@ -482,6 +491,7 @@ export function PlayerCombatHud({
                 <span>HP</span>
                 <b>
                   {me.hp}/{me.maxHp}
+                  {(me.tempHp || 0) > 0 ? ` (+${me.tempHp} Temp)` : ''}
                 </b>
               </div>
               <SegmentedBar
@@ -995,27 +1005,36 @@ export function PlayerCombatHud({
                           </button>
                         </div>
                         {relevantCombatants.length > 0 ? (
-                          relevantCombatants.map((c) => {
-                            const isCurrent = activeCombatant && activeCombatant.id === c.id;
-                            return (
-                              <div key={c.id} className={`item-card ${isCurrent ? 'card-glow-cyan' : ''}`}>
-                                <div className="item-card-top">
-                                  <strong>
-                                    {c.name}{' '}
-                                    {c.type === 'monster' ? (
-                                      <span className="tag tag-crimson">MONSTER</span>
-                                    ) : c.id === characterId ? (
-                                      <span className="tag tag-gold">YOU</span>
-                                    ) : (
-                                      <span className="tag tag-cyan">ALLY</span>
-                                    )}
-                                    {isCurrent && <span className="tag tag-gold">TURN</span>}
-                                  </strong>
-                                  <span className="small">Init: {c.initiative ?? '—'}</span>
+                          (() => {
+                            const initCounts: Record<string, number> = {};
+                            for (const comb of relevantCombatants) {
+                              const key = String(comb.initiative ?? '');
+                              initCounts[key] = (initCounts[key] || 0) + 1;
+                            }
+                            return relevantCombatants.map((c) => {
+                              const isCurrent = activeCombatant && activeCombatant.id === c.id;
+                              const isTied = (initCounts[String(c.initiative ?? '')] || 0) > 1;
+                              return (
+                                <div key={c.id} className={`item-card ${isCurrent ? 'card-glow-cyan' : ''}`}>
+                                  <div className="item-card-top">
+                                    <strong>
+                                      {c.name}{' '}
+                                      {c.type === 'monster' ? (
+                                        <span className="tag tag-crimson">MONSTER</span>
+                                      ) : c.id === characterId ? (
+                                        <span className="tag tag-gold">YOU</span>
+                                      ) : (
+                                        <span className="tag tag-cyan">ALLY</span>
+                                      )}
+                                      {isCurrent && <span className="tag tag-gold">TURN</span>}
+                                      {isTied && <span className="tag tag-outline" style={{ marginLeft: '4px' }}>TIE</span>}
+                                    </strong>
+                                    <span className="small">Init: {c.initiative ?? '—'}</span>
+                                  </div>
                                 </div>
-                              </div>
-                            );
-                          })
+                              );
+                            });
+                          })()
                         ) : (
                           <div className="item-card small muted">No combatants in initiative order yet.</div>
                         )}

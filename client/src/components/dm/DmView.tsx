@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useVtt } from '../../context/VttContext';
 import { DmChestsTab } from './DmChestsTab';
 import { DmMapTab } from './DmMapTab';
@@ -26,8 +26,28 @@ const SECONDARY_DM_TABS: Array<{ id: DmTab; label: string; sub: string }> = [
 export function DmView() {
   const { state, logout, sendAction, setDmSessionModalOpen, setActiveBeatDetailId, pushLocalToast } = useVtt();
   const [activeTab, setActiveTab] = useState<DmTab>('story');
+  const [visitedTabs, setVisitedTabs] = useState<Set<DmTab>>(() => new Set(['story']));
   const [moreOpen, setMoreOpen] = useState(false);
   const [pendingCreateBeatFloor, setPendingCreateBeatFloor] = useState<number | null>(null);
+
+  useEffect(() => {
+    setVisitedTabs((prev) => {
+      if (prev.has(activeTab)) return prev;
+      const next = new Set(prev);
+      next.add(activeTab);
+      return next;
+    });
+  }, [activeTab]);
+
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth > 768) {
+        setMoreOpen(false);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   if (!state) return null;
 
@@ -251,21 +271,59 @@ export function DmView() {
       </nav>
 
       <main className="app-content">
-        {activeTab === 'story' && (
-          <DmStoryTab
-            initialCreateFloor={pendingCreateBeatFloor}
-            onConsumeInitialCreateFloor={() => setPendingCreateBeatFloor(null)}
-          />
+        {visitedTabs.has('story') && (
+          <div style={{ display: activeTab === 'story' ? undefined : 'none' }}>
+            <DmStoryTab
+              initialCreateFloor={pendingCreateBeatFloor}
+              onConsumeInitialCreateFloor={() => setPendingCreateBeatFloor(null)}
+            />
+          </div>
         )}
-        {activeTab === 'map' && <DmMapTab onCreateBeatForFloor={handleCreateBeatForFloor} />}
-        {activeTab === 'monsters' && <DmMonstersTab />}
-        {activeTab === 'npcs' && <DmNpcsTab />}
-        {activeTab === 'treasures' && <DmTreasuresTab />}
-        {activeTab === 'chests' && <DmChestsTab />}
-        {activeTab === 'rules' && <DmRulesTab />}
-        {activeTab === 'party' && <DmPartyTab />}
-        {activeTab === 'settlement' && <DmSettlementTab />}
-        {activeTab === 'session' && <DmSessionTab />}
+        {visitedTabs.has('map') && (
+          <div style={{ display: activeTab === 'map' ? undefined : 'none' }}>
+            <DmMapTab onCreateBeatForFloor={handleCreateBeatForFloor} />
+          </div>
+        )}
+        {visitedTabs.has('monsters') && (
+          <div style={{ display: activeTab === 'monsters' ? undefined : 'none' }}>
+            <DmMonstersTab />
+          </div>
+        )}
+        {visitedTabs.has('npcs') && (
+          <div style={{ display: activeTab === 'npcs' ? undefined : 'none' }}>
+            <DmNpcsTab />
+          </div>
+        )}
+        {visitedTabs.has('treasures') && (
+          <div style={{ display: activeTab === 'treasures' ? undefined : 'none' }}>
+            <DmTreasuresTab />
+          </div>
+        )}
+        {visitedTabs.has('chests') && (
+          <div style={{ display: activeTab === 'chests' ? undefined : 'none' }}>
+            <DmChestsTab />
+          </div>
+        )}
+        {visitedTabs.has('rules') && (
+          <div style={{ display: activeTab === 'rules' ? undefined : 'none' }}>
+            <DmRulesTab />
+          </div>
+        )}
+        {visitedTabs.has('party') && (
+          <div style={{ display: activeTab === 'party' ? undefined : 'none' }}>
+            <DmPartyTab />
+          </div>
+        )}
+        {visitedTabs.has('settlement') && (
+          <div style={{ display: activeTab === 'settlement' ? undefined : 'none' }}>
+            <DmSettlementTab />
+          </div>
+        )}
+        {visitedTabs.has('session') && (
+          <div style={{ display: activeTab === 'session' ? undefined : 'none' }}>
+            <DmSessionTab />
+          </div>
+        )}
       </main>
 
       {moreOpen && (

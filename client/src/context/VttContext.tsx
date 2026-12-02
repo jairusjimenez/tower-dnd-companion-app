@@ -149,9 +149,32 @@ interface VttContextValue {
   showTooltip: (tok: Partial<MapToken>, x: number, y: number) => void;
   hideTooltip: () => void;
   closeAllGameplayModals: () => void;
+  setUnsavedDraft: (key: string, dirty: boolean) => void;
 }
 
 const VttContext = createContext<VttContextValue | null>(null);
+
+const STORED_BEAT_KEY = 'tower_active_beat_id';
+
+function readStoredBeatId(): string | null {
+  try {
+    return window.sessionStorage.getItem(STORED_BEAT_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredBeatId(id: string | null): void {
+  try {
+    if (id) {
+      window.sessionStorage.setItem(STORED_BEAT_KEY, id);
+    } else {
+      window.sessionStorage.removeItem(STORED_BEAT_KEY);
+    }
+  } catch {
+    // Ignore storage quota/security errors
+  }
+}
 
 export function useVtt(): VttContextValue {
   const ctx = useContext(VttContext);
@@ -167,8 +190,12 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [latestStatus, setLatestStatus] = useState<{ title: string; message: string; category: string; timestamp: string } | null>(null);
 
-  const [activeBeatDetailId, setActiveBeatDetailId] = useState<string | null>(null);
-  const activeBeatIdRef = useRef<string | null>(null);
+  const [activeBeatDetailId, setActiveBeatDetailIdRaw] = useState<string | null>(() => readStoredBeatId());
+  const setActiveBeatDetailId = useCallback((id: string | null) => {
+    setActiveBeatDetailIdRaw(id);
+    writeStoredBeatId(id);
+  }, []);
+  const activeBeatIdRef = useRef<string | null>(activeBeatDetailId);
   useEffect(() => {
     activeBeatIdRef.current = activeBeatDetailId;
   }, [activeBeatDetailId]);
@@ -209,6 +236,26 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
   const seenRollIdRef = useRef<string | null>(null);
   const seenDefeatIdsRef = useRef<Set<string>>(new Set());
   const seededDefeatsRef = useRef<boolean>(false);
+  const unsavedDraftsRef = useRef<Set<string>>(new Set());
+
+  const setUnsavedDraft = useCallback((key: string, dirty: boolean) => {
+    if (dirty) {
+      unsavedDraftsRef.current.add(key);
+    } else {
+      unsavedDraftsRef.current.delete(key);
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (unsavedDraftsRef.current.size > 0) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, []);
 
   const presentDefeatSummary = useCallback((summary: MonsterDefeatSummary) => {
     if (summary.id) {
@@ -251,14 +298,15 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
     if (activeBeatIdRef.current && !toast.isDmBroadcast) {
       return;
     }
-    setToasts((prev) => [entry, ...prev].slice(0, 6));
+    setToasts((prev) => [entry, ...prev].slice(0, 3));
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 8000);
+    }, 5000);
   }, []);
 
   const disconnectSse = useCallback(() => {
     if (sseRef.current) {
+      sseRef.current.onerror = null;
       sseRef.current.close();
       sseRef.current = null;
     }
@@ -547,6 +595,15 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
   }, [state, session?.role, attackRollRequest, activeNpcDialogue, activePromptModal]);
 
   useEffect(() => {
+    if (!state || !session || !activeBeatDetailId) return;
+    const found = (state.storyBeats || []).find((b) => b.id === activeBeatDetailId);
+    const valid = Boolean(found && (session.role === 'dm' || found.presented));
+    if (!valid) {
+      setActiveBeatDetailId(null);
+    }
+  }, [state, session, activeBeatDetailId, setActiveBeatDetailId]);
+
+  useEffect(() => {
     if (!arenaFxBusy || attackRollRequest || combatClashOpen || diceRollModal) return;
     const timer = window.setTimeout(() => setArenaFxBusy(false), 2200);
     return () => window.clearTimeout(timer);
@@ -613,6 +670,7 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
         showTooltip,
         hideTooltip,
         closeAllGameplayModals,
+        setUnsavedDraft,
       }}
     >
       {children}

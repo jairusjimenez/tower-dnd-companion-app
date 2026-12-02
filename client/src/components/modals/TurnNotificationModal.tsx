@@ -80,7 +80,7 @@ export function TurnNotificationModal() {
       return;
     }
 
-    // Monster's turn is up -> Show modal on the DM's screen: "It's your turn to act"
+    // Monster's turn is up -> Show banner on the DM's screen: "It's your turn to act"
     if (isDm && activeCombatant.type === 'monster') {
       setNotice({
         key: turnKey,
@@ -105,6 +105,12 @@ export function TurnNotificationModal() {
     combat?.round,
   ]);
 
+  useEffect(() => {
+    if (!notice?.key) return;
+    const timer = window.setTimeout(() => setNotice(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [notice?.key]);
+
   if (
     !session ||
     !state ||
@@ -125,81 +131,67 @@ export function TurnNotificationModal() {
   const glowColor = isMonsterTurn ? 'rgba(239, 68, 68, 0.35)' : 'rgba(56, 189, 248, 0.35)';
 
   return (
-    <div id="turn-notification-modal" className="modal-backdrop" onClick={() => setNotice(null)}>
+    <div id="turn-notification-modal" className="turn-banner-floating-wrap" aria-live="polite">
       <div
-        className="modal-card"
+        className="modal-card turn-banner-floating-card"
         style={{
-          maxWidth: '440px',
-          width: '92%',
           border: `1.5px solid ${borderColor}`,
-          boxShadow: `0 0 38px ${glowColor}`,
-          textAlign: 'center',
+          boxShadow: `0 12px 32px rgba(2, 6, 23, 0.72), 0 0 24px ${glowColor}`,
+          cursor: 'pointer',
         }}
-        onClick={(e) => e.stopPropagation()}
+        onClick={() => setNotice(null)}
       >
-        <div className="panel-header">
-          <div style={{ textAlign: 'left' }}>
-            <div className="btn-row" style={{ alignItems: 'center', marginBottom: '2px' }}>
-              <span className={`tag ${isMonsterTurn ? 'tag-crimson' : 'tag-cyan'}`}>
-                {isMonsterTurn ? 'MONSTER TURN • DM ACT' : 'PLAYER TURN'}
-              </span>
-              <span className="tag tag-gold">ROUND {notice.round}</span>
-              <span className="tag tag-purple">{notice.floor}F</span>
-            </div>
-            <h3 style={{ margin: 0 }}>{notice.beatTitle}</h3>
+        <div className="panel-header" style={{ marginBottom: '6px' }}>
+          <div className="btn-row" style={{ alignItems: 'center', flexWrap: 'wrap', gap: '5px' }}>
+            <span className={`tag ${isMonsterTurn ? 'tag-crimson' : 'tag-cyan'}`}>
+              {isMonsterTurn ? 'MONSTER TURN' : 'YOUR TURN'}
+            </span>
+            <span className="tag tag-gold">ROUND {notice.round}</span>
+            <span className="tag tag-purple">{notice.floor}F</span>
           </div>
-          <button type="button" className="btn btn-xs btn-outline" onClick={() => setNotice(null)}>
-            Close
+          <button
+            type="button"
+            className="btn btn-xs btn-outline"
+            onClick={(e) => {
+              e.stopPropagation();
+              setNotice(null);
+            }}
+          >
+            Dismiss
           </button>
         </div>
 
         <div
-          className="panel mt-sm"
           style={{
-            padding: '20px 14px',
-            background: isMonsterTurn ? 'rgba(127, 29, 29, 0.35)' : 'rgba(12, 74, 110, 0.35)',
-            border: `1.5px solid ${borderColor}`,
-            borderRadius: '12px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+            padding: '10px 12px',
+            background: isMonsterTurn ? 'rgba(127, 29, 29, 0.42)' : 'rgba(12, 74, 110, 0.42)',
+            border: `1px solid ${borderColor}`,
+            borderRadius: '10px',
           }}
         >
-          <div
-            className="small"
-            style={{
-              fontWeight: 700,
-              letterSpacing: '0.06em',
-              color: isMonsterTurn ? '#fca5a5' : '#7dd3fc',
-              marginBottom: '6px',
-            }}
-          >
-            ACTIVE COMBATANT: {notice.combatantName.toUpperCase()}
+          <div style={{ minWidth: 0 }}>
+            <div
+              className="small"
+              style={{
+                fontWeight: 800,
+                letterSpacing: '0.05em',
+                color: isMonsterTurn ? '#fca5a5' : '#7dd3fc',
+              }}
+            >
+              {notice.combatantName}
+            </div>
+            <div style={{ fontSize: '0.96rem', fontWeight: 800, color: '#f8fafc' }}>
+              {isMonsterTurn ? "Monster's turn to act" : 'It is now your turn'}
+            </div>
           </div>
-
-          <div
-            style={{
-              fontSize: '1.45rem',
-              fontWeight: 900,
-              color: '#f8fafc',
-              margin: '6px 0',
-            }}
-          >
-            {isMonsterTurn ? "It's your turn to act" : 'It is now your turn'}
-          </div>
-
-          <div className="small muted mt-xs">
-            {isMonsterTurn
-              ? `Command ${notice.combatantName} on the Arena Map or use its Monster Attack / Skills in the Spawned Monsters panel.`
-              : 'Use your Move, Attack, Cast Spell, Use Item, or Observe actions, then click End Turn when finished.'}
-          </div>
+          <span className="small muted" style={{ whiteSpace: 'nowrap' }}>
+            Tap to hide
+          </span>
         </div>
-
-        <button
-          type="button"
-          className={`btn ${isMonsterTurn ? 'btn-crimson' : 'btn-gold'} btn-lg mt-sm`}
-          style={{ width: '100%', fontWeight: 800 }}
-          onClick={() => setNotice(null)}
-        >
-          {isMonsterTurn ? 'Act with Monster' : 'Start My Turn'}
-        </button>
       </div>
     </div>
   );

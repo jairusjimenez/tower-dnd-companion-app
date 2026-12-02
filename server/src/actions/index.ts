@@ -6,6 +6,7 @@ import {
   levelUpAction,
   resolvePassiveGachaAction,
   respondCharacterResetOfferAction,
+  restAction,
   rollPassiveGachaAction,
   updateCharacterAction,
   updateCharacterProfileAction,
@@ -81,6 +82,7 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
   resolve_passive_gacha: resolvePassiveGachaAction,
   level_up: levelUpAction,
   grant_xp: grantXpAction,
+  rest_action: restAction,
   chronicle_action: chronicleAction,
   settlement_action: settlementAction,
 };

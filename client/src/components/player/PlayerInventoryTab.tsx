@@ -178,9 +178,24 @@ export function PlayerInventoryTab({ ch }: { ch: Character }) {
               </button>
             );
           })}
-          {Array.from({ length: emptyCellsCount }).map((_, idx) => (
-            <div key={`empty-${idx}`} className="rpg-bag-tile empty" aria-hidden="true" />
-          ))}
+          {invItems.length === 0 ? (
+            <div className="item-card small muted" style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '18px 12px' }}>
+              <div>No {invFilter === 'all' ? '' : `${invFilter} `}items in your backpack yet.</div>
+              {invFilter !== 'all' && (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline mt-xs readonly-allow"
+                  onClick={() => setInvFilter('all')}
+                >
+                  Show All Items
+                </button>
+              )}
+            </div>
+          ) : (
+            Array.from({ length: emptyCellsCount }).map((_, idx) => (
+              <div key={`empty-${idx}`} className="rpg-bag-tile empty" aria-hidden="true" />
+            ))
+          )}
         </div>
       </div>
 

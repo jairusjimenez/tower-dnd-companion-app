@@ -7,6 +7,90 @@ export const TOWER_CHRONICLE_DOC_ID = '1uBWEitKlPfFP_Z5tmSYKqRzuForlwv1tgnnS6lyA
 export const TOWER_CHRONICLE_DOC_URL =
   'https://docs.google.com/document/d/1uBWEitKlPfFP_Z5tmSYKqRzuForlwv1tgnnS6lyAK6U/edit';
 export const DEFAULT_CHRONICLE_MODEL = 'gemini-4-hydrogen';
+const FALLBACK_CHRONICLE_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash'];
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s.`)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
+export function buildLocalLitRpgDraft(
+  state: GameState,
+  sessionNumber: number,
+  directorNotes?: string,
+): string {
+  const entries = getSessionEntries(state, sessionNumber);
+  const chars = Object.values(state.characters || {});
+  const recap = (state.sessionRecaps || []).find((r) => r.sessionNumber === sessionNumber);
+  const title = recap?.title || `Session #${sessionNumber}`;
+  const partyNames = chars.map((c) => `${c.name} (Lv ${c.level} ${c.className || 'Adventurer'})`).join(', ') || 'the Adventurers';
+
+  const lines: string[] = [
+    `# ${title}`,
+    '',
+    `> **[SYSTEM ANNOUNCEMENT — SESSION #${sessionNumber} ARCHIVE]**`,
+    `> Welcome back to the Tower, Adventurers (${partyNames}). The Star Stream has compiled ${entries.length} verified moments of glory, chaos, and questionable decision-making.`,
+    '',
+    '## Act I — Into the Floor',
+    `The session opened with ${partyNames} stepping into the next stretch of the Tower.`,
+  ];
+
+  if (directorNotes && directorNotes.trim()) {
+    lines.push(
+      '',
+      '## Director Highlights',
+      ...directorNotes
+        .trim()
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map((l) => `> **[NEW ACHIEVEMENT!]** ${l}`),
+    );
+  }
+
+  const combatEvents = entries.filter((e) => e.category === 'combat' || e.category === 'spell');
+  const lootEvents = entries.filter((e) => e.category === 'loot');
+  const storyEvents = entries.filter((e) => e.category === 'story' || e.category === 'dm_note' || e.category === 'session');
+
+  if (storyEvents.length > 0) {
+    lines.push('', '## Act II — Encounters & Table Talk');
+    for (const ev of storyEvents) {
+      lines.push(`- **[${ev.floor}F]** ${ev.summary}`);
+    }
+  }
+
+  if (combatEvents.length > 0) {
+    lines.push('', '## Act III — Blood, Steel & Chaos');
+    for (const ev of combatEvents) {
+      lines.push(`- **[${ev.floor}F]** ${ev.summary}`);
+    }
+    lines.push(
+      '',
+      '> **[SYSTEM COMMENTARY]**',
+      `> Against all statistical probability, the Adventurers survived ${combatEvents.length} combat beat moments without accidentally vaporizing themselves.`,
+    );
+  }
+
+  if (lootEvents.length > 0) {
+    lines.push('', '## Spoils of the Tower');
+    for (const ev of lootEvents) {
+      lines.push(`> **[LOOT ACQUIRED]** ${ev.summary}`);
+    }
+  }
+
+  return lines.join('\n');
+}
 
 const DCC_SYSTEM_INSTRUCTION = `You are the Tower System AI and Literary LitRPG Narrator chronicling a live tabletop session of "The Tower" (D&D + Korean Manhwa Tower RPG).
 
@@ -87,17 +171,26 @@ export async function generateLitRpgChapter({
   sessionNumber,
   directorNotes,
   model,
+  mode = 'ai',
   mockGenerator,
 }: {
   state: GameState;
   sessionNumber: number;
   directorNotes?: string;
   model?: string;
+  mode?: 'ai' | 'local';
   mockGenerator?: (prompt: string, selectedModel: string) => Promise<string>;
 }): Promise<{ narrative: string; modelUsed: string }> {
   const entries = getSessionEntries(state, sessionNumber);
   if (entries.length === 0 && !(directorNotes && directorNotes.trim())) {
     throw new Error(`Session #${sessionNumber} has no recorded events or DM notes yet.`);
+  }
+
+  if (mode === 'local') {
+    return {
+      narrative: buildLocalLitRpgDraft(state, sessionNumber, directorNotes),
+      modelUsed: 'tower-local-draft',
+    };
   }
 
   const chars = Object.values(state.characters || {});
@@ -133,18 +226,35 @@ export async function generateLitRpgChapter({
   }
 
   const ai = new GoogleGenAI({ apiKey });
-  const interaction = await ai.interactions.create({
-    model: selectedModel,
-    system_instruction: DCC_SYSTEM_INSTRUCTION,
-    input: prompt,
-    store: false,
-  });
+  const candidates = Array.from(new Set([selectedModel, ...FALLBACK_CHRONICLE_MODELS]));
+  let lastErr: unknown = null;
 
-  const text = (interaction.output_text || '').trim();
-  if (!text) {
-    throw new Error('Gemini returned an empty narrative.');
+  for (let i = 0; i < candidates.length; i++) {
+    const candidateModel = candidates[i];
+    const timeoutMs = i === 0 ? 55_000 : 30_000;
+    try {
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model: candidateModel,
+          system_instruction: DCC_SYSTEM_INSTRUCTION,
+          input: prompt,
+          store: false,
+        }),
+        timeoutMs,
+        `Gemini (${candidateModel})`,
+      );
+      const text = (interaction.output_text || '').trim();
+      if (!text) {
+        throw new Error(`Gemini (${candidateModel}) returned an empty narrative.`);
+      }
+      return { narrative: text, modelUsed: candidateModel };
+    } catch (err) {
+      lastErr = err;
+    }
   }
-  return { narrative: text, modelUsed: selectedModel };
+
+  const msg = lastErr instanceof Error ? lastErr.message : 'Gemini narration request failed.';
+  throw new Error(`${msg} (Try again in a moment or click "Fast Local Draft" to test Google Doc export.)`);
 }
 
 export async function exportChapterToGoogleDoc({

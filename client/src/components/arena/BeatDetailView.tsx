@@ -227,6 +227,14 @@ export function BeatDetailView() {
     const activePlayerMod = playerAreaModOverride ?? me?.equipment?.mainHand?.attackAreaModifier ?? 0;
 
     if (!isDm && session.characterId) {
+      if (me && Number(me.hp ?? 0) <= 0) {
+        pushLocalToast({
+          title: 'FALLEN (0 HP)',
+          message: 'You have fallen and cannot act until healed.',
+          category: 'warning',
+        });
+        return;
+      }
       if (effectiveMode !== 'attack' && effectiveMode !== 'spell' && effectiveMode !== 'observe') {
         const tappedNpc = (arena.tokens || []).find((t) => t.x === x && t.y === y && t.type === 'npc');
         if (tappedNpc) {
@@ -790,7 +798,7 @@ export function BeatDetailView() {
           </div>
         )}
 
-        {!isDm && pendingReactionObj && (
+        {!isDm && pendingReactionObj && (!me || Number(me.hp ?? 0) > 0) && (
           <div id="beat-reaction-banner" className="reaction-banner" style={{ margin: '0 0 12px' }}>
             <div className="reaction-info">
               <span className="tag tag-crimson">REACTION</span>
@@ -867,22 +875,27 @@ export function BeatDetailView() {
               <span id="beat-detail-map-hint" className="muted small">{mapHint}</span>
             </div>
 
-            <BeatActionTrays
-              beat={beat}
-              isDm={isDm}
-              arena={arena}
-              me={me}
-              chars={chars}
-              arenaMons={arenaMons}
-              arenaMonsterIds={arenaMonsterIds}
-              consumables={consumables}
-              combat={combat}
-              activeCombatant={activeCombatant}
-              beatHasMonsters={beatHasMonsters}
-              activeTurnMonsterId={activeTurnMonsterId}
-              isWaitingForMonsterTurn={isWaitingForMonsterTurn}
-              isMyCombatTurn={isMyCombatTurn}
-              maxAttacks={maxAttacks}
+            {(!isDm && me && Number(me.hp ?? 0) <= 0) ? (
+              <div className="alert-banner warning mb-xs">
+                <div><strong>FALLEN (0 HP)</strong> — Spectating until healed.</div>
+              </div>
+            ) : (
+              <BeatActionTrays
+                beat={beat}
+                isDm={isDm}
+                arena={arena}
+                me={me}
+                chars={chars}
+                arenaMons={arenaMons}
+                arenaMonsterIds={arenaMonsterIds}
+                consumables={consumables}
+                combat={combat}
+                activeCombatant={activeCombatant}
+                beatHasMonsters={beatHasMonsters}
+                activeTurnMonsterId={activeTurnMonsterId}
+                isWaitingForMonsterTurn={isWaitingForMonsterTurn}
+                isMyCombatTurn={isMyCombatTurn}
+                maxAttacks={maxAttacks}
               usedAttacks={usedAttacks}
               attacksExhausted={attacksExhausted}
               movedDone={movedDone}
@@ -918,6 +931,7 @@ export function BeatDetailView() {
               dmModOverrideByMonster={dmModOverrideByMonster}
               setDmModOverrideByMonster={setDmModOverrideByMonster}
             />
+            )}
 
             <div className="arena-scroll-wrap" style={{ maxHeight: '74vh' }}>
               <BeatArenaCanvas

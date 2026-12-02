@@ -218,7 +218,7 @@ export function DmStoryTab({
   initialCreateFloor?: number | null;
   onConsumeInitialCreateFloor?: () => void;
 } = {}) {
-  const { state, sendAction, pushLocalToast, setActiveBeatDetailId, setActiveBeatMapId, setActivePromptModal } = useVtt();
+  const { state, sendAction, pushLocalToast, setActiveBeatDetailId, setActiveBeatMapId, setActivePromptModal, setUnsavedDraft } = useVtt();
 
   const [lootTarget, setLootTarget] = useState('all');
   const [storyViewTab, setStoryViewTab] = useState<'beats' | 'create'>('beats');
@@ -250,6 +250,12 @@ export function DmStoryTab({
       onConsumeInitialCreateFloor?.();
     }
   }, [initialCreateFloor, onConsumeInitialCreateFloor]);
+
+  useEffect(() => {
+    const hasDraft = Boolean(title.trim() || narration.trim() || scenePrompt.trim() || dmSecret.trim());
+    setUnsavedDraft('dm-story-composer', hasDraft);
+    return () => setUnsavedDraft('dm-story-composer', false);
+  }, [title, narration, scenePrompt, dmSecret, setUnsavedDraft]);
 
   // Q&A & Branching state
   const [narQuestion, setNarQuestion] = useState('');

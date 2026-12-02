@@ -1,6 +1,6 @@
 {
   "name": "tower-system-vtt",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Tower System VTT — Full-stack TypeScript + Fastify + React D&D & Korean Manhwa Tower RPG companion app.",
   "main": "dist/server/src/index.js",
   "scripts": {

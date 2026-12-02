@@ -26,13 +26,18 @@ export function DiceRollModal() {
     const timer = window.setTimeout(() => {
       window.clearInterval(tick);
       setRolling(false);
-    }, 850);
+    }, 550);
+
+    const autoClose = window.setTimeout(() => {
+      setDiceRollModal(null);
+    }, 5000);
 
     return () => {
       window.clearInterval(tick);
       window.clearTimeout(timer);
+      window.clearTimeout(autoClose);
     };
-  }, [diceRollModal?.id, sides]);
+  }, [diceRollModal?.id, sides, setDiceRollModal]);
 
   if (!diceRollModal) return null;
 
@@ -63,14 +68,12 @@ export function DiceRollModal() {
   const modStr = mod > 0 ? `+ ${mod}` : mod < 0 ? `- ${Math.abs(mod)}` : '';
 
   return (
-    <div id="dice-roll-modal" className="modal-backdrop">
+    <div id="dice-roll-modal" className="dice-roll-floating-wrap" aria-live="polite">
       <div
-        className="modal-card"
+        className="modal-card dice-roll-floating-card"
         style={{
-          maxWidth: '460px',
-          width: '92%',
           border: `1.5px solid ${statusColor}`,
-          boxShadow: `0 0 38px ${rolling ? 'rgba(56, 189, 248, 0.3)' : isSuccess ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.35)'}`,
+          boxShadow: `0 12px 32px rgba(2, 6, 23, 0.78), 0 0 24px ${rolling ? 'rgba(56, 189, 248, 0.3)' : isSuccess ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.35)'}`,
           textAlign: 'center',
         }}
       >

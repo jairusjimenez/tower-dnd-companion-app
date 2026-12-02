@@ -61,7 +61,13 @@ export function BeatSideVitalsAndSpells({
                       <strong>{me.name}</strong>
                       <span className="tag tag-cyan">Lv {me.level || 1}</span>
                     </div>
-                    <div className="bar-row small mt-xs"><span>HP</span><b>{me.hp}/{me.maxHp}</b></div>
+                    <div className="bar-row small mt-xs">
+                      <span>HP</span>
+                      <b>
+                        {me.hp}/{me.maxHp}
+                        {(me.tempHp || 0) > 0 ? ` (+${me.tempHp} Temp)` : ''}
+                      </b>
+                    </div>
                     <SegmentedBar
                       pct={me.maxHp ? Math.max(0, Math.min(100, (me.hp / me.maxHp) * 100)) : 0}
                       maxValue={me.maxHp}
@@ -101,7 +107,7 @@ export function BeatSideVitalsAndSpells({
                           {ch.name} <span className="tag tag-cyan">Lv {ch.level} {ch.className || ''}</span>
                           {!arenaIds.has(ch.id) && <span className="muted small"> (Off-map)</span>}
                         </strong>
-                        <span>HP <b>{ch.hp}/{ch.maxHp}</b> • MP <b>{ch.mp}/{ch.maxMp}</b> • AC {ch.ac} • DR {ch.dr || 0}</span>
+                        <span>HP <b>{ch.hp}/{ch.maxHp}{(ch.tempHp || 0) > 0 ? ` (+${ch.tempHp} Temp)` : ''}</b> • MP <b>{ch.mp}/{ch.maxMp}</b> • AC {ch.ac} • DR {ch.dr || 0}</span>
                       </div>
                       <SegmentedBar
                         pct={ch.maxHp ? Math.max(0, Math.min(100, (ch.hp / ch.maxHp) * 100)) : 0}

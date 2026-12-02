@@ -407,7 +407,7 @@
 
 .death-spectate-ribbon {
   position: fixed;
-  bottom: 16px;
+  bottom: 76px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 9100;
@@ -452,7 +452,15 @@
 
 .is-dead-view #btn-p-goto-beat,
 .is-dead-view .pnav-btn,
-.is-dead-view #btn-p-logout {
+.is-dead-view #btn-p-logout,
+.is-dead-view #btn-open-account-modal,
+.is-dead-view .readonly-allow,
+.is-dead-view [role="tab"],
+.is-dead-view .pstat-subtab-btn,
+.is-dead-view .pgear-filter-pill,
+.is-dead-view .pgear-slot,
+.is-dead-view .pstat-attr-card,
+.is-dead-view .btn-inspect {
   pointer-events: auto !important;
   opacity: 1;
   filter: none;

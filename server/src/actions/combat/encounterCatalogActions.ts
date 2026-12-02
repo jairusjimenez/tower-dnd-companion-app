@@ -59,6 +59,7 @@ import {
   createInventoryItem,
   logPlayerHistory,
   pushSystemToast,
+  recalculateCharacterAcAndDr,
   recordChronicleEvent,
   syncCharacterDerived,
   syncMonsterDerived,
@@ -1019,7 +1020,39 @@ export function unitEffectAction(ctx: ActionRequestContext, payload: Record<stri
       const ch = ctx.state.characters[targetId];
       if (!ch) return { status: 404, error: 'Character not found.' };
       ch.activeEffects = (ch.activeEffects || []).filter((e) => e.id !== effectId);
+      recalculateCharacterAcAndDr(ctx.state, ch);
       syncCharacterDerived(ctx, ch.id);
+    }
+    commitState(ctx);
+    return { ok: true };
+  }
+
+  if (sub === 'clear_all_effects') {
+    if (!isDm) return { status: 403, error: 'Only the Dungeon Master can clear all effects.' };
+    const unitType = payload.targetType === 'monster' ? 'monster' : 'player';
+    const targetId = String(payload.targetId || '');
+    if (unitType === 'monster') {
+      const m = (ctx.state.monsters || []).find((x) => x.id === targetId);
+      if (!m) return { status: 404, error: 'Monster not found.' };
+      m.activeEffects = [];
+      syncMonsterDerived(ctx, m.id);
+      pushSystemToast(ctx, {
+        title: 'EFFECTS CLEARED',
+        message: `Cleared all active effects from ${m.name}.`,
+        category: 'info',
+      });
+    } else {
+      const ch = ctx.state.characters[targetId];
+      if (!ch) return { status: 404, error: 'Character not found.' };
+      ch.activeEffects = [];
+      ch.conditions = [];
+      recalculateCharacterAcAndDr(ctx.state, ch);
+      syncCharacterDerived(ctx, ch.id);
+      pushSystemToast(ctx, {
+        title: 'EFFECTS CLEARED',
+        message: `Cleared all active effects from ${ch.name}.`,
+        category: 'info',
+      });
     }
     commitState(ctx);
     return { ok: true };
@@ -1081,6 +1114,7 @@ export function unitEffectAction(ctx: ActionRequestContext, payload: Record<stri
         const eff = applyUnitEffect(ch, rawSpec, sourceName, sourceCharacterId);
         appliedLabels.push(`${eff.name} (${eff.turnsRemaining}t) -> ${ch.name}`);
       }
+      recalculateCharacterAcAndDr(ctx.state, ch);
       syncCharacterDerived(ctx, ch.id);
     } else {
       const m = (ctx.state.monsters || []).find((x) => x.id === t.id);

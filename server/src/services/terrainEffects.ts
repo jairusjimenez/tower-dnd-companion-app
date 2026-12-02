@@ -4,15 +4,18 @@ import {
   type ArenaFxUnitPopup,
   type ArenaTerrainTile,
   type BeatArena,
+  type Character,
   type MapToken,
   type StoryBeat,
   type TerrainType,
 } from '../../../shared';
 import type { ActionRequestContext } from '../actions/types';
 import {
+  applyDamageWithTempHp,
   applyUnitEffect,
   pushArenaFx,
   pushSystemToast,
+  recalculateCharacterAcAndDr,
   syncCharacterDerived,
   syncMonsterDerived,
 } from './gameHelpers';
@@ -97,9 +100,10 @@ function applyDirectTerrainDamage(
     const ch = ctx.state.characters[unitId];
     if (!ch || Number(ch.hp ?? 0) <= 0) return 0;
     const prev = Number(ch.hp ?? 0);
-    ch.hp = Math.max(0, prev - dmg);
+    const { tempAbsorbed, hpLost } = applyDamageWithTempHp(ch, dmg);
+    ch.hp = Math.max(0, prev - hpLost);
     syncCharacterDerived(ctx, unitId);
-    return prev - ch.hp;
+    return tempAbsorbed + (prev - ch.hp);
   }
   const mon = (ctx.state.monsters || []).find((m) => m.id === unitId);
   if (!mon || mon.hp === null || mon.hp <= 0) return 0;
@@ -178,6 +182,10 @@ export function applyTerrainOnEnter(
     const dmg = getFloorHazardDamage(floor, 'medium');
     const dealt = applyDirectTerrainDamage(ctx, tok.id, unitType, dmg);
     applyUnitEffect(target, { kind: 'burn', potency: Math.max(2, floor + 1), duration: 2, target: 'enemy' }, 'Lava Terrain');
+    if (unitType === 'player') {
+      recalculateCharacterAcAndDr(ctx.state, target as Character);
+      syncCharacterDerived(ctx, tok.id);
+    }
     emitTerrainPopup(ctx, beat.id, tok.id, tok.x, tok.y, 'SCORCH', 'hit', `-${dealt}`);
     pushSystemToast(ctx, {
       title: 'LAVA HAZARD!',
@@ -201,6 +209,10 @@ export function applyTerrainOnEnter(
 
   if (tile.type === 'web') {
     applyUnitEffect(target, { kind: 'slow', potency: 2, duration: 2, target: 'enemy' }, 'Spider Web');
+    if (unitType === 'player') {
+      recalculateCharacterAcAndDr(ctx.state, target as Character);
+      syncCharacterDerived(ctx, tok.id);
+    }
     emitTerrainPopup(ctx, beat.id, tok.id, tok.x, tok.y, 'WEBBED', 'miss');
     pushSystemToast(ctx, {
       title: 'STICKY WEB',
@@ -214,6 +226,10 @@ export function applyTerrainOnEnter(
     const dmg = getFloorHazardDamage(floor, 'light');
     const dealt = applyDirectTerrainDamage(ctx, tok.id, unitType, dmg);
     applyUnitEffect(target, { kind: 'poison', potency: Math.max(2, floor + 1), duration: 2, target: 'enemy' }, 'Poison Mist');
+    if (unitType === 'player') {
+      recalculateCharacterAcAndDr(ctx.state, target as Character);
+      syncCharacterDerived(ctx, tok.id);
+    }
     emitTerrainPopup(ctx, beat.id, tok.id, tok.x, tok.y, 'VENOM', 'hit', `-${dealt}`);
     pushSystemToast(ctx, {
       title: 'POISON MIST',
@@ -227,6 +243,10 @@ export function applyTerrainOnEnter(
     const dmg = getFloorHazardDamage(floor, 'heavy');
     const dealt = applyDirectTerrainDamage(ctx, tok.id, unitType, dmg);
     applyUnitEffect(target, { kind: 'armor_break', potency: 2, duration: 2, target: 'enemy' }, 'Spike Trap');
+    if (unitType === 'player') {
+      recalculateCharacterAcAndDr(ctx.state, target as Character);
+      syncCharacterDerived(ctx, tok.id);
+    }
     emitTerrainPopup(ctx, beat.id, tok.id, tok.x, tok.y, 'TRAP!', 'crit', `-${dealt}`);
     pushSystemToast(ctx, {
       title: 'SPIKE TRAP TRIGGERED!',
@@ -320,6 +340,10 @@ export function applyTerrainOnTurnStart(
 
   if (tile.type === 'wind_gust') {
     applyUnitEffect(target, { kind: 'haste', potency: 2, duration: 1, target: 'self' }, 'Wind Gust');
+    if (unitType === 'player') {
+      recalculateCharacterAcAndDr(ctx.state, target as Character);
+      syncCharacterDerived(ctx, unitId);
+    }
     emitTerrainPopup(ctx, beat.id, unitId, tok.x, tok.y, 'GALE', 'dodge', '+2 MOVE');
   }
 }

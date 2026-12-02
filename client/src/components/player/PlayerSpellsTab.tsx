@@ -140,25 +140,30 @@ export function PlayerSpellsTab({ ch }: { ch: Character }) {
                 </span>
               );
             })}
-            {Array.from({ length: openSlotsCount }).map((_, idx) => {
-              const label =
-                maxSpells === 2
-                  ? damageCount === 0
-                    ? 'Open Damage Slot'
-                    : 'Open Utility Slot'
-                  : 'Open Spell Slot';
-              return (
-                <button
-                  key={`open-orb-${idx}`}
-                  type="button"
-                  className="rpg-slot-orb open readonly-allow"
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => setSubTab('grimoire')}
-                >
-                  ○ {label}
-                </button>
-              );
-            })}
+            {(() => {
+              const openSlotLabels: string[] = [];
+              if (maxSpells === 2) {
+                if (damageCount === 0) openSlotLabels.push('Open Damage Slot');
+                if (utilityCount === 0) openSlotLabels.push('Open Utility Slot');
+              }
+              while (openSlotLabels.length < openSlotsCount) {
+                openSlotLabels.push('Open Spell Slot');
+              }
+              return Array.from({ length: openSlotsCount }).map((_, idx) => {
+                const label = openSlotLabels[idx] || 'Open Spell Slot';
+                return (
+                  <button
+                    key={`open-orb-${idx}`}
+                    type="button"
+                    className="rpg-slot-orb open readonly-allow"
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => setSubTab('grimoire')}
+                  >
+                    ○ {label}
+                  </button>
+                );
+              });
+            })()}
           </div>
         </div>
 

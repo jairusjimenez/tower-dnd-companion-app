@@ -21,7 +21,89 @@ function getBeatLivingMonsterIds(state: GameState, beat: StoryBeat): Set<string>
   return living;
 }
 
-function buildPlayerCombatant(state: GameState, charId: string): Combatant | null {
+function getCombatantTieBreaker(state: GameState, c: Combatant): number {
+  if (c.type === 'player') {
+    const ch = state.characters?.[c.id];
+    return Number(ch?.stats?.AGI ?? ch?.stats?.DEX ?? 10);
+  }
+  const mon = (state.monsters || []).find((m) => m.id === c.id);
+  return Number(mon?.agi ?? mon?.ac ?? 10);
+}
+
+export function compareCombatantsByInitiative(state: GameState, a: Combatant, b: Combatant): number {
+  const initDiff = Number(b.initiative ?? 0) - Number(a.initiative ?? 0);
+  if (initDiff !== 0) return initDiff;
+  const agiDiff = getCombatantTieBreaker(state, b) - getCombatantTieBreaker(state, a);
+  if (agiDiff !== 0) return agiDiff;
+  if (a.type !== b.type) return a.type === 'player' ? -1 : 1;
+  return a.id.localeCompare(b.id);
+}
+
+export function sortCombatantsPreservingTurn(state: GameState): void {
+  const list = state.combat?.combatants || [];
+  if (list.length === 0) {
+    state.combat.turnIndex = 0;
+    return;
+  }
+  const activeId = list[state.combat.turnIndex]?.id;
+  list.sort((a, b) => compareCombatantsByInitiative(state, a, b));
+  if (activeId) {
+    const nextIdx = list.findIndex((c) => c.id === activeId);
+    state.combat.turnIndex = nextIdx >= 0 ? nextIdx : 0;
+  } else {
+    state.combat.turnIndex = Math.max(0, Math.min(list.length - 1, state.combat.turnIndex || 0));
+  }
+}
+
+export function removeCombatantPreservingTurn(state: GameState, combatantId: string): void {
+  const list = state.combat?.combatants || [];
+  const idx = list.findIndex((c) => c.id === combatantId);
+  if (idx < 0) return;
+  list.splice(idx, 1);
+  if (list.length === 0) {
+    state.combat.turnIndex = 0;
+  } else if (idx < state.combat.turnIndex) {
+    state.combat.turnIndex = Math.max(0, state.combat.turnIndex - 1);
+  } else if (state.combat.turnIndex >= list.length) {
+    state.combat.turnIndex = 0;
+  }
+}
+
+export function pruneCombatantsPreservingTurn(
+  state: GameState,
+  predicate: (c: Combatant) => boolean,
+): void {
+  const list = state.combat?.combatants || [];
+  if (list.length === 0) return;
+  const curIdx = Math.max(0, Math.min(list.length - 1, Number(state.combat.turnIndex || 0)));
+  const activeId = list[curIdx]?.id;
+  let removedBefore = 0;
+  const next: Combatant[] = [];
+  for (let i = 0; i < list.length; i++) {
+    if (predicate(list[i])) {
+      next.push(list[i]);
+    } else if (i < curIdx) {
+      removedBefore += 1;
+    }
+  }
+  if (next.length === list.length) return;
+  state.combat.combatants = next;
+  if (next.length === 0) {
+    state.combat.turnIndex = 0;
+    return;
+  }
+  if (activeId) {
+    const found = next.findIndex((c) => c.id === activeId);
+    if (found >= 0) {
+      state.combat.turnIndex = found;
+      return;
+    }
+  }
+  const adjusted = curIdx - removedBefore;
+  state.combat.turnIndex = adjusted >= next.length ? 0 : Math.max(0, adjusted);
+}
+
+export function buildPlayerCombatant(state: GameState, charId: string): Combatant | null {
   const ch = state.characters?.[charId];
   if (!ch) return null;
   const agiScore = ch.stats?.AGI ?? ch.stats?.DEX ?? 10;
@@ -71,11 +153,17 @@ export function saveCombatSnapshotToBeat(state: GameState, beatId?: string | nul
   const beat = (state.storyBeats || []).find((b) => b.id === targetId);
   if (!beat) return;
 
-  const combatants = (state.combat?.combatants || [])
+  const rawList = state.combat?.combatants || [];
+  const rawIdx = rawList.length > 0 ? Math.max(0, Math.min(rawList.length - 1, Number(state.combat?.turnIndex || 0))) : 0;
+  const activeId = rawList[rawIdx]?.id;
+  const combatants = rawList
     .filter((c) => isCombatantValidForBeat(state, beat, c))
     .map((c) => ({ ...c }));
-  const rawIdx = Number(state.combat?.turnIndex || 0);
-  const clampedIdx = combatants.length > 0 ? Math.max(0, Math.min(combatants.length - 1, rawIdx)) : 0;
+  let clampedIdx = combatants.length > 0 ? Math.max(0, Math.min(combatants.length - 1, rawIdx)) : 0;
+  if (activeId) {
+    const found = combatants.findIndex((c) => c.id === activeId);
+    if (found >= 0) clampedIdx = found;
+  }
 
   beat.savedCombat = {
     round: Math.max(1, Number(state.combat?.round || 1)),
@@ -125,12 +213,16 @@ export function syncCombatToBeat(
       }
     }
 
+    let addedNew = false;
     for (const cid of charIds) {
       if (presentIds.has(cid)) continue;
+      const ch = state.characters?.[cid];
+      if (!ch || Number(ch.hp ?? 0) <= 0) continue;
       const pc = buildPlayerCombatant(state, cid);
       if (pc) {
         restored.push(pc);
         presentIds.add(cid);
+        addedNew = true;
       }
     }
 
@@ -140,7 +232,12 @@ export function syncCombatToBeat(
       if (mon) {
         restored.push(buildMonsterCombatant(mon));
         presentIds.add(mid);
+        addedNew = true;
       }
+    }
+
+    if (addedNew) {
+      restored.sort((a, b) => compareCombatantsByInitiative(state, a, b));
     }
 
     let nextIdx = 0;
@@ -169,7 +266,7 @@ export function syncCombatToBeat(
     const mon = (state.monsters || []).find((m) => m.id === mid);
     if (mon) nextCombatants.push(buildMonsterCombatant(mon));
   }
-  nextCombatants.sort((a, b) => Number(b.initiative ?? 0) - Number(a.initiative ?? 0));
+  nextCombatants.sort((a, b) => compareCombatantsByInitiative(state, a, b));
 
   state.combat.active = true;
   state.combat.round = 1;

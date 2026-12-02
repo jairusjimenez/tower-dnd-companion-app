@@ -166,6 +166,7 @@ export async function chronicleAction(
         sessionNumber: targetSessionNum,
         directorNotes,
         model: payload.model ? String(payload.model) : undefined,
+        mode: payload.mode === 'local' ? 'local' : 'ai',
       });
       recap.generatedNarrative = narrative;
       recap.modelUsed = modelUsed;

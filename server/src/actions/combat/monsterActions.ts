@@ -36,12 +36,18 @@ import {
   getFloorCenterRow,
   pushArenaFx,
   pushSystemToast,
+  recalculateCharacterAcAndDr,
   recordChronicleEvent,
   removeMonsterTokensFromMaps,
   syncCharacterDerived,
   syncMonsterDerived,
 } from '../../services/gameHelpers';
 import { getUnitTerrainCombatModifiers, type UnitTerrainCombatModifiers } from '../../services/terrainEffects';
+import {
+  removeCombatantPreservingTurn,
+  saveCombatSnapshotToBeat,
+  sortCombatantsPreservingTurn,
+} from '../../services/beatCombatSync';
 import {
   type ActionRequestContext,
   type ActionResult,
@@ -162,7 +168,8 @@ export function spawnMonsterAction(ctx: ActionRequestContext, payload: Record<st
     ac,
     hiddenFromPlayers: hidden,
   });
-  ctx.state.combat.combatants.sort((a, b) => b.initiative - a.initiative);
+  sortCombatantsPreservingTurn(ctx.state);
+  saveCombatSnapshotToBeat(ctx.state);
 
   ctx.state.combatLog.unshift({
     id: `cblog-${Date.now()}`,
@@ -206,13 +213,9 @@ export function updateMonsterAction(ctx: ActionRequestContext, payload: Record<s
   if (payload.remove) {
     ctx.state.monsters = ctx.state.monsters.filter((m) => m.id !== mon.id);
     removeMonsterTokensFromMaps(ctx.state, mon.id);
-    ctx.state.combat.combatants = ctx.state.combat.combatants.filter((c) => c.id !== mon.id);
+    removeCombatantPreservingTurn(ctx.state, mon.id);
+    saveCombatSnapshotToBeat(ctx.state);
     ctx.state.pendingReactions = (ctx.state.pendingReactions || []).filter((r) => r.monsterId !== mon.id);
-    if (ctx.state.combat.combatants.length === 0) {
-      ctx.state.combat.turnIndex = 0;
-    } else if (ctx.state.combat.turnIndex >= ctx.state.combat.combatants.length) {
-      ctx.state.combat.turnIndex = ctx.state.combat.turnIndex % ctx.state.combat.combatants.length;
-    }
     for (const beat of affectedBeats) {
       checkAndTriggerBeatVictory(ctx, beat);
     }
@@ -253,6 +256,8 @@ export function updateMonsterAction(ctx: ActionRequestContext, payload: Record<s
     syncMonsterDerived(ctx, mon.id);
     if (Number(mon.hp ?? 0) <= 0) {
       removeMonsterTokensFromMaps(ctx.state, mon.id);
+      removeCombatantPreservingTurn(ctx.state, mon.id);
+      saveCombatSnapshotToBeat(ctx.state);
       if (prevHp > 0) {
         for (const beat of affectedBeats) {
           recordNonPlayerMonsterDefeat(ctx, mon, beat, 'Dungeon Master');
@@ -301,7 +306,6 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
         error: `${mon.name} has no uses remaining for ${usedSkill.name} (0/${usedSkill.maxUsesPerCombat} uses left this combat)!`,
       };
     }
-    usedSkill.usesRemaining = Math.max(0, Number(usedSkill.usesRemaining) - 1);
   }
 
   const atkFormula = usedSkill
@@ -412,6 +416,9 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
     }
   }
   const areaLabel = formatMonsterAttackArea(effectiveArea, effectiveMod);
+  if (usedSkill) {
+    usedSkill.usesRemaining = Math.max(0, Number(usedSkill.usesRemaining) - 1);
+  }
 
   const dmgRoll = payload.customDamage !== undefined && payload.customDamage !== ''
     ? {
@@ -487,6 +494,7 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
     } else {
       for (const tc of targetChars) {
         applyUnitEffect(tc, monEffSpec, strikeLabel);
+        recalculateCharacterAcAndDr(ctx.state, tc);
         syncCharacterDerived(ctx, tc.id);
       }
     }

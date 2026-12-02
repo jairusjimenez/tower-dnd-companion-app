@@ -853,6 +853,9 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
             settlementId: settlement.id,
           });
           if (res?.ok) {
+            setActiveWorkshop(null);
+            setActiveResident(null);
+            setActiveRoyalty(null);
             pushLocalToast({
               title: 'WELL RESTED!',
               message: `Full HP/MP restored + ${curLevel * 5} Temp HP!`,

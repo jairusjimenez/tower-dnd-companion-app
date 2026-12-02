@@ -66,9 +66,20 @@ export function CombatClashModal() {
 
   const lastSeenReactionIdRef = useRef<string | null>(null);
   const lastSeenResolvedIdRef = useRef<string | null>(null);
+  const seededResolvedRef = useRef<boolean>(false);
 
   const isDm = session?.role === 'dm';
   const myCharId = session?.characterId || null;
+
+  useEffect(() => {
+    if (!state || seededResolvedRef.current) return;
+    seededResolvedRef.current = true;
+    const initialResolved = state.lastResolvedClash;
+    if (initialResolved?.id) {
+      lastSeenResolvedIdRef.current = `${initialResolved.id}-${initialResolved.resolvedAt || ''}`;
+      setDismissedIds((prev) => ({ ...prev, [`resolved-${initialResolved.id}`]: true }));
+    }
+  }, [state]);
 
   const pendingReaction: PendingReaction | undefined = (state?.pendingReactions || []).find(
     (r) => isDm || !myCharId || r.targetCharacterId === myCharId,
@@ -82,7 +93,7 @@ export function CombatClashModal() {
   const pendingOrResolvedClash: PendingReaction | null =
     pendingReaction && !dismissedIds[`pending-${pendingReaction.id}`]
       ? pendingReaction
-      : resolvedClash && !dismissedIds[`resolved-${resolvedClash.id}`]
+      : seededResolvedRef.current && resolvedClash && !dismissedIds[`resolved-${resolvedClash.id}`]
         ? resolvedClash
         : null;
 

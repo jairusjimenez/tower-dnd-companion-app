@@ -37,6 +37,7 @@ import {
 } from '../../../../shared';
 import { rollDiceServer } from '../../services/dice';
 import {
+  applyDamageWithTempHp,
   applyIncomingDamageToCharacter,
   applyUnitEffect,
   commitState,
@@ -44,6 +45,7 @@ import {
   logPlayerHistory,
   pushArenaFx,
   pushSystemToast,
+  recalculateCharacterAcAndDr,
   recordChronicleEvent,
   removeMonsterTokensFromMaps,
   syncCharacterDerived,
@@ -383,6 +385,7 @@ export function resolveReactionAction(ctx: ActionRequestContext, payload: Record
           UNIT_EFFECT_META[spell.effectSpec.kind].defaultTarget === 'self';
         if (isSelfBuff) {
           applyUnitEffect(ch, spell.effectSpec, spell.name, ch.id);
+          recalculateCharacterAcAndDr(ctx.state, ch);
           syncCharacterDerived(ctx, ch.id);
         } else if (mon && Number(mon.hp ?? 0) > 0) {
           applyUnitEffect(mon, spell.effectSpec, spell.name, ch.id);
@@ -808,7 +811,8 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
           : Math.max(1, Number(payload.rawDamage ?? 4));
         const ffDamage = Math.max(1, Math.round(ffRoll) - Math.max(0, Number(ffAlly.dr || 0)));
         const prevAllyHp = ffAlly.hp;
-        ffAlly.hp = Math.max(0, ffAlly.hp - ffDamage);
+        const { hpLost: ffHpLost } = applyDamageWithTempHp(ffAlly, ffDamage);
+        ffAlly.hp = Math.max(0, ffAlly.hp - ffHpLost);
         syncCharacterDerived(ctx, ffAlly.id);
         logPlayerHistory(ctx.state, attackerChar.id, 'combat', `FRIENDLY FIRE (NAT 1)! Stray shot struck ${ffAlly.name} for ${ffDamage} ${damageType} damage!`);
         const ffEntry = {
@@ -1275,6 +1279,7 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
     const isSelfBuff = pEffSpec.target === 'self' || UNIT_EFFECT_META[pEffSpec.kind].defaultTarget === 'self';
     if (isSelfBuff && attackerChar) {
       const applied = applyUnitEffect(attackerChar, pEffSpec, attackerName, attackerChar.id);
+      recalculateCharacterAcAndDr(ctx.state, attackerChar);
       syncCharacterDerived(ctx, attackerChar.id);
       passiveNotes.push(`Buff: ${applied.name} (${applied.turnsRemaining}t)`);
     } else {

@@ -6,6 +6,19 @@
   display: none;
 }
 
+@media (min-width: 769px) {
+  .dm-mobile-dock,
+  .dm-mobile-active-beat,
+  .dm-more-backdrop {
+    display: none !important;
+  }
+
+  #dm-nav.dm-nav {
+    display: flex !important;
+    position: static !important;
+  }
+}
+
 @media (max-width: 768px) {
   #dm-nav.dm-nav,
   .dm-desktop-only,
@@ -839,8 +852,53 @@
 }
 
 @media (max-width: 640px) {
+  .dmhud-header-row {
+    gap: 6px;
+  }
+
+  .dmhud-title-wrap {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+
+  .dmhud-top-actions {
+    width: 100%;
+    justify-content: flex-end;
+    gap: 5px;
+  }
+
+  .dmhud-auto-pill {
+    min-height: 36px;
+    padding: 4px 9px;
+    font-size: 0.72rem;
+  }
+
+  .dmhud-tabs {
+    gap: 4px;
+  }
+
+  .dmhud-tab-btn {
+    min-height: 38px;
+    font-size: 0.72rem;
+    padding: 4px 3px;
+  }
+
+  .dmhud-canvas-wrap {
+    max-width: 100%;
+    overflow: auto;
+  }
+
   .dmhud-tools-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .dmhud-action-row .btn,
+  .dmhud-turn-controls .btn,
+  .chip-btn,
+  .rpg-attr-roll-btn {
+    min-height: 36px;
   }
 }
 

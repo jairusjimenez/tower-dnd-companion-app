@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useVtt } from '../../context/VttContext';
 
 const DEFAULT_DOC_URL = 'https://docs.google.com/document/d/1uBWEitKlPfFP_Z5tmSYKqRzuForlwv1tgnnS6lyAK6U/edit';
@@ -17,7 +17,7 @@ const NOTE_TAGS = [
 const EVENT_CAT_FILTERS = ['All', 'Combat', 'Loot', 'Spells', 'Story', 'Notes'] as const;
 
 export function DmChroniclePanel({ className = '' }: { className?: string }) {
-  const { state, sendAction, pushLocalToast } = useVtt();
+  const { state, sendAction, pushLocalToast, setUnsavedDraft } = useVtt();
   const currentNum = Math.max(1, Number(state?.currentSessionNumber || 1));
   const [selectedSession, setSelectedSession] = useState<number>(currentNum);
   const [subTab, setSubTab] = useState<ChronicleSubTab>('capture');
@@ -26,7 +26,10 @@ export function DmChroniclePanel({ className = '' }: { className?: string }) {
   const [titleDraft, setTitleDraft] = useState('');
   const [directorNotes, setDirectorNotes] = useState('');
   const [narrativeDraft, setNarrativeDraft] = useState('');
+  const [draftDirty, setDraftDirty] = useState(false);
+  const lastLoadedSessionRef = useRef<number | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [genElapsedSec, setGenElapsedSec] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [includeActionLog, setIncludeActionLog] = useState(false);
 
@@ -88,10 +91,32 @@ export function DmChroniclePanel({ className = '' }: { className?: string }) {
   }, [sessionEntries, eventSearch, eventCat]);
 
   useEffect(() => {
-    setTitleDraft(activeRecap?.title || `Session #${selectedSession}`);
-    setDirectorNotes(activeRecap?.directorNotes || '');
-    setNarrativeDraft(activeRecap?.generatedNarrative || '');
-  }, [selectedSession, activeRecap?.title, activeRecap?.directorNotes, activeRecap?.generatedNarrative]);
+    const sessionChanged = lastLoadedSessionRef.current !== selectedSession;
+    if (sessionChanged) {
+      lastLoadedSessionRef.current = selectedSession;
+      setDraftDirty(false);
+    }
+    if (sessionChanged || !draftDirty) {
+      setTitleDraft(activeRecap?.title || `Session #${selectedSession}`);
+      setDirectorNotes(activeRecap?.directorNotes || '');
+      setNarrativeDraft(activeRecap?.generatedNarrative || '');
+    }
+  }, [selectedSession, draftDirty, activeRecap?.title, activeRecap?.directorNotes, activeRecap?.generatedNarrative]);
+
+  useEffect(() => {
+    const hasUnsaved = draftDirty || noteInput.trim().length > 0;
+    setUnsavedDraft('dm-chronicle', hasUnsaved);
+    return () => setUnsavedDraft('dm-chronicle', false);
+  }, [draftDirty, noteInput, setUnsavedDraft]);
+
+  useEffect(() => {
+    if (!generating) {
+      setGenElapsedSec(0);
+      return;
+    }
+    const id = window.setInterval(() => setGenElapsedSec((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [generating]);
 
   if (!state) return null;
 
@@ -190,8 +215,9 @@ export function DmChroniclePanel({ className = '' }: { className?: string }) {
     }
   };
 
-  const handleGenerate = async () => {
+  const handleGenerate = async (mode: 'ai' | 'local' = 'ai') => {
     setGenerating(true);
+    setGenElapsedSec(0);
     try {
       const res = await sendAction<{ ok?: boolean; recap?: { generatedNarrative?: string; modelUsed?: string } }>(
         'chronicle_action',
@@ -200,14 +226,16 @@ export function DmChroniclePanel({ className = '' }: { className?: string }) {
           sessionNumber: selectedSession,
           title: titleDraft.trim() || `Session #${selectedSession}`,
           directorNotes,
+          mode,
         },
       );
       if (res?.ok && res.recap?.generatedNarrative) {
         setNarrativeDraft(res.recap.generatedNarrative);
+        setDraftDirty(false);
         setSubTab('draft');
         pushLocalToast({
-          title: 'LITRPG CHAPTER READY',
-          message: `Narrated with ${res.recap.modelUsed || 'Gemini'} (Dungeon Crawler Carl AI).`,
+          title: mode === 'local' ? 'FAST LOCAL DRAFT READY' : 'LITRPG CHAPTER READY',
+          message: `Narrated with ${res.recap.modelUsed || 'Gemini'}.`,
           category: 'loot',
         });
       }
@@ -225,6 +253,7 @@ export function DmChroniclePanel({ className = '' }: { className?: string }) {
       generatedNarrative: narrativeDraft,
     });
     if (res?.ok) {
+      setDraftDirty(false);
       pushLocalToast({ title: 'CHAPTER SAVED', message: 'Saved narrative draft to server state.', category: 'info' });
     }
   };
@@ -381,7 +410,10 @@ export function DmChroniclePanel({ className = '' }: { className?: string }) {
               id="chronicle-title-input"
               type="text"
               value={titleDraft}
-              onChange={(e) => setTitleDraft(e.target.value)}
+              onChange={(e) => {
+                setTitleDraft(e.target.value);
+                setDraftDirty(true);
+              }}
               placeholder={`Session #${selectedSession} — Into The Tower`}
             />
           </label>
@@ -393,19 +425,33 @@ export function DmChroniclePanel({ className = '' }: { className?: string }) {
               rows={3}
               placeholder="Spoken banter, character voice moments, MVP shoutouts..."
               value={directorNotes}
-              onChange={(e) => setDirectorNotes(e.target.value)}
+              onChange={(e) => {
+                setDirectorNotes(e.target.value);
+                setDraftDirty(true);
+              }}
             />
           </label>
 
-          <button
-            type="button"
-            id="btn-chronicle-generate"
-            className="btn btn-gold btn-lg"
-            disabled={generating}
-            onClick={handleGenerate}
-          >
-            {generating ? 'Narrating (Tower AI)...' : 'Narrate Chapter (Dungeon Crawler Carl AI)'}
-          </button>
+          <div className="btn-row" style={{ gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              id="btn-chronicle-generate"
+              className="btn btn-gold btn-lg"
+              style={{ flex: '1 1 200px' }}
+              disabled={generating}
+              onClick={() => handleGenerate('ai')}
+            >
+              {generating ? `Narrating (Tower AI)... ${genElapsedSec}s` : 'Narrate Chapter (Dungeon Crawler Carl AI)'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline"
+              disabled={generating}
+              onClick={() => handleGenerate('local')}
+            >
+              ⚡ Fast Local Draft
+            </button>
+          </div>
 
           {/* 1-Tap Session MVP Award */}
           <form onSubmit={handleAwardMvp} className="dm-npc-deploy-drawer">
@@ -464,7 +510,10 @@ export function DmChroniclePanel({ className = '' }: { className?: string }) {
               rows={12}
               placeholder="Click 'Narrate Chapter' to generate your Dungeon Crawler Carl style recap, or paste a chapter here..."
               value={narrativeDraft}
-              onChange={(e) => setNarrativeDraft(e.target.value)}
+              onChange={(e) => {
+                setNarrativeDraft(e.target.value);
+                setDraftDirty(true);
+              }}
             />
           </label>
           <div className="btn-row" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>

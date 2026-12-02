@@ -28,6 +28,12 @@ import {
   type ToastMessage,
   type UnitEffectSpec,
 } from '../../../shared';
+import {
+  buildPlayerCombatant,
+  removeCombatantPreservingTurn,
+  saveCombatSnapshotToBeat,
+  sortCombatantsPreservingTurn,
+} from './beatCombatSync';
 import type { ActionRequestContext } from '../actions/types';
 import { generateSvgPortraitDataUri } from './art';
 import { rollSingleDie } from './dice';
@@ -348,6 +354,19 @@ export function getAllyAuraBonuses(state: GameState, targetChar: Character): { h
   return { hitBonus, dmgBonus, acBonus, drBonus };
 }
 
+export function applyDamageWithTempHp(
+  ch: Character,
+  damage: number,
+): { tempAbsorbed: number; hpLost: number } {
+  const dmg = Math.max(0, Math.round(Number(damage || 0)));
+  if (dmg <= 0) return { tempAbsorbed: 0, hpLost: 0 };
+  const availTemp = Math.max(0, Number(ch.tempHp || 0));
+  const tempAbsorbed = Math.min(availTemp, dmg);
+  ch.tempHp = availTemp - tempAbsorbed;
+  const hpLost = dmg - tempAbsorbed;
+  return { tempAbsorbed, hpLost };
+}
+
 export function applyIncomingDamageToCharacter(
   ctx: ActionRequestContext,
   ch: Character,
@@ -417,7 +436,12 @@ export function applyIncomingDamageToCharacter(
     notes.push(`Reflective Carapace (${mods.reflectDamageOnHit} dmg)`);
   }
 
-  let nextHp = ch.hp - dmgTaken;
+  const { tempAbsorbed, hpLost } = applyDamageWithTempHp(ch, dmgTaken);
+  if (tempAbsorbed > 0) {
+    notes.push(`${tempAbsorbed} absorbed by Temp HP`);
+  }
+
+  let nextHp = ch.hp - hpLost;
   if ((ch.combatPassiveFlags.undyingLegendRounds || 0) > 0 && nextHp < 1) {
     nextHp = 1;
     notes.push('Undying Legend (1 HP floor)');
@@ -511,14 +535,8 @@ export function syncCharacterDerived(ctx: ActionRequestContext, charId: string):
   const cbIdx = ctx.state.combat.combatants.findIndex((c) => c.id === charId);
   if (ch.hp <= 0) {
     if (cbIdx >= 0) {
-      ctx.state.combat.combatants.splice(cbIdx, 1);
-      if (ctx.state.combat.combatants.length === 0) {
-        ctx.state.combat.turnIndex = 0;
-      } else if (cbIdx < ctx.state.combat.turnIndex) {
-        ctx.state.combat.turnIndex = Math.max(0, ctx.state.combat.turnIndex - 1);
-      } else if (ctx.state.combat.turnIndex >= ctx.state.combat.combatants.length) {
-        ctx.state.combat.turnIndex = 0;
-      }
+      removeCombatantPreservingTurn(ctx.state, charId);
+      saveCombatSnapshotToBeat(ctx.state);
       pushSystemToast(ctx, {
         title: 'YOU HAVE DIED',
         message: `${ch.name} has fallen and was removed from turn order.`,
@@ -535,6 +553,25 @@ export function syncCharacterDerived(ctx: ActionRequestContext, charId: string):
     cb.hp = ch.hp;
     cb.maxHp = ch.maxHp;
     cb.ac = ch.ac;
+  } else if (ctx.state.combat.active) {
+    const activeBeat = ctx.state.combat.activeBeatId
+      ? (ctx.state.storyBeats || []).find((b) => b.id === ctx.state.combat.activeBeatId)
+      : null;
+    const onActiveBeat = !activeBeat || (activeBeat.arena?.tokens || []).some((t) => t.id === charId);
+    if (onActiveBeat) {
+      const rebuilt = buildPlayerCombatant(ctx.state, charId);
+      if (rebuilt) {
+        ctx.state.combat.combatants.push(rebuilt);
+        sortCombatantsPreservingTurn(ctx.state);
+        saveCombatSnapshotToBeat(ctx.state);
+        pushSystemToast(ctx, {
+          title: 'REVIVED!',
+          message: `${ch.name} recovered above 0 HP and rejoined the turn order!`,
+          category: 'loot',
+          target: ch.id,
+        });
+      }
+    }
   }
 }
 
@@ -699,7 +736,7 @@ export function createNewCharacterRecord(
     ac: char.ac,
     hiddenFromPlayers: false,
   });
-  state.combat.combatants.sort((a, b) => b.initiative - a.initiative);
+  sortCombatantsPreservingTurn(state);
 
   // Add player arena token to all non-resolved story beats so newly invited players can immediately act on the grid
   for (const beat of state.storyBeats || []) {

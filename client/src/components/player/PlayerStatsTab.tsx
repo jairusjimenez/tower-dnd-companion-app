@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   computeCharacterMoveSpaces,
   computePassiveModifiers,
   computeStatModifier,
+  formatActiveUnitEffect,
   getPartyFloor,
+  isPartyInCombat,
   isStatsAndEquipmentLocked,
   type Character,
   type RollLogEntry,
@@ -90,11 +92,25 @@ export function PlayerStatsTab({
     setGachaModalOpen,
     setGachaSpinData,
     setActivePromptModal,
+    setUnsavedDraft,
   } = useVtt();
 
   const [subTab, setSubTab] = useState<StatsSubTab>('attributes');
   const [showFormula, setShowFormula] = useState(false);
   const [inspectKey, setInspectKey] = useState<InspectKey>(null);
+  const [notesDraft, setNotesDraft] = useState(ch.notes || '');
+  const [notesDirty, setNotesDirty] = useState(false);
+
+  useEffect(() => {
+    if (!notesDirty) {
+      setNotesDraft(ch.notes || '');
+    }
+  }, [ch.notes, notesDirty]);
+
+  useEffect(() => {
+    setUnsavedDraft('player-notes', notesDirty);
+    return () => setUnsavedDraft('player-notes', false);
+  }, [notesDirty, setUnsavedDraft]);
 
   if (!state) return null;
 
@@ -325,6 +341,15 @@ export function PlayerStatsTab({
   const hpPct = Math.max(0, Math.min(100, (ch.hp / (ch.maxHp || 1)) * 100));
   const mpPct = ch.maxMp ? Math.max(0, Math.min(100, (ch.mp / ch.maxMp) * 100)) : 0;
   const xpPct = Math.max(0, Math.min(100, ((ch.xp || 0) / xpNext) * 100));
+  const activeEffects = ch.activeEffects || [];
+  const inCombat = isPartyInCombat(state);
+  const isSessionLive = state.session?.status === 'active';
+  const restDisabled = !isSessionLive || inCombat;
+  const restTitle = !isSessionLive
+    ? 'Session is paused — ask your DM to start the session.'
+    : inCombat
+      ? 'Cannot rest while combat is active!'
+      : 'Take a rest between encounters';
 
   return (
     <div className="pstats-shell">
@@ -332,7 +357,14 @@ export function PlayerStatsTab({
       <section className="pstatus-vitals-card rpg-vitals-card" aria-label="Character Vitals">
         <div className="pstatus-vital-row">
           <div className="pstatus-vital-top">
-            <span className="pstatus-vital-label is-hp">HP</span>
+            <span className="pstatus-vital-label is-hp">
+              HP
+              {ch.hp <= 0 && (
+                <span className="tag tag-crimson" style={{ marginLeft: '6px', fontSize: '0.65rem' }}>
+                  💀 FALLEN
+                </span>
+              )}
+            </span>
             <strong id="p-hp-readout" className="pstatus-vital-val">
               {ch.hp} / {ch.maxHp}
               {ch.tempHp ? ` (+${ch.tempHp} Temp)` : ''}
@@ -409,6 +441,51 @@ export function PlayerStatsTab({
               Level Up
             </button>
           </div>
+        </div>
+
+        {activeEffects.length > 0 && (
+          <div id="p-stats-active-effects" className="btn-row mt-xs" style={{ flexWrap: 'wrap', gap: '4px' }}>
+            {activeEffects.slice(0, 4).map((eff) => (
+              <span
+                key={eff.id}
+                className={`tag ${eff.category === 'buff' ? 'tag-green' : 'tag-crimson'}`}
+                title={`${formatActiveUnitEffect(eff)} (from ${eff.sourceName || 'Effect'})`}
+              >
+                {formatActiveUnitEffect(eff)}
+              </span>
+            ))}
+            {activeEffects.length > 4 && (
+              <span
+                className="tag tag-outline"
+                title={activeEffects.slice(4).map((e) => formatActiveUnitEffect(e)).join(' • ')}
+              >
+                +{activeEffects.length - 4} more
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="btn-row mt-xs" style={{ gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            id="btn-p-short-rest"
+            className="btn btn-xs btn-outline"
+            disabled={restDisabled}
+            title={restTitle}
+            onClick={() => sendAction('rest_action', { subAction: 'short_rest', characterId: ch.id })}
+          >
+            ☕ Short Rest
+          </button>
+          <button
+            type="button"
+            id="btn-p-long-rest"
+            className="btn btn-xs btn-cyan"
+            disabled={restDisabled}
+            title={restTitle}
+            onClick={() => sendAction('rest_action', { subAction: 'long_rest', characterId: ch.id })}
+          >
+            🏕️ Long Rest
+          </button>
         </div>
       </section>
 
@@ -883,6 +960,43 @@ export function PlayerStatsTab({
           </div>
         </section>
       )}
+
+      <section className="pstats-panel mt-xs" aria-label="Adventurer Notes">
+        <div className="panel-header">
+          <h4 style={{ margin: 0 }}>Adventurer Notes</h4>
+          {notesDirty && <span className="tag tag-gold">Unsaved</span>}
+        </div>
+        <textarea
+          id="p-character-notes"
+          rows={3}
+          placeholder="Quest clues, NPC promises, loot reminders..."
+          value={notesDraft}
+          onChange={(e) => {
+            setNotesDraft(e.target.value);
+            setNotesDirty(true);
+          }}
+        />
+        <div className="btn-row mt-xs" style={{ justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            id="btn-p-save-notes"
+            className="btn btn-xs btn-cyan"
+            disabled={!notesDirty}
+            onClick={async () => {
+              const res = await sendAction<{ ok?: boolean }>('update_character', {
+                characterId: ch.id,
+                updates: { notes: notesDraft },
+              });
+              if (res?.ok) {
+                setNotesDirty(false);
+                pushLocalToast({ title: 'NOTES SAVED', message: 'Updated Adventurer Notes.', category: 'info' });
+              }
+            }}
+          >
+            Save Notes
+          </button>
+        </div>
+      </section>
 
       <StatInspectorModal
         inspected={inspectedTarget}

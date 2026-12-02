@@ -58,7 +58,7 @@ import {
 } from '../../../shared';
 import { rollSingleDie } from '../services/dice';
 import { manifestBeatFromPrompt, type BeatPresetId } from '../services/beatCrafter';
-import { saveCombatSnapshotToBeat, syncCombatToBeat } from '../services/beatCombatSync';
+import { pruneCombatantsPreservingTurn, saveCombatSnapshotToBeat, syncCombatToBeat } from '../services/beatCombatSync';
 import { applyTerrainOnEnter } from '../services/terrainEffects';
 import {
   advanceSettlementConstructionOnBeatResolved,
@@ -70,6 +70,7 @@ import {
   grantXpToCharacter,
   logPlayerHistory,
   pushSystemToast,
+  recalculateCharacterAcAndDr,
   recordChronicleEvent,
   resetArenaTurnFlags,
   resetCombatPassiveFlags,
@@ -1634,6 +1635,7 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
         trapDmg = Math.max(2, Math.round((openerChar.maxHp || 30) * 0.12));
         openerChar.hp = Math.max(1, Number(openerChar.hp || 1) - trapDmg);
         applyUnitEffect(openerChar, { kind: 'poison', potency: 2, duration: 2 }, `${chest.name} Lock Trap`);
+        recalculateCharacterAcAndDr(ctx.state, openerChar);
         syncCharacterDerived(ctx, openerChar.id);
         pushSystemToast(ctx, {
           title: '🔒 LOCK JAMMED! TRAP TRIGGERED!',
@@ -1752,6 +1754,7 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
         const trapDmg = Math.max(2, Math.max(1, beat.floor || 1) * 3);
         openerChar.hp = Math.max(1, Number(openerChar.hp || 1) - trapDmg);
         applyUnitEffect(openerChar, { kind: trapEffect, potency: 2, duration: 2 }, `${chest.name} Trap`);
+        recalculateCharacterAcAndDr(ctx.state, openerChar);
         syncCharacterDerived(ctx, openerChar.id);
         pushSystemToast(ctx, {
           title: '☠️ CHEST TRAP TRIGGERED!',
@@ -2180,9 +2183,7 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
     });
     if (prunedMonsterIds.size > 0) {
       ctx.state.monsters = (ctx.state.monsters || []).filter((m) => !prunedMonsterIds.has(m.id));
-      if (ctx.state.combat?.combatants) {
-        ctx.state.combat.combatants = ctx.state.combat.combatants.filter((c) => !prunedMonsterIds.has(c.id));
-      }
+      pruneCombatantsPreservingTurn(ctx.state, (c) => !prunedMonsterIds.has(c.id));
     }
 
     // Count how many tokens of each monster name are already attached to the arena map

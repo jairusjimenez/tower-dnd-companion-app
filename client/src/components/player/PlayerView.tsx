@@ -26,6 +26,16 @@ export function PlayerView() {
   } = useVtt();
 
   const [activeTab, setActiveTab] = useState<PlayerTab>('stats');
+  const [visitedTabs, setVisitedTabs] = useState<Set<PlayerTab>>(() => new Set(['stats']));
+
+  useEffect(() => {
+    setVisitedTabs((prev) => {
+      if (prev.has(activeTab)) return prev;
+      const next = new Set(prev);
+      next.add(activeTab);
+      return next;
+    });
+  }, [activeTab]);
 
   const ch = session?.characterId ? state?.characters?.[session.characterId] : undefined;
   const isLive = state?.session?.status === 'active';
@@ -225,26 +235,42 @@ export function PlayerView() {
       )}
 
       <div className={`app-content pview-content ${!isLive ? 'session-readonly' : ''}`} id="player-panels">
-        {activeTab === 'stats' && (
-          <PlayerStatsTab
-            ch={ch}
-            onOpenBeat={(id) => {
-              setActiveBeatDetailId(id);
-              window.scrollTo(0, 0);
-            }}
-            onOpenBeatMap={(id) => setActiveBeatMapId(id)}
-          />
+        {visitedTabs.has('stats') && (
+          <div style={{ display: activeTab === 'stats' ? undefined : 'none' }}>
+            <PlayerStatsTab
+              ch={ch}
+              onOpenBeat={(id) => {
+                setActiveBeatDetailId(id);
+                window.scrollTo(0, 0);
+              }}
+              onOpenBeatMap={(id) => setActiveBeatMapId(id)}
+            />
+          </div>
         )}
-        {activeTab === 'inventory' && <PlayerInventoryTab ch={ch} />}
-        {activeTab === 'magic' && <PlayerSpellsTab ch={ch} />}
-        {activeTab === 'settlement' && <PlayerSettlementTab ch={ch} />}
-        {activeTab === 'map' && (
-          <PlayerTowerTab
-            onOpenBeat={(id) => {
-              setActiveBeatDetailId(id);
-              window.scrollTo(0, 0);
-            }}
-          />
+        {visitedTabs.has('inventory') && (
+          <div style={{ display: activeTab === 'inventory' ? undefined : 'none' }}>
+            <PlayerInventoryTab ch={ch} />
+          </div>
+        )}
+        {visitedTabs.has('magic') && (
+          <div style={{ display: activeTab === 'magic' ? undefined : 'none' }}>
+            <PlayerSpellsTab ch={ch} />
+          </div>
+        )}
+        {visitedTabs.has('settlement') && (
+          <div style={{ display: activeTab === 'settlement' ? undefined : 'none' }}>
+            <PlayerSettlementTab ch={ch} />
+          </div>
+        )}
+        {visitedTabs.has('map') && (
+          <div style={{ display: activeTab === 'map' ? undefined : 'none' }}>
+            <PlayerTowerTab
+              onOpenBeat={(id) => {
+                setActiveBeatDetailId(id);
+                window.scrollTo(0, 0);
+              }}
+            />
+          </div>
         )}
       </div>
 

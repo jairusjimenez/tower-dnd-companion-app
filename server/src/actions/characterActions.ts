@@ -6,6 +6,7 @@ import {
   computeStatModifier,
   getPartyFloor,
   getPassiveOddsForFloor,
+  isPartyInCombat,
   isStatsAndEquipmentLocked,
   levelUpGrowth,
   pickPassiveTier,
@@ -16,6 +17,7 @@ import {
 } from '../../../shared';
 import { generateCharacterArt } from '../services/art';
 import {
+  applyDamageWithTempHp,
   commitState,
   createNewCharacterRecord,
   grantXpToCharacter,
@@ -23,6 +25,7 @@ import {
   pushSystemToast,
   recalculateCharacterAcAndDr,
   recordChronicleEvent,
+  resetArenaTurnFlags,
   resolveAuthorizedCharacter,
   syncCharacterDerived,
 } from '../services/gameHelpers';
@@ -44,7 +47,15 @@ export function updateCharacterAction(ctx: ActionRequestContext, payload: Record
   if (p.level !== undefined) ch.level = Math.max(1, Math.min(99, Number(p.level) || 1));
   if (p.maxHp !== undefined) ch.maxHp = Math.max(1, Number(p.maxHp));
   if (p.hp !== undefined) ch.hp = Math.max(0, Math.min(ch.maxHp, Number(p.hp)));
-  if (p.hpDelta !== undefined) ch.hp = Math.max(0, Math.min(ch.maxHp, ch.hp + Number(p.hpDelta)));
+  if (p.hpDelta !== undefined) {
+    const delta = Number(p.hpDelta);
+    if (delta < 0) {
+      const { hpLost } = applyDamageWithTempHp(ch, Math.abs(delta));
+      ch.hp = Math.max(0, Math.min(ch.maxHp, ch.hp - hpLost));
+    } else {
+      ch.hp = Math.max(0, Math.min(ch.maxHp, ch.hp + delta));
+    }
+  }
   if (p.tempHp !== undefined) ch.tempHp = Math.max(0, Number(p.tempHp));
   if (p.maxMp !== undefined) ch.maxMp = Math.max(0, Number(p.maxMp));
   if (p.mp !== undefined) ch.mp = Math.max(0, Math.min(ch.maxMp, Number(p.mp)));
@@ -560,4 +571,93 @@ export function grantXpAction(ctx: ActionRequestContext, payload: Record<string,
   }
   commitState(ctx);
   return { ok: true, outcomes };
+}
+
+export function restAction(ctx: ActionRequestContext, payload: Record<string, unknown>): ActionResult {
+  const sub = String(payload.subAction || '').trim().toLowerCase();
+  if (sub !== 'short_rest' && sub !== 'long_rest') {
+    return { status: 400, error: 'Invalid rest_action subAction. Use "short_rest" or "long_rest".' };
+  }
+
+  const isDm = ctx.role === 'dm';
+  if (!isDm && isPartyInCombat(ctx.state)) {
+    return { status: 400, error: 'Cannot rest while combat is active!' };
+  }
+
+  let targets: Character[] = [];
+  if (isDm && String(payload.characterId || '') === 'all') {
+    targets = Object.values(ctx.state.characters || {});
+  } else {
+    const { ch, error } = resolveAuthorizedCharacter(
+      ctx,
+      payload.characterId ? String(payload.characterId) : null,
+      'rest',
+    );
+    if (error || !ch) return error!;
+    targets = [ch];
+  }
+
+  if (targets.length === 0) {
+    return { status: 404, error: 'No Adventurers found to rest.' };
+  }
+
+  const restedIds: string[] = [];
+  const targetIdSet = new Set<string>();
+
+  for (const ch of targets) {
+    if (sub === 'short_rest') {
+      const hpRestore = Math.max(1, Math.ceil(Number(ch.maxHp || 1) * 0.5));
+      const mpRestore = Math.max(0, Math.ceil(Number(ch.maxMp || 0) * 0.5));
+      ch.hp = Math.min(ch.maxHp, Math.max(0, Number(ch.hp || 0)) + hpRestore);
+      ch.mp = Math.min(ch.maxMp, Math.max(0, Number(ch.mp || 0)) + mpRestore);
+      ch.activeEffects = (ch.activeEffects || []).filter((e) => e.category === 'buff');
+      ch.combatPassiveFlags = {};
+    } else {
+      ch.hp = ch.maxHp;
+      ch.mp = ch.maxMp;
+      ch.tempHp = 0;
+      ch.activeEffects = [];
+      ch.conditions = [];
+      ch.combatPassiveFlags = {};
+    }
+
+    recalculateCharacterAcAndDr(ctx.state, ch);
+    syncCharacterDerived(ctx, ch.id);
+    restedIds.push(ch.id);
+    targetIdSet.add(ch.id);
+
+    logPlayerHistory(
+      ctx.state,
+      ch.id,
+      'system',
+      sub === 'short_rest'
+        ? 'Short Rest: Restored 50% HP/MP and cleared combat debuffs.'
+        : 'Long Rest: Full HP/MP restored and all conditions/effects cleared.',
+    );
+  }
+
+  resetArenaTurnFlags(ctx.state, restedIds);
+
+  const targetSummary = targets.length === 1 ? targets[0].name : `all ${targets.length} Adventurers`;
+  pushSystemToast(ctx, {
+    title: sub === 'short_rest' ? 'SHORT REST COMPLETE' : 'LONG REST COMPLETE',
+    message:
+      sub === 'short_rest'
+        ? `${targetSummary} took a Short Rest (+50% HP/MP, debuffs cleared).`
+        : `${targetSummary} took a Long Rest (Full HP/MP, all effects cleared).`,
+    category: 'loot',
+  });
+
+  recordChronicleEvent(ctx.state, {
+    floor: getPartyFloor(ctx.state),
+    category: 'story',
+    actor: isDm ? 'Dungeon Master' : targets[0].name,
+    summary:
+      sub === 'short_rest'
+        ? `${targetSummary} completed a Short Rest.`
+        : `${targetSummary} completed a Long Rest.`,
+  });
+
+  commitState(ctx);
+  return { ok: true, subAction: sub, restedIds };
 }

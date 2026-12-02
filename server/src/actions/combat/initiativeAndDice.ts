@@ -28,8 +28,11 @@ import {
 } from '../../services/gameHelpers';
 import { runAiDmTurns } from '../../services/aiDm';
 import {
+  compareCombatantsByInitiative,
   isCombatantValidForBeat,
+  pruneCombatantsPreservingTurn,
   saveCombatSnapshotToBeat,
+  sortCombatantsPreservingTurn,
   syncCombatToBeat,
 } from '../../services/beatCombatSync';
 import { applyTerrainOnTurnStart } from '../../services/terrainEffects';
@@ -283,12 +286,7 @@ export function initiativeAction(ctx: ActionRequestContext, payload: Record<stri
 
   const pruneOffBeatCombatants = () => {
     if (!activeBeatForTurn) return;
-    const prevLen = ctx.state.combat.combatants.length;
-    const filtered = ctx.state.combat.combatants.filter((c) => isCombatantValidForBeat(ctx.state, activeBeatForTurn, c));
-    if (filtered.length > 0 && filtered.length !== prevLen) {
-      ctx.state.combat.combatants = filtered;
-      ctx.state.combat.turnIndex = Math.max(0, Math.min(filtered.length - 1, ctx.state.combat.turnIndex));
-    }
+    pruneCombatantsPreservingTurn(ctx.state, (c) => isCombatantValidForBeat(ctx.state, activeBeatForTurn, c));
   };
 
   if (sub === 'end_turn') {
@@ -395,7 +393,7 @@ export function initiativeAction(ctx: ActionRequestContext, payload: Record<stri
         c.initMod = mod;
         c.initiative = actFirst ? 99 + mod : rollSingleDie(20) + mod;
       }
-      ctx.state.combat.combatants.sort((a, b) => b.initiative - a.initiative);
+      ctx.state.combat.combatants.sort((a, b) => compareCombatantsByInitiative(ctx.state, a, b));
       ctx.state.combat.turnIndex = 0;
       ctx.state.combat.round = 1;
     }
@@ -438,7 +436,7 @@ export function initiativeAction(ctx: ActionRequestContext, payload: Record<stri
         cb.initMod = mod;
         cb.initiative = init;
       }
-      ctx.state.combat.combatants.sort((a, b) => b.initiative - a.initiative);
+      ctx.state.combat.combatants.sort((a, b) => compareCombatantsByInitiative(ctx.state, a, b));
       const modStr = mod >= 0 ? `+${mod}` : `${mod}`;
       initiativeRollEntry = {
         id: `roll-${Date.now()}-${crypto.randomInt(10, 99)}`,
@@ -462,6 +460,31 @@ export function initiativeAction(ctx: ActionRequestContext, payload: Record<stri
         isFumble: rawD20 === 1,
         isSecret: false,
       };
+    }
+  } else if (sub === 'set_initiative') {
+    if (!isDm) return { status: 403, error: 'Only the DM can edit initiative.' };
+    const targetId = String(payload.combatantId || '');
+    const cb = (ctx.state.combat.combatants || []).find((c) => c.id === targetId);
+    if (!cb) return { status: 404, error: 'Combatant not found in turn order.' };
+    cb.initiative = Math.max(-10, Math.min(99, Math.trunc(Number(payload.initiative ?? cb.initiative))));
+    sortCombatantsPreservingTurn(ctx.state);
+  } else if (sub === 'reorder_combatant') {
+    if (!isDm) return { status: 403, error: 'Only the DM can reorder initiative.' };
+    const targetId = String(payload.combatantId || '');
+    const dir = payload.direction === 'down' ? 1 : -1;
+    const list = ctx.state.combat.combatants || [];
+    const idx = list.findIndex((c) => c.id === targetId);
+    if (idx < 0) return { status: 404, error: 'Combatant not found in turn order.' };
+    const swapIdx = idx + dir;
+    if (swapIdx >= 0 && swapIdx < list.length) {
+      const activeId = list[ctx.state.combat.turnIndex]?.id;
+      const tmp = list[idx];
+      list[idx] = list[swapIdx];
+      list[swapIdx] = tmp;
+      if (activeId) {
+        const nextIdx = list.findIndex((c) => c.id === activeId);
+        if (nextIdx >= 0) ctx.state.combat.turnIndex = nextIdx;
+      }
     }
   }
 

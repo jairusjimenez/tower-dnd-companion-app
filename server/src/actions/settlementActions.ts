@@ -1567,7 +1567,11 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
     ch.mp = ch.maxMp;
     const tempBonus = inn.level * 5;
     ch.tempHp = Math.max(Number(ch.tempHp || 0), tempBonus);
+    ch.activeEffects = [];
+    ch.conditions = [];
+    ch.combatPassiveFlags = {};
     settlement.restedCharacterIdsByBeat[restKey] = [...already, ch.id];
+    recalculateCharacterAcAndDr(ctx.state, ch);
     syncCharacterDerived(ctx, ch.id);
     logPlayerHistory(ctx.state, ch.id, 'system', `Rested at ${settlement.name} Sanctuary Inn (Full HP/MP + ${tempBonus} Temp HP)`);
     recordChronicleEvent(ctx.state, {

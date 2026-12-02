@@ -119,7 +119,13 @@ export function DmCombatHud({
   const [toastTarget, setToastTarget] = useState('all');
   const [toastCat, setToastCat] = useState('info');
   const [toastMsg, setToastMsg] = useState('');
+  const [initDrafts, setInitDrafts] = useState<Record<string, string>>({});
   const lastAutoSyncKeyRef = useRef<string>('');
+  const activeTurnPillRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    activeTurnPillRef.current?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  }, [beat.id, activeCombatant?.id, state.combat?.turnIndex, state.combat?.round]);
 
   const offBeatMonsterActive = Boolean(
     activeCombatant?.type === 'monster' && !arenaMonsterIds.has(activeCombatant.id),
@@ -252,31 +258,47 @@ export function DmCombatHud({
         <div className="dmhud-turn-strip">
           <div className="dmhud-turn-pills">
             {relevantCombatants.length > 0 ? (
-              relevantCombatants.map((c) => {
-                const isActive = activeCombatant?.id === c.id;
-                const isMon = c.type === 'monster';
-                const unitHp = isMon
-                  ? (state.monsters || []).find((m) => m.id === c.id)?.hp
-                  : state.characters?.[c.id]?.hp;
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    className={`dmhud-turn-pill ${isActive ? 'active' : ''} ${isMon ? 'is-mon' : 'is-pc'}`}
-                    onClick={() => {
-                      if (isMon && !hasTurnOrder) {
-                        setSelectedTokenId(c.id);
-                      }
-                    }}
-                  >
-                    <span>{isActive ? '⚔️' : isMon ? '👹' : '🛡️'}</span>
-                    <span>{c.name}</span>
-                    {unitHp !== undefined && unitHp !== null && (
-                      <span className="dmhud-turn-hp">{unitHp}HP</span>
-                    )}
-                  </button>
-                );
-              })
+              (() => {
+                const initCounts: Record<string, number> = {};
+                for (const comb of relevantCombatants) {
+                  const key = String(comb.initiative ?? '');
+                  initCounts[key] = (initCounts[key] || 0) + 1;
+                }
+                return relevantCombatants.map((c) => {
+                  const isActive = activeCombatant?.id === c.id;
+                  const isMon = c.type === 'monster';
+                  const isTied = (initCounts[String(c.initiative ?? '')] || 0) > 1;
+                  const unitHp = isMon
+                    ? (state.monsters || []).find((m) => m.id === c.id)?.hp
+                    : state.characters?.[c.id]?.hp;
+                  return (
+                    <button
+                      key={c.id}
+                      ref={isActive ? activeTurnPillRef : undefined}
+                      type="button"
+                      className={`dmhud-turn-pill ${isActive ? 'active' : ''} ${isMon ? 'is-mon' : 'is-pc'}`}
+                      title={isTied ? `Initiative ${c.initiative} (Tie broken by AGI)` : `Initiative ${c.initiative}`}
+                      onClick={() => {
+                        if (isMon && !hasTurnOrder) {
+                          setSelectedTokenId(c.id);
+                        }
+                      }}
+                    >
+                      <span>{isActive ? '⚔️' : isMon ? '👹' : '🛡️'}</span>
+                      <span
+                        className={`tag ${isTied ? 'tag-gold' : 'tag-outline'}`}
+                        style={{ padding: '0 4px', fontSize: '0.68rem' }}
+                      >
+                        {c.initiative}{isTied ? '=' : ''}
+                      </span>
+                      <span>{c.name}</span>
+                      {unitHp !== undefined && unitHp !== null && (
+                        <span className="dmhud-turn-hp">{unitHp}HP</span>
+                      )}
+                    </button>
+                  );
+                });
+              })()
             ) : (
               <span className="small muted">No initiative rolled yet — tap Roll to start turn order.</span>
             )}
@@ -662,7 +684,7 @@ export function DmCombatHud({
             className={`dmhud-tab-btn ${activeSheet === 'loot' ? 'active' : ''}`}
             onClick={() => toggleSheet('loot')}
           >
-            Loot &amp; NPCs ({lootCount})
+            Loot ({lootCount})
           </button>
         </nav>
       </footer>
@@ -702,27 +724,32 @@ export function DmCombatHud({
                   {arenaMons.length > 0 ? (
                     arenaMons.map((tok) => {
                       const liveMon = (state.monsters || []).find((m) => m.id === tok.id);
+                      const combatCb = relevantCombatants.find((c) => c.id === tok.id);
                       const hp = liveMon ? liveMon.hp : tok.hp;
                       const maxHp = liveMon ? liveMon.maxHp : tok.maxHp;
                       const pct = maxHp && hp !== null ? Math.max(0, Math.min(100, (hp / maxHp) * 100)) : 0;
                       const isActive = activeMonTok?.id === tok.id;
+                      const draftVal = initDrafts[tok.id] ?? String(combatCb?.initiative ?? '');
                       return (
-                        <button
+                        <div
                           key={tok.id}
-                          type="button"
-                          className={`item-card dmhud-select-card ${isActive ? 'card-glow-crimson' : ''}`}
-                          onClick={() => {
-                            if (!hasTurnOrder) setSelectedTokenId(tok.id);
-                            setActiveSheet('none');
-                          }}
+                          className={`dm-bestiary-card ${isActive ? 'card-glow-crimson' : ''}`}
                         >
-                          <div className="item-card-top">
-                            <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                              <TokenIconSvg type="monster" name={tok.name} iconId={liveMon?.iconId ?? tok.iconId} size={20} />
-                              {tok.name}
+                          <div className="dm-bestiary-head">
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-outline"
+                              style={{ flex: 1, justifyContent: 'flex-start', gap: '6px' }}
+                              onClick={() => {
+                                if (!hasTurnOrder) setSelectedTokenId(tok.id);
+                                setActiveSheet('none');
+                              }}
+                            >
+                              <TokenIconSvg type="monster" name={tok.name} iconId={liveMon?.iconId ?? tok.iconId} size={18} />
+                              <strong>{tok.name}</strong>
                               {activeTurnMonsterId === tok.id && <span className="tag tag-gold">TURN</span>}
-                            </strong>
-                            <span className="small">
+                            </button>
+                            <span className="small muted">
                               {hp ?? 0}/{maxHp ?? 0} HP • AC {liveMon?.ac ?? '?'} • DR {liveMon?.dr ?? 0}
                             </span>
                           </div>
@@ -734,7 +761,97 @@ export function DmCombatHud({
                               ))}
                             </div>
                           )}
-                        </button>
+                          <div className="dm-bestiary-actions" style={{ marginTop: '6px', flexWrap: 'wrap', gap: '4px' }}>
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-danger-outline"
+                              onClick={() => void sendAction('update_monster', { monsterId: tok.id, hpDelta: -5 })}
+                            >
+                              -5 HP
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-danger-outline"
+                              onClick={() => void sendAction('update_monster', { monsterId: tok.id, hpDelta: -15 })}
+                            >
+                              -15 HP
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-cyan"
+                              onClick={() => void sendAction('update_monster', { monsterId: tok.id, hpDelta: 10 })}
+                            >
+                              +10 HP
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-danger"
+                              onClick={() => void sendAction('update_monster', { monsterId: tok.id, hp: 0 })}
+                            >
+                              💀 Kill
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-outline"
+                              onClick={() => void sendAction('update_monster', { monsterId: tok.id, remove: true })}
+                            >
+                              🗑️ Remove
+                            </button>
+                            {combatCb && (
+                              <div className="btn-row" style={{ gap: '4px', marginLeft: 'auto', alignItems: 'center' }}>
+                                <span className="small muted">Init:</span>
+                                <input
+                                  type="number"
+                                  aria-label={`${tok.name} initiative`}
+                                  value={draftVal}
+                                  style={{ width: '52px', minHeight: '28px', padding: '2px 6px' }}
+                                  onChange={(e) => setInitDrafts((prev) => ({ ...prev, [tok.id]: e.target.value }))}
+                                  onBlur={() => {
+                                    const n = Number(draftVal);
+                                    if (Number.isFinite(n) && n !== combatCb.initiative) {
+                                      void sendAction('initiative_action', {
+                                        subAction: 'set_initiative',
+                                        combatantId: tok.id,
+                                        initiative: n,
+                                        beatId: beat.id,
+                                      });
+                                    }
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  className="btn btn-xs btn-outline"
+                                  aria-label={`Move ${tok.name} up in initiative`}
+                                  onClick={() =>
+                                    void sendAction('initiative_action', {
+                                      subAction: 'reorder_combatant',
+                                      combatantId: tok.id,
+                                      direction: 'up',
+                                      beatId: beat.id,
+                                    })
+                                  }
+                                >
+                                  ▲
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-xs btn-outline"
+                                  aria-label={`Move ${tok.name} down in initiative`}
+                                  onClick={() =>
+                                    void sendAction('initiative_action', {
+                                      subAction: 'reorder_combatant',
+                                      combatantId: tok.id,
+                                      direction: 'down',
+                                      beatId: beat.id,
+                                    })
+                                  }
+                                >
+                                  ▼
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       );
                     })
                   ) : (

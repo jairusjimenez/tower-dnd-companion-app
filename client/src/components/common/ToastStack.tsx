@@ -5,7 +5,12 @@ export function ToastStack() {
   return (
     <div id="toast-stack" className="toast-stack" aria-live="polite">
       {toasts.map((toast) => (
-        <div key={toast.id} className={`toast-card ${toast.category || 'info'}`}>
+        <div
+          key={toast.id}
+          className={`toast-card ${toast.category || 'info'}`}
+          onClick={() => dismissToast(toast.id)}
+          style={{ cursor: 'pointer' }}
+        >
           <div>
             <div className="toast-title">[{toast.title || 'SYSTEM NOTICE'}]</div>
             <div className="toast-body">{toast.message}</div>
