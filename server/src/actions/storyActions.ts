@@ -41,6 +41,7 @@ import {
   type ChestPassiveTrigger,
   type ChestTier,
   type EquipmentSlot,
+  type ExplorationBeatState,
   type GameState,
   type MapChest,
   type MapToken,
@@ -59,6 +60,7 @@ import {
 } from '../../../shared';
 import { rollSingleDie } from '../services/dice';
 import { manifestBeatFromPrompt, type BeatPresetId } from '../services/beatCrafter';
+import { manifestExplorationBeat } from '../services/explorationCrafter';
 import { pruneCombatantsPreservingTurn, saveCombatSnapshotToBeat, syncCombatToBeat } from '../services/beatCombatSync';
 import { applyTerrainOnEnter } from '../services/terrainEffects';
 import {
@@ -702,6 +704,62 @@ function tryEvaluatePromptBranches(ctx: ActionRequestContext, beat: StoryBeat, p
   }
 }
 
+function normalizeExplorationState(
+  raw: Partial<ExplorationBeatState>,
+  fallbackBiome = 'forest',
+): ExplorationBeatState {
+  const nodes = Array.isArray(raw.nodes)
+    ? raw.nodes.map((n, idx) => ({
+        ...n,
+        id: String(n.id || `node-${idx}`),
+        x: Math.max(0, Math.min(100, Number(n.x ?? 50))),
+        y: Math.max(0, Math.min(100, Number(n.y ?? 50))),
+        kind: n.kind || 'landmark',
+        title: String(n.title || `Waypoint ${idx + 1}`).slice(0, 64),
+        description: String(n.description || '').slice(0, 420),
+        visited: Boolean(n.visited),
+        revealed: Boolean(n.revealed),
+        resolved: Boolean(n.resolved),
+      }))
+    : [];
+  const edges = Array.isArray(raw.edges) ? raw.edges : [];
+  const originNode = nodes.find((n) => n.kind === 'origin') || nodes[0];
+  const destNode = nodes.find((n) => n.kind === 'destination') || nodes[nodes.length - 1];
+  const pace = raw.pace === 'cautious' || raw.pace === 'forced' ? raw.pace : 'normal';
+  return {
+    originLabel: String(raw.originLabel || originNode?.title || 'Origin').slice(0, 48),
+    destinationLabel: String(raw.destinationLabel || destNode?.title || 'Destination').slice(0, 48),
+    biome: String(raw.biome || fallbackBiome || 'forest'),
+    weather: raw.weather && typeof raw.weather === 'object'
+      ? {
+          id: String(raw.weather.id || 'overcast_calm'),
+          label: String(raw.weather.label || 'Overcast Calm'),
+          effectSummary: String(raw.weather.effectSummary || ''),
+          ambushMod: Number(raw.weather.ambushMod ?? 0),
+          checkMod: Number(raw.weather.checkMod ?? 0),
+        }
+      : {
+          id: 'overcast_calm',
+          label: 'Overcast Calm',
+          effectSummary: 'Steady tower air with mild haze.',
+          ambushMod: 0,
+          checkMod: 0,
+        },
+    pace,
+    threat: Math.max(0, Math.min(100, Math.round(Number(raw.threat ?? 10)))),
+    currentNodeId: String(raw.currentNodeId || originNode?.id || ''),
+    previousNodeId: raw.previousNodeId ?? null,
+    destinationNodeId: String(raw.destinationNodeId || destNode?.id || ''),
+    nodes,
+    edges,
+    partyRoles: raw.partyRoles && typeof raw.partyRoles === 'object' ? { ...raw.partyRoles } : {},
+    moveVotes: raw.moveVotes && typeof raw.moveVotes === 'object' ? { ...raw.moveVotes } : {},
+    activeSkirmish: raw.activeSkirmish ?? null,
+    pendingHighThreatAmbush: raw.pendingHighThreatAmbush ?? null,
+    travelLog: Array.isArray(raw.travelLog) ? raw.travelLog : [],
+  };
+}
+
 export async function storyAction(ctx: ActionRequestContext, payload: Record<string, unknown>): Promise<ActionResult> {
   const isDm = ctx.role === 'dm';
   ctx.state.storyBeats = ctx.state.storyBeats || [];
@@ -714,9 +772,12 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
   if (sub === 'manifest_beat_draft') {
     const floorNum = Math.max(1, Math.min(100, Math.trunc(Number(payload.floor) || 1)));
     const floorObj = (ctx.state.map?.floors || []).find((f) => Number(f.number) === floorNum);
-    const themeId = String(payload.themeId || floorObj?.theme || 'forest').trim() || 'forest';
+    const themeId = String(payload.themeId || payload.biome || floorObj?.theme || 'forest').trim() || 'forest';
     const preset = typeof payload.preset === 'string' ? (payload.preset as BeatPresetId) : undefined;
-    const beatType = payload.beatType === 'combat' || payload.beatType === 'narration' ? payload.beatType : undefined;
+    const beatType =
+      payload.beatType === 'combat' || payload.beatType === 'narration' || payload.beatType === 'exploration'
+        ? payload.beatType
+        : undefined;
     const draft = await manifestBeatFromPrompt({
       prompt: typeof payload.prompt === 'string' ? payload.prompt : '',
       preset,
@@ -724,6 +785,9 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       floor: floorNum,
       themeId,
       gridSize: Number(payload.gridSize || 20),
+      originLabel: typeof payload.originLabel === 'string' ? payload.originLabel : undefined,
+      destinationLabel: typeof payload.destinationLabel === 'string' ? payload.destinationLabel : undefined,
+      nodeCount: payload.nodeCount !== undefined ? Number(payload.nodeCount) : undefined,
       bestiary: ctx.state.bestiary,
       npcRoster: ctx.state.npcRoster,
       treasureCatalog: ctx.state.treasureCatalog,
@@ -736,8 +800,13 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
   if (sub === 'add_beat') {
     const title = String(payload.title || '').trim();
     if (!title) return { status: 400, error: 'Story beat title is required.' };
-    const beatType = payload.beatType === 'narration' ? 'narration' : 'combat';
-    const encounters = beatType === 'narration' ? [] : Array.isArray(payload.encounters) ? (payload.encounters as BeatEncounterSpec[]) : [];
+    const beatType =
+      payload.beatType === 'narration'
+        ? 'narration'
+        : payload.beatType === 'exploration'
+          ? 'exploration'
+          : 'combat';
+    const encounters = beatType !== 'combat' ? [] : Array.isArray(payload.encounters) ? (payload.encounters as BeatEncounterSpec[]) : [];
     const treasures = Array.isArray(payload.treasures) ? (payload.treasures as BeatTreasureSpec[]) : [];
     const npcs = Array.isArray(payload.npcs) ? (payload.npcs as Array<Record<string, unknown>>) : [];
     const rawPrompts = Array.isArray(payload.prompts) ? (payload.prompts as Array<Record<string, unknown>>) : [];
@@ -805,74 +874,110 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
         answers: [],
       });
     }
+    const beatFloor = Math.max(1, Number(payload.floor || 1));
     const gridCols = Math.max(5, Math.min(100, Number(payload.gridCols || payload.gridSize || 20)));
     const gridRows = Math.max(5, Math.min(100, Number(payload.gridRows || payload.gridSize || 20)));
-    const arena = createDefaultBeatArena(gridCols, gridRows, ctx.state.characters);
+    const floorObj = (ctx.state.map?.floors || []).find((f) => Number(f.number) === beatFloor);
+    const fallbackBiome = String(
+      typeof payload.biome === 'string' && VALID_FLOOR_THEME_IDS.includes(payload.biome)
+        ? payload.biome
+        : floorObj?.theme || 'forest',
+    );
+    const arena =
+      beatType === 'exploration'
+        ? { cols: gridCols, rows: gridRows, biome: fallbackBiome, terrain: [], tokens: [], chests: [] }
+        : createDefaultBeatArena(gridCols, gridRows, ctx.state.characters);
 
-    if (typeof payload.biome === 'string' && VALID_FLOOR_THEME_IDS.includes(payload.biome)) {
-      arena.biome = payload.biome;
-    }
-    if (payload.playerPositions && typeof payload.playerPositions === 'object') {
-      const positions = payload.playerPositions as Record<string, { x?: number; y?: number }>;
-      arena.startPositions = {};
-      for (const tok of arena.tokens) {
-        const pos = positions[tok.id];
-        if (pos && pos.x !== undefined && pos.y !== undefined) {
-          tok.x = Math.max(0, Math.min(gridCols - 1, Math.trunc(Number(pos.x))));
-          tok.y = Math.max(0, Math.min(gridRows - 1, Math.trunc(Number(pos.y))));
+    if (beatType !== 'exploration') {
+      if (typeof payload.biome === 'string' && VALID_FLOOR_THEME_IDS.includes(payload.biome)) {
+        arena.biome = payload.biome;
+      }
+      if (payload.playerPositions && typeof payload.playerPositions === 'object') {
+        const positions = payload.playerPositions as Record<string, { x?: number; y?: number }>;
+        arena.startPositions = {};
+        for (const tok of arena.tokens) {
+          const pos = positions[tok.id];
+          if (pos && pos.x !== undefined && pos.y !== undefined) {
+            tok.x = Math.max(0, Math.min(gridCols - 1, Math.trunc(Number(pos.x))));
+            tok.y = Math.max(0, Math.min(gridRows - 1, Math.trunc(Number(pos.y))));
+          }
+          arena.startPositions[tok.id] = { x: tok.x, y: tok.y };
         }
-        arena.startPositions[tok.id] = { x: tok.x, y: tok.y };
+      }
+      if (npcs.length > 0) {
+        arena.startPositions = arena.startPositions || {};
+        npcs.forEach((n, idx) => {
+          const npcTok = createNpcArenaToken(n, idx, gridCols, gridRows);
+          arena.tokens.push(npcTok);
+          arena.startPositions![npcTok.id] = { x: npcTok.x, y: npcTok.y };
+        });
+      }
+      if (Array.isArray(payload.chests)) {
+        arena.chests = (payload.chests as Array<Record<string, unknown>>).map((c, i) => ({
+          id: `chest-${Date.now().toString(36)}-${i}-${crypto.randomInt(10, 99)}`,
+          name: String(c.name || `${CHEST_TIERS.includes(String(c.tier) as ChestTier) ? String(c.tier) : 'Common'} Chest`).slice(0, 50),
+          tier: (CHEST_TIERS.includes(String(c.tier) as ChestTier) ? String(c.tier) : 'Common') as ChestTier,
+          x: Math.max(0, Math.min(gridCols - 1, Math.trunc(Number(c.x || 0)))),
+          y: Math.max(0, Math.min(gridRows - 1, Math.trunc(Number(c.y || 0)))),
+          gold: Math.max(0, Number(c.gold || 0)),
+          manaStones: Math.max(0, Number(c.manaStones || 0)),
+          itemName: String(c.itemName || '').slice(0, 50),
+          itemCategory: String(c.itemCategory || 'relic'),
+          opened: false,
+        }));
+      }
+      if (Array.isArray(payload.terrain) && payload.terrain.length > 0) {
+        arena.terrain = (payload.terrain as Array<{ x?: number; y?: number; type?: string; w?: number; h?: number; featureId?: string; isAnchor?: boolean }>)
+          .filter((t) => VALID_TERRAIN_TYPES.includes(String(t.type) as TerrainType))
+          .map((t) => ({
+            x: Math.max(0, Math.min(gridCols - 1, Math.trunc(Number(t.x || 0)))),
+            y: Math.max(0, Math.min(gridRows - 1, Math.trunc(Number(t.y || 0)))),
+            type: t.type as TerrainType,
+            ...(t.w !== undefined ? { w: Math.max(1, Math.trunc(Number(t.w))) } : {}),
+            ...(t.h !== undefined ? { h: Math.max(1, Math.trunc(Number(t.h))) } : {}),
+            ...(t.featureId ? { featureId: String(t.featureId) } : {}),
+            ...(t.isAnchor !== undefined ? { isAnchor: Boolean(t.isAnchor) } : {}),
+          }));
+      } else if (payload.arenaPrompt) {
+        const occ = new Set([
+          ...arena.tokens.map((t) => `${t.x},${t.y}`),
+          ...arena.chests.map((c) => `${c.x},${c.y}`),
+        ]);
+        const gen = generateArenaTerrainFromPrompt(String(payload.arenaPrompt), gridCols, gridRows, arena.biome, occ);
+        arena.biome = gen.biome;
+        arena.terrain = gen.terrain;
       }
     }
-    if (npcs.length > 0) {
-      arena.startPositions = arena.startPositions || {};
-      npcs.forEach((n, idx) => {
-        const npcTok = createNpcArenaToken(n, idx, gridCols, gridRows);
-        arena.tokens.push(npcTok);
-        arena.startPositions![npcTok.id] = { x: npcTok.x, y: npcTok.y };
-      });
-    }
-    if (Array.isArray(payload.chests)) {
-      arena.chests = (payload.chests as Array<Record<string, unknown>>).map((c, i) => ({
-        id: `chest-${Date.now().toString(36)}-${i}-${crypto.randomInt(10, 99)}`,
-        name: String(c.name || `${CHEST_TIERS.includes(String(c.tier) as ChestTier) ? String(c.tier) : 'Common'} Chest`).slice(0, 50),
-        tier: (CHEST_TIERS.includes(String(c.tier) as ChestTier) ? String(c.tier) : 'Common') as ChestTier,
-        x: Math.max(0, Math.min(gridCols - 1, Math.trunc(Number(c.x || 0)))),
-        y: Math.max(0, Math.min(gridRows - 1, Math.trunc(Number(c.y || 0)))),
-        gold: Math.max(0, Number(c.gold || 0)),
-        manaStones: Math.max(0, Number(c.manaStones || 0)),
-        itemName: String(c.itemName || '').slice(0, 50),
-        itemCategory: String(c.itemCategory || 'relic'),
-        opened: false,
-      }));
-    }
-    if (Array.isArray(payload.terrain) && payload.terrain.length > 0) {
-      arena.terrain = (payload.terrain as Array<{ x?: number; y?: number; type?: string; w?: number; h?: number; featureId?: string; isAnchor?: boolean }>)
-        .filter((t) => VALID_TERRAIN_TYPES.includes(String(t.type) as TerrainType))
-        .map((t) => ({
-          x: Math.max(0, Math.min(gridCols - 1, Math.trunc(Number(t.x || 0)))),
-          y: Math.max(0, Math.min(gridRows - 1, Math.trunc(Number(t.y || 0)))),
-          type: t.type as TerrainType,
-          ...(t.w !== undefined ? { w: Math.max(1, Math.trunc(Number(t.w))) } : {}),
-          ...(t.h !== undefined ? { h: Math.max(1, Math.trunc(Number(t.h))) } : {}),
-          ...(t.featureId ? { featureId: String(t.featureId) } : {}),
-          ...(t.isAnchor !== undefined ? { isAnchor: Boolean(t.isAnchor) } : {}),
-        }));
-    } else if (payload.arenaPrompt) {
-      const occ = new Set([
-        ...arena.tokens.map((t) => `${t.x},${t.y}`),
-        ...arena.chests.map((c) => `${c.x},${c.y}`),
-      ]);
-      const gen = generateArenaTerrainFromPrompt(String(payload.arenaPrompt), gridCols, gridRows, arena.biome, occ);
-      arena.biome = gen.biome;
-      arena.terrain = gen.terrain;
+
+    let exploration: ExplorationBeatState | undefined;
+    if (beatType === 'exploration') {
+      if (payload.exploration && typeof payload.exploration === 'object') {
+        exploration = normalizeExplorationState(payload.exploration as Partial<ExplorationBeatState>, fallbackBiome);
+      } else {
+        const crafted = await manifestExplorationBeat({
+          prompt: String(payload.narration || title),
+          floor: beatFloor,
+          biome: fallbackBiome,
+          originLabel: typeof payload.originLabel === 'string' ? payload.originLabel : undefined,
+          destinationLabel: typeof payload.destinationLabel === 'string' ? payload.destinationLabel : undefined,
+          nodeCount: payload.nodeCount !== undefined ? Number(payload.nodeCount) : undefined,
+          bestiary: ctx.state.bestiary || [],
+          npcs: ctx.state.npcRoster || [],
+          skipAi: true,
+        });
+        exploration = crafted.exploration;
+      }
     }
 
     const beat: StoryBeat = {
       id: `beat-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
       order: ctx.state.storyBeats.length + 1,
-      floor: Math.max(1, Number(payload.floor || 1)),
+      floor: beatFloor,
       beatType,
+      ...(typeof payload.returnToBeatId === 'string' && payload.returnToBeatId.trim()
+        ? { returnToBeatId: payload.returnToBeatId.trim() }
+        : {}),
+      ...(exploration ? { exploration } : {}),
       title: title.slice(0, 80),
       narration: String(payload.narration || '').slice(0, 800),
       dmSecret: String(payload.dmSecret || '').slice(0, 500),
@@ -2344,8 +2449,14 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
     }
     if (Array.isArray(payload.encounters)) beat.encounters = payload.encounters as BeatEncounterSpec[];
     if (Array.isArray(payload.treasures)) beat.treasures = payload.treasures as BeatTreasureSpec[];
-    if (payload.beatType === 'narration' || payload.beatType === 'combat') {
+    if (payload.beatType === 'narration' || payload.beatType === 'combat' || payload.beatType === 'exploration') {
       beat.beatType = payload.beatType;
+    }
+    if (payload.exploration && typeof payload.exploration === 'object') {
+      beat.exploration = normalizeExplorationState(
+        payload.exploration as Partial<ExplorationBeatState>,
+        arena.biome || 'forest',
+      );
     }
   } else if (sub === 'retry_beat_combat') {
     beat.status = 'active';

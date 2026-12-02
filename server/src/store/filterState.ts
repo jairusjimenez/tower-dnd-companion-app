@@ -3,6 +3,8 @@ import {
   computeSegmentedBarTicks,
   getPartyFloor,
   getPassiveOddsForFloor,
+  type ExplorationBeatState,
+  type ExplorationNode,
   type FilteredGameState,
   type GameState,
   type Monster,
@@ -74,6 +76,45 @@ export function sanitizeAccounts(
     };
   }
   return clean;
+}
+
+export function maskExplorationForRole(
+  exp: ExplorationBeatState,
+  role: UserRole,
+): ExplorationBeatState {
+  if (role === 'dm') return exp;
+
+  const maskedNodes: ExplorationNode[] = (exp.nodes || []).map((node) => {
+    if (!node.revealed) {
+      return {
+        id: node.id,
+        x: node.x,
+        y: node.y,
+        kind: 'unknown',
+        title: 'Unexplored Waypoint',
+        description: '',
+        visited: Boolean(node.visited),
+        revealed: false,
+        resolved: Boolean(node.resolved),
+      };
+    }
+    const { dmNote: _dmNote, ...revealedSafeNode } = node;
+    return revealedSafeNode;
+  });
+
+  return {
+    ...exp,
+    nodes: maskedNodes,
+    pendingHighThreatAmbush: exp.pendingHighThreatAmbush
+      ? {
+          nodeId: exp.pendingHighThreatAmbush.nodeId,
+          title: exp.pendingHighThreatAmbush.title,
+          threatReason: exp.pendingHighThreatAmbush.threatReason,
+          linkedCombatBeatId: exp.pendingHighThreatAmbush.linkedCombatBeatId ?? null,
+          enemies: [],
+        }
+      : null,
+  };
 }
 
 export function filterStateForRole(
@@ -191,7 +232,11 @@ export function filterStateForRole(
         const arenaChests = (arena.chests || []).map((c) =>
           !isDm && c.kind === 'mimic' ? { ...c, kind: 'standard' as const, mimicTriggered: undefined } : c,
         );
-        const mapped = { ...b, arena: { ...arena, tokens: arenaTokens, chests: arenaChests } };
+        const mapped = {
+          ...b,
+          arena: { ...arena, tokens: arenaTokens, chests: arenaChests },
+          ...(b.exploration ? { exploration: maskExplorationForRole(b.exploration, role) } : {}),
+        };
         return isDm ? mapped : { ...mapped, dmSecret: null };
       }),
     systemMessages: filteredMessages,

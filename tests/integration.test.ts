@@ -4068,6 +4068,117 @@ async function runTests(): Promise<void> {
       'Exploration beat must not mark party as in combat',
     );
 
+    // Task 2: Procedural Exploration Trail Crafter, add_beat Support & Player Masking
+    const expDraftRes = await dm.action('story_action', {
+      subAction: 'manifest_beat_draft',
+      preset: 'exploration',
+      prompt: 'Journey through mist-shrouded ruins toward Obsidian Gate',
+      floor: 2,
+      originLabel: 'Ashgate',
+      destinationLabel: 'Obsidian Gate',
+      nodeCount: 7,
+      skipAi: true,
+    });
+    assert.strictEqual(expDraftRes.status, 200, 'manifest_beat_draft for exploration must return 200');
+    const expDraft = expDraftRes.data.draft;
+    assert.strictEqual(expDraft.beatType, 'exploration', 'Exploration draft must have beatType exploration');
+    assert.ok(expDraft.exploration, 'Exploration draft must include exploration state');
+    assert.strictEqual(expDraft.exploration.nodes.length, 7, 'Exploration draft must honor nodeCount: 7');
+    assert.ok(
+      !String(expDraft.title || '').toLowerCase().includes('climber') &&
+        !String(expDraft.narration || '').toLowerCase().includes('climber'),
+      'Exploration copy must use Adventurers instead of Climbers',
+    );
+
+    const expAddRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      beatType: 'exploration',
+      title: expDraft.title,
+      narration: expDraft.narration,
+      floor: 2,
+      xpReward: expDraft.xpReward,
+      exploration: expDraft.exploration,
+      presentNow: true,
+    });
+    assert.strictEqual(expAddRes.status, 200, 'add_beat for exploration must return 200');
+    const expBeat = expAddRes.data.beat;
+    assert.strictEqual(expBeat.beatType, 'exploration', 'Persisted beat must keep beatType exploration');
+    assert.ok(expBeat.exploration, 'Persisted beat must include exploration state');
+    assert.strictEqual(expBeat.exploration.nodes.length, 7, 'Persisted exploration must have 7 nodes');
+    assert.strictEqual(expBeat.exploration.originLabel, 'Ashgate');
+    assert.strictEqual(expBeat.exploration.destinationLabel, 'Obsidian Gate');
+    assert.strictEqual((expBeat.encounters || []).length, 0, 'Exploration beat must not populate combat encounters');
+    assert.strictEqual(
+      (expBeat.arena?.tokens || []).filter((t: any) => t.type === 'monster').length,
+      0,
+      'Exploration beat must not spawn 20x20 monster tokens',
+    );
+
+    // Non-overlapping node spacing & 0..100 bounds
+    for (let i = 0; i < expBeat.exploration.nodes.length; i++) {
+      const a = expBeat.exploration.nodes[i];
+      assert.ok(a.x >= 0 && a.x <= 100 && a.y >= 0 && a.y <= 100, 'Node coords must be in 0..100');
+      for (let j = i + 1; j < expBeat.exploration.nodes.length; j++) {
+        const b = expBeat.exploration.nodes[j];
+        assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 15, 'Nodes must have non-overlapping spacing');
+      }
+    }
+
+    const expOrigin = expBeat.exploration.nodes.find((n: any) => n.kind === 'origin');
+    const expDest = expBeat.exploration.nodes.find((n: any) => n.kind === 'destination');
+    assert.ok(expOrigin, 'Exploration trail must include an origin node');
+    assert.ok(expDest, 'Exploration trail must include a destination node');
+    assert.strictEqual(
+      expBeat.exploration.currentNodeId,
+      expOrigin.id,
+      'Exploration currentNodeId must start at origin node',
+    );
+    assert.strictEqual(expOrigin.revealed, true, 'Origin node must start revealed');
+    assert.strictEqual(expOrigin.visited, true, 'Origin node must start visited');
+    assert.strictEqual(expOrigin.resolved, true, 'Origin node must start resolved');
+    assert.strictEqual(expDest.revealed, true, 'Destination node must start revealed');
+    const distantUnrevealed = expBeat.exploration.nodes.filter((n: any) => !n.revealed);
+    assert.ok(distantUnrevealed.length >= 1, 'Distant unvisited nodes must start with revealed === false');
+
+    // Review Focus #1: Player fog-of-war masking in GET /api/state
+    const playerExpState = await heroPlayer.get('/api/state');
+    assert.strictEqual(playerExpState.status, 200);
+    const playerExpBeat = (playerExpState.data.storyBeats || []).find((b: any) => b.id === expBeat.id);
+    assert.ok(playerExpBeat && playerExpBeat.exploration, 'Presented exploration beat must be visible to player');
+    const playerUnrevealedNodes = playerExpBeat.exploration.nodes.filter((n: any) => !n.revealed);
+    assert.ok(playerUnrevealedNodes.length >= 1, 'Player state must contain unrevealed nodes to verify masking');
+    for (const node of playerUnrevealedNodes) {
+      assert.strictEqual(node.kind, 'unknown', 'Unrevealed node kind must be masked as unknown');
+      assert.strictEqual(node.title, 'Unexplored Waypoint', 'Unrevealed node title must be masked');
+      assert.strictEqual(node.description, '', 'Unrevealed node description must be masked');
+      assert.strictEqual(node.dmNote, undefined, 'Unrevealed node dmNote must be stripped');
+      assert.strictEqual(node.encounterSpecs, undefined, 'Unrevealed node encounterSpecs must be stripped');
+      assert.strictEqual(node.chestTier, undefined, 'Unrevealed node chestTier must be stripped');
+      assert.strictEqual(node.npc, undefined, 'Unrevealed node npc must be stripped');
+    }
+    for (const node of playerExpBeat.exploration.nodes.filter((n: any) => n.revealed)) {
+      assert.strictEqual(node.dmNote, undefined, 'Revealed node dmNote must also be stripped for players');
+    }
+
+    // DM still sees full unmasked nodes
+    const dmExpState = await dm.get('/api/state');
+    const dmExpBeat = (dmExpState.data.storyBeats || []).find((b: any) => b.id === expBeat.id);
+    assert.ok(
+      dmExpBeat.exploration.nodes.some((n: any) => !n.revealed && n.kind !== 'unknown'),
+      'DM must retain full X-ray visibility of unrevealed nodes',
+    );
+
+    // update_beat preserves beatType === 'exploration'
+    const expUpdateRes = await dm.action('story_action', {
+      subAction: 'update_beat',
+      beatId: expBeat.id,
+      beatType: 'exploration',
+      title: '2F • Ashgate to Obsidian Gate (Updated)',
+    });
+    assert.strictEqual(expUpdateRes.status, 200);
+    assert.strictEqual(expUpdateRes.data.beat.beatType, 'exploration');
+    assert.strictEqual(expUpdateRes.data.beat.title, '2F • Ashgate to Obsidian Gate (Updated)');
+
     console.log('ALL 42 PRODUCTION TEST SUITES PASSED!');
   } finally {
     await app.close();

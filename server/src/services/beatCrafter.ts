@@ -13,16 +13,18 @@ import {
   type ChestTier,
   type ChestTierConfig,
   type EquipmentSlot,
+  type ExplorationBeatState,
   type MonsterIconId,
   type NpcEntry,
   type StoryPromptBranch,
   type TreasureEntry,
 } from '../../../shared';
+import { manifestExplorationBeat } from './explorationCrafter';
 
-export type BeatPresetId = 'ambush' | 'boss' | 'camp_npc' | 'choice' | 'treasure';
+export type BeatPresetId = 'ambush' | 'boss' | 'camp_npc' | 'choice' | 'treasure' | 'exploration';
 
 export interface ManifestedBeatDraft {
-  beatType: 'combat' | 'narration';
+  beatType: 'combat' | 'narration' | 'exploration';
   preset: BeatPresetId;
   title: string;
   floor: number;
@@ -60,13 +62,14 @@ export interface ManifestedBeatDraft {
     npcs: NpcEntry[];
     treasures: TreasureEntry[];
   };
+  exploration?: ExplorationBeatState | null;
   promptQuestion?: string;
   promptOptions?: string[];
   promptBranches?: StoryPromptBranch[];
   usedAi: boolean;
 }
 
-const VALID_PRESETS: BeatPresetId[] = ['ambush', 'boss', 'camp_npc', 'choice', 'treasure'];
+const VALID_PRESETS: BeatPresetId[] = ['ambush', 'boss', 'camp_npc', 'choice', 'treasure', 'exploration'];
 
 const WORD_COUNT_MAP: Record<string, number> = {
   one: 1,
@@ -95,23 +98,31 @@ function sanitizeAdventurersText(text: string): string {
 function resolvePresetAndBeatType(opts: {
   prompt: string;
   preset?: BeatPresetId;
-  beatType?: 'combat' | 'narration';
-}): { preset: BeatPresetId; beatType: 'combat' | 'narration' } {
+  beatType?: 'combat' | 'narration' | 'exploration';
+}): { preset: BeatPresetId; beatType: 'combat' | 'narration' | 'exploration' } {
   const p = opts.prompt.toLowerCase();
   const hasExplicitPreset = Boolean(opts.preset && VALID_PRESETS.includes(opts.preset));
   let preset: BeatPresetId = hasExplicitPreset ? (opts.preset as BeatPresetId) : 'ambush';
 
-  if (!hasExplicitPreset && p) {
-    if (/boss|guardian|overlord|dragon|king|commander|queen/.test(p)) preset = 'boss';
+  if (!hasExplicitPreset && opts.beatType === 'exploration') {
+    preset = 'exploration';
+  } else if (!hasExplicitPreset && p) {
+    if (/\b(explor(?:e|ation)|point-crawl|expedition|trailhead|journey\s+from|travel\s+from)\b/.test(p)) {
+      preset = 'exploration';
+    } else if (/boss|guardian|overlord|dragon|king|commander|queen/.test(p)) preset = 'boss';
     else if (/campfire|camp\b|merchant|blacksmith|innkeeper|npc|scout|sage|traveler/.test(p)) preset = 'camp_npc';
     else if (/riddle|choice|decide|puzzle|altar|shrine|question|door|\?/.test(p)) preset = 'choice';
     else if (/treasure|vault|relic|hoard/.test(p) && !/ambush|goblin|orc|wolf|spider|bandit|attack/.test(p)) preset = 'treasure';
   }
 
-  let beatType: 'combat' | 'narration' =
-    preset === 'camp_npc' || preset === 'choice' ? 'narration' : 'combat';
+  let beatType: 'combat' | 'narration' | 'exploration' =
+    preset === 'exploration'
+      ? 'exploration'
+      : preset === 'camp_npc' || preset === 'choice'
+        ? 'narration'
+        : 'combat';
 
-  if (opts.beatType === 'combat' || opts.beatType === 'narration') {
+  if (opts.beatType === 'combat' || opts.beatType === 'narration' || opts.beatType === 'exploration') {
     beatType = opts.beatType;
   } else if (!hasExplicitPreset && !opts.beatType && p) {
     if (/no combat|peaceful|dialogue|roleplay|talk|riddle|puzzle/.test(p)) {
@@ -132,6 +143,8 @@ function getPresetDefaults(preset: BeatPresetId, floor: number): { xpReward: num
       return { xpReward: 50 + floor * 25, maxRounds: 20 };
     case 'treasure':
       return { xpReward: 60 + floor * 30, maxRounds: 20 };
+    case 'exploration':
+      return { xpReward: 80 + floor * 40, maxRounds: 20 };
     case 'ambush':
     default:
       return { xpReward: 60 + floor * 40, maxRounds: 20 };
@@ -778,6 +791,7 @@ function buildTitleFromPrompt(
     camp_npc: 'Camp Encounter',
     choice: 'Crossroads',
     treasure: 'Treasure Vault',
+    exploration: 'Exploration Trail',
   };
   return `${floor}F • ${presetTag[preset]}`;
 }
@@ -785,7 +799,7 @@ function buildTitleFromPrompt(
 async function tryGeminiBeatPolish(opts: {
   prompt: string;
   preset: BeatPresetId;
-  beatType: 'combat' | 'narration';
+  beatType: 'combat' | 'narration' | 'exploration';
   floor: number;
   themeLabel: string;
   monstersSummary: string;
@@ -842,10 +856,13 @@ async function tryGeminiBeatPolish(opts: {
 export async function manifestBeatFromPrompt(opts: {
   prompt?: string;
   preset?: BeatPresetId;
-  beatType?: 'combat' | 'narration';
+  beatType?: 'combat' | 'narration' | 'exploration';
   floor?: number;
   themeId?: string;
   gridSize?: number;
+  originLabel?: string;
+  destinationLabel?: string;
+  nodeCount?: number;
   bestiary?: BestiaryEntry[];
   npcRoster?: NpcEntry[];
   treasureCatalog?: TreasureEntry[];
@@ -867,6 +884,48 @@ export async function manifestBeatFromPrompt(opts: {
     preset: opts.preset,
     beatType: opts.beatType,
   });
+
+  if (preset === 'exploration' || beatType === 'exploration') {
+    const expDraft = await manifestExplorationBeat({
+      prompt: cleanPrompt,
+      floor,
+      biome: themeId,
+      originLabel: opts.originLabel,
+      destinationLabel: opts.destinationLabel,
+      nodeCount: opts.nodeCount,
+      bestiary,
+      npcs: npcRoster,
+      skipAi: opts.skipAi,
+    });
+    return {
+      beatType: 'exploration',
+      preset: 'exploration',
+      title: expDraft.title,
+      floor,
+      xpReward: expDraft.xpReward,
+      maxRounds: 20,
+      gridSize,
+      narration: expDraft.narration,
+      dmSecret: sanitizeAdventurersText(
+        `DM Trail Overview: ${expDraft.exploration.originLabel} -> ${expDraft.exploration.destinationLabel} (${expDraft.exploration.nodes.length} waypoints).`,
+      ),
+      biome: expDraft.exploration.biome,
+      terrainPrompt: '',
+      terrain: [],
+      encounters: [],
+      npcs: [],
+      chests: [],
+      treasures: [],
+      newRosterEntries: {
+        monsters: [],
+        npcs: [],
+        treasures: [],
+      },
+      exploration: expDraft.exploration,
+      usedAi: expDraft.usedAi,
+    };
+  }
+
   const defaults = getPresetDefaults(preset, floor);
   const baseThemed = generateThemedStoryBeat(floor, themeId);
 
