@@ -36,6 +36,7 @@ import {
   updateNotesAction,
 } from './sessionActions';
 import { storyAction } from './storyActions';
+import { explorationAction } from './explorationActions';
 import { chronicleAction } from './chronicleActions';
 import { settlementAction } from './settlementActions';
 import type { ActionRequestContext, ActionResult } from './types';
@@ -76,6 +77,7 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
   move_token: moveTokenAction,
   update_map: updateMapAction,
   story_action: storyAction,
+  exploration_action: explorationAction,
   unit_effect_action: unitEffectAction,
   allocate_stat: allocateStatAction,
   roll_passive_gacha: rollPassiveGachaAction,

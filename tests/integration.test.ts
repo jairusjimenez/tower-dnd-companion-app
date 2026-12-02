@@ -4193,6 +4193,435 @@ async function runTests(): Promise<void> {
     assert.strictEqual(expUpdateRes.data.beat.beatType, 'exploration');
     assert.strictEqual(expUpdateRes.data.beat.title, '2F • Ashgate to Obsidian Gate (Updated)');
 
+    // Task 3: Server Exploration Movement, Pace, Roles, Threat & Node Interactions
+    // 1. set_pace & set_role
+    const setCautiousRes = await heroPlayer.action('exploration_action', {
+      subAction: 'set_pace',
+      beatId: expBeat.id,
+      pace: 'cautious',
+    });
+    assert.strictEqual(setCautiousRes.status, 200, 'set_pace cautious must succeed');
+    assert.strictEqual(setCautiousRes.data.exploration.pace, 'cautious');
+
+    const roleHeroRes = await heroPlayer.action('exploration_action', {
+      subAction: 'set_role',
+      beatId: expBeat.id,
+      characterId: heroCharId,
+      role: 'scout',
+    });
+    assert.strictEqual(roleHeroRes.status, 200, 'Hero must be able to claim scout role');
+    assert.strictEqual(roleHeroRes.data.exploration.partyRoles[heroCharId], 'scout');
+
+    const roleFirstRes = await firstPlayer.action('exploration_action', {
+      subAction: 'set_role',
+      beatId: expBeat.id,
+      characterId: firstCharId,
+      role: 'navigator',
+    });
+    assert.strictEqual(roleFirstRes.status, 200, 'First player must be able to claim navigator role');
+    assert.strictEqual(roleFirstRes.data.exploration.partyRoles[firstCharId], 'navigator');
+
+    // RBAC: player cannot assign another player's role
+    const spoofRoleRes = await firstPlayer.action('exploration_action', {
+      subAction: 'set_role',
+      beatId: expBeat.id,
+      characterId: heroCharId,
+      role: 'rearguard',
+    });
+    assert.strictEqual(spoofRoleRes.status, 403, 'Player must not spoof another Adventurer role');
+
+    // Also verify forager & rearguard are valid roles
+    const roleForagerRes = await dm.action('exploration_action', {
+      subAction: 'set_role',
+      beatId: expBeat.id,
+      characterId: firstCharId,
+      role: 'forager',
+    });
+    assert.strictEqual(roleForagerRes.status, 200);
+    assert.strictEqual(roleForagerRes.data.exploration.partyRoles[firstCharId], 'forager');
+
+    const roleRearguardRes = await dm.action('exploration_action', {
+      subAction: 'set_role',
+      beatId: expBeat.id,
+      characterId: firstCharId,
+      role: 'rearguard',
+    });
+    assert.strictEqual(roleRearguardRes.status, 200);
+    assert.strictEqual(roleRearguardRes.data.exploration.partyRoles[firstCharId], 'rearguard');
+
+    // Re-assign navigator for Threat mitigation test
+    await dm.action('exploration_action', {
+      subAction: 'set_role',
+      beatId: expBeat.id,
+      characterId: firstCharId,
+      role: 'navigator',
+    });
+
+    // 2. Review Focus #3 (Non-lethal Forced March) & Review Focus #2 (DM AFK no-deadlock travel)
+    const stateBeforeForced = await dm.get('/api/state');
+    const savedHeroHp = Number(stateBeforeForced.data.characters[heroCharId].hp);
+    const savedHeroMp = Number(stateBeforeForced.data.characters[heroCharId].mp);
+
+    await dm.action('update_character', {
+      characterId: heroCharId,
+      updates: { mp: 0, hp: 1 },
+    });
+    const setForcedRes = await dm.action('exploration_action', {
+      subAction: 'set_pace',
+      beatId: expBeat.id,
+      pace: 'forced',
+    });
+    assert.strictEqual(setForcedRes.status, 200);
+    assert.strictEqual(setForcedRes.data.exploration.pace, 'forced');
+
+    // DM travels to adjacent non-ambush node ('node-1' crossroads) with 0 player votes
+    const dmMove1Res = await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: expBeat.id,
+      targetNodeId: 'node-1',
+    });
+    assert.strictEqual(dmMove1Res.status, 200, 'DM must travel with 0 player votes (Review Focus #2)');
+    assert.strictEqual(dmMove1Res.data.exploration.currentNodeId, 'node-1');
+    const afterForcedState = await dm.get('/api/state');
+    assert.strictEqual(
+      afterForcedState.data.characters[heroCharId].hp,
+      1,
+      'Forced march with MP=0, HP=1 must remain non-lethal at HP=1 (Review Focus #3)',
+    );
+    assert.strictEqual(afterForcedState.data.characters[heroCharId].mp, 0);
+
+    // Restore hero HP/MP and return to cautious pace for subsequent steps
+    await dm.action('update_character', {
+      characterId: heroCharId,
+      updates: { hp: savedHeroHp, mp: savedHeroMp },
+    });
+    await dm.action('exploration_action', {
+      subAction: 'set_pace',
+      beatId: expBeat.id,
+      pace: 'cautious',
+    });
+
+    // 3. Review Focus #2 (Player vote_move rules & unanimous living auto-advance)
+    const playerPrematureMoveRes = await heroPlayer.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: expBeat.id,
+      targetNodeId: 'node-2',
+    });
+    assert.strictEqual(playerPrematureMoveRes.status, 400, 'Player cannot travel without unanimous living vote');
+
+    const playerNonAdjacentMoveRes = await heroPlayer.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: expBeat.id,
+      targetNodeId: 'node-dest',
+    });
+    assert.strictEqual(playerNonAdjacentMoveRes.status, 400, 'Player cannot travel to non-adjacent waypoint');
+
+    const nonAdjacentVoteRes = await heroPlayer.action('exploration_action', {
+      subAction: 'vote_move',
+      beatId: expBeat.id,
+      characterId: heroCharId,
+      targetNodeId: 'node-dest',
+    });
+    assert.strictEqual(nonAdjacentVoteRes.status, 400, 'Player cannot vote for non-adjacent waypoint');
+
+    // First living Adventurer votes for adjacent landmark 'node-2' -> waits on second Adventurer
+    const vote1Res = await firstPlayer.action('exploration_action', {
+      subAction: 'vote_move',
+      beatId: expBeat.id,
+      characterId: firstCharId,
+      targetNodeId: 'node-2',
+    });
+    assert.strictEqual(vote1Res.status, 200);
+    assert.strictEqual(vote1Res.data.traveled, false, 'Single partial vote must not auto-travel yet');
+    assert.strictEqual(vote1Res.data.exploration.currentNodeId, 'node-1');
+
+    // Second living Adventurer agrees on 'node-2' -> auto-executes travel!
+    const vote2Res = await heroPlayer.action('exploration_action', {
+      subAction: 'vote_move',
+      beatId: expBeat.id,
+      characterId: heroCharId,
+      targetNodeId: 'node-2',
+    });
+    assert.strictEqual(vote2Res.status, 200);
+    assert.strictEqual(vote2Res.data.traveled, true, 'Unanimous living vote must auto-execute travel');
+    assert.strictEqual(vote2Res.data.exploration.currentNodeId, 'node-2');
+
+    // 4. inspect_landmark (1 attempt, sets resolved = true)
+    const inspectRes = await heroPlayer.action('exploration_action', {
+      subAction: 'inspect_landmark',
+      beatId: expBeat.id,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(inspectRes.status, 200, 'inspect_landmark must succeed on landmark node');
+    assert.strictEqual(inspectRes.data.node.resolved, true, 'inspect_landmark must mark node resolved');
+
+    const inspectTwiceRes = await heroPlayer.action('exploration_action', {
+      subAction: 'inspect_landmark',
+      beatId: expBeat.id,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(inspectTwiceRes.status, 400, 'inspect_landmark must reject 2nd attempt');
+
+    // 5. update_node (DM only)
+    const playerUpdateNodeRes = await heroPlayer.action('exploration_action', {
+      subAction: 'update_node',
+      beatId: expBeat.id,
+      nodeId: 'node-3',
+      title: 'Mossy Campfire Hollow',
+      dmNote: 'Secret watcher above',
+    });
+    assert.strictEqual(playerUpdateNodeRes.status, 403, 'Players must not live-edit nodes');
+
+    const dmUpdateNodeRes = await dm.action('exploration_action', {
+      subAction: 'update_node',
+      beatId: expBeat.id,
+      nodeId: 'node-3',
+      title: 'Mossy Campfire Hollow',
+      dmNote: 'Secret watcher above',
+      checkDc: 14,
+    });
+    assert.strictEqual(dmUpdateNodeRes.status, 200);
+    assert.strictEqual(dmUpdateNodeRes.data.node.title, 'Mossy Campfire Hollow');
+    assert.strictEqual(dmUpdateNodeRes.data.node.dmNote, 'Secret watcher above');
+
+    // Player /api/action and /api/state still strip dmNote on live-edited node
+    const playerAfterEditState = await heroPlayer.get('/api/state');
+    const playerEditBeat = playerAfterEditState.data.storyBeats.find((b: any) => b.id === expBeat.id);
+    const playerEditNode = playerEditBeat.exploration.nodes.find((n: any) => n.id === 'node-3');
+    assert.strictEqual(playerEditNode.dmNote, undefined, 'Player view must strip live-edited dmNote');
+
+    // 6. camp_rest (DM teleports to 'node-3' camp with 0 votes, restores 50% HP/MP, clears debuffs, lowers Threat by 15, blocks 2nd use)
+    const dmTeleportCampRes = await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: expBeat.id,
+      targetNodeId: 'node-3',
+    });
+    assert.strictEqual(dmTeleportCampRes.status, 200, 'DM must be able to travel/teleport with 0 votes');
+    assert.strictEqual(dmTeleportCampRes.data.exploration.currentNodeId, 'node-3');
+
+    // Ensure high enough threat to observe -15 reduction, wound hero, and apply debuff + buff
+    await dm.action('update_character', {
+      characterId: heroCharId,
+      updates: { hp: 5, mp: 1 },
+    });
+    await dm.action('unit_effect_action', {
+      targetType: 'player',
+      targetId: heroCharId,
+      sourceName: 'Swamp Hex',
+      effectSpec: { kind: 'armor_break', potency: 2, duration: 2, target: 'enemy' },
+    });
+    await dm.action('unit_effect_action', {
+      targetType: 'player',
+      targetId: heroCharId,
+      sourceName: 'Aegis Charm',
+      effectSpec: { kind: 'shield', potency: 2, duration: 2, target: 'self' },
+    });
+    const preCampState = await dm.get('/api/state');
+    const preCampHero = preCampState.data.characters[heroCharId];
+    const preCampBeat = preCampState.data.storyBeats.find((b: any) => b.id === expBeat.id);
+    const threatBeforeCamp = Number(preCampBeat.exploration.threat);
+
+    const campRestRes = await heroPlayer.action('exploration_action', {
+      subAction: 'camp_rest',
+      beatId: expBeat.id,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(campRestRes.status, 200, 'camp_rest must succeed once');
+    assert.strictEqual(campRestRes.data.node.resolved, true, 'camp_rest must set node.resolved = true');
+
+    const postCampState = await dm.get('/api/state');
+    const postCampHero = postCampState.data.characters[heroCharId];
+    const postCampBeat = postCampState.data.storyBeats.find((b: any) => b.id === expBeat.id);
+    const expectedCampHp = Math.min(preCampHero.maxHp, preCampHero.hp + Math.max(1, Math.ceil(preCampHero.maxHp * 0.5)));
+    const expectedCampMp = Math.min(preCampHero.maxMp, preCampHero.mp + Math.max(0, Math.ceil(preCampHero.maxMp * 0.5)));
+    assert.strictEqual(postCampHero.hp, expectedCampHp, 'camp_rest must restore 50% Max HP');
+    assert.strictEqual(postCampHero.mp, expectedCampMp, 'camp_rest must restore 50% Max MP');
+    assert.ok(
+      !(postCampHero.activeEffects || []).some((e: any) => e.category !== 'buff'),
+      'camp_rest must clear combat debuffs',
+    );
+    assert.ok(
+      (postCampHero.activeEffects || []).some((e: any) => e.kind === 'shield'),
+      'camp_rest must preserve buffs',
+    );
+    assert.strictEqual(
+      postCampBeat.exploration.threat,
+      Math.max(0, threatBeforeCamp - 15),
+      'camp_rest must lower Threat by 15 (clamped >= 0)',
+    );
+
+    const campRestTwiceRes = await heroPlayer.action('exploration_action', {
+      subAction: 'camp_rest',
+      beatId: expBeat.id,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(campRestTwiceRes.status, 400, 'camp_rest must block 2nd use with 400');
+
+    // 7. open_node_chest on 'node-5'
+    const dmMoveChestRes = await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: expBeat.id,
+      targetNodeId: 'node-5',
+    });
+    assert.strictEqual(dmMoveChestRes.status, 200);
+    const preChestState = await dm.get('/api/state');
+    const preChestHero = preChestState.data.characters[heroCharId];
+    const expOpenChestRes = await heroPlayer.action('exploration_action', {
+      subAction: 'open_node_chest',
+      beatId: expBeat.id,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(expOpenChestRes.status, 200, 'open_node_chest must succeed');
+    assert.strictEqual(expOpenChestRes.data.node.resolved, true);
+    assert.ok(expOpenChestRes.data.chestLootSummary, 'open_node_chest must return chestLootSummary');
+    const postChestState = await dm.get('/api/state');
+    const postChestHero = postChestState.data.characters[heroCharId];
+    assert.ok(
+      postChestHero.currency.gold > preChestHero.currency.gold ||
+        (postChestHero.inventory || []).length > (preChestHero.inventory || []).length,
+      'open_node_chest must grant gold/items',
+    );
+    const expOpenChestTwiceRes = await heroPlayer.action('exploration_action', {
+      subAction: 'open_node_chest',
+      beatId: expBeat.id,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(expOpenChestTwiceRes.status, 400, 'open_node_chest must reject 2nd open');
+
+    // 8. complete_journey blocked before destination, succeeds at destination
+    const earlyCompleteRes = await dm.action('exploration_action', {
+      subAction: 'complete_journey',
+      beatId: expBeat.id,
+    });
+    assert.strictEqual(earlyCompleteRes.status, 400, 'complete_journey must fail before reaching destination');
+
+    const dmMoveDestRes = await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: expBeat.id,
+      targetNodeId: 'node-dest',
+    });
+    assert.strictEqual(dmMoveDestRes.status, 200);
+    const preCompleteState = await dm.get('/api/state');
+    const heroXpBeforeComplete = Number(preCompleteState.data.characters[heroCharId].xp || 0);
+    const completeRes = await dm.action('exploration_action', {
+      subAction: 'complete_journey',
+      beatId: expBeat.id,
+    });
+    assert.strictEqual(completeRes.status, 200, 'complete_journey at destination must succeed');
+    assert.strictEqual(completeRes.data.beat.status, 'resolved');
+    const postCompleteState = await dm.get('/api/state');
+    assert.strictEqual(
+      Number(postCompleteState.data.characters[heroCharId].xp || 0),
+      heroXpBeforeComplete + Number(expBeat.xpReward || 0),
+      'complete_journey must award beat.xpReward',
+    );
+    const doubleCompleteRes = await dm.action('exploration_action', {
+      subAction: 'complete_journey',
+      beatId: expBeat.id,
+    });
+    assert.strictEqual(doubleCompleteRes.status, 400, 'complete_journey must reject already-resolved journey');
+
+    // 9. Second exploration beat covering resolve_hazard, talk_node_npc, and recruit_node_npc
+    const exp2DraftRes = await dm.action('story_action', {
+      subAction: 'manifest_beat_draft',
+      preset: 'exploration',
+      prompt: 'Escort merchant NPC past collapsing chasm hazard toward Dawn Gate',
+      floor: 2,
+      originLabel: 'Dawn Trail',
+      destinationLabel: 'Dawn Gate',
+      nodeCount: 8,
+      skipAi: true,
+    });
+    assert.strictEqual(exp2DraftRes.status, 200);
+    const exp2AddRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      beatType: 'exploration',
+      title: exp2DraftRes.data.draft.title,
+      narration: exp2DraftRes.data.draft.narration,
+      floor: 2,
+      xpReward: exp2DraftRes.data.draft.xpReward,
+      exploration: exp2DraftRes.data.draft.exploration,
+      presentNow: true,
+    });
+    assert.strictEqual(exp2AddRes.status, 200);
+    const exp2Beat = exp2AddRes.data.beat;
+    const hazardNode = exp2Beat.exploration.nodes.find((n: any) => n.kind === 'hazard');
+    const npcNode = exp2Beat.exploration.nodes.find((n: any) => n.kind === 'npc');
+    assert.ok(hazardNode, 'Second exploration beat must contain a hazard node');
+    assert.ok(npcNode, 'Second exploration beat must contain an npc node');
+
+    await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp2Beat.id,
+      targetNodeId: hazardNode.id,
+    });
+    const hazardRes = await heroPlayer.action('exploration_action', {
+      subAction: 'resolve_hazard',
+      beatId: exp2Beat.id,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(hazardRes.status, 200, 'resolve_hazard must succeed');
+    assert.strictEqual(hazardRes.data.node.resolved, true, 'resolve_hazard must always set resolved = true');
+    const hazardTwiceRes = await heroPlayer.action('exploration_action', {
+      subAction: 'resolve_hazard',
+      beatId: exp2Beat.id,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(hazardTwiceRes.status, 400, 'resolve_hazard must allow only 1 attempt');
+
+    await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp2Beat.id,
+      targetNodeId: npcNode.id,
+    });
+    const talkNpcRes = await heroPlayer.action('exploration_action', {
+      subAction: 'talk_node_npc',
+      beatId: exp2Beat.id,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(talkNpcRes.status, 200, 'talk_node_npc must succeed');
+    assert.strictEqual(talkNpcRes.data.node.npc.rewardClaimed, true, 'talk_node_npc must claim rewards once');
+
+    const preRecruitState = await dm.get('/api/state');
+    const heroGoldBeforeRecruit = Number(preRecruitState.data.characters[heroCharId].currency?.gold || 0);
+    const recruitRes = await heroPlayer.action('exploration_action', {
+      subAction: 'recruit_node_npc',
+      beatId: exp2Beat.id,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(recruitRes.status, 200, 'recruit_node_npc must succeed');
+    assert.strictEqual(recruitRes.data.node.resolved, true);
+    assert.strictEqual(recruitRes.data.node.npc.rewardClaimed, true);
+    assert.ok(recruitRes.data.resident && recruitRes.data.resident.name === npcNode.npc.name);
+    const postRecruitState = await dm.get('/api/state');
+    assert.strictEqual(
+      Number(postRecruitState.data.characters[heroCharId].currency?.gold || 0),
+      heroGoldBeforeRecruit,
+      'recruit_node_npc must cost 0 gold',
+    );
+    const recruitedInSettlement = (postRecruitState.data.settlements || []).some((s: any) =>
+      (s.residents || []).some((r: any) => r.sourceBeatId === exp2Beat.id && r.sourceTokenId === npcNode.id),
+    );
+    assert.ok(recruitedInSettlement, 'recruit_node_npc must add resident to active settlement');
+    const recruitTwiceRes = await heroPlayer.action('exploration_action', {
+      subAction: 'recruit_node_npc',
+      beatId: exp2Beat.id,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(recruitTwiceRes.status, 400, 'recruit_node_npc must block duplicate recruitment');
+
+    // Cleanly complete second beat
+    await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp2Beat.id,
+      targetNodeId: exp2Beat.exploration.destinationNodeId,
+    });
+    const complete2Res = await dm.action('exploration_action', {
+      subAction: 'complete_journey',
+      beatId: exp2Beat.id,
+    });
+    assert.strictEqual(complete2Res.status, 200);
+
     console.log('ALL 42 PRODUCTION TEST SUITES PASSED!');
   } finally {
     await app.close();
