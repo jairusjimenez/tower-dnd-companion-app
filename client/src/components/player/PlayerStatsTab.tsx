@@ -5,6 +5,7 @@ import {
   computeStatModifier,
   formatActiveUnitEffect,
   getPartyFloor,
+  isCombatBeat,
   isPartyInCombat,
   isStatsAndEquipmentLocked,
   type Character,
@@ -928,7 +929,7 @@ export function PlayerStatsTab({
                   <button type="button" className="btn btn-xs btn-gold" onClick={() => onOpenBeat(activeBeat.id)}>
                     Open
                   </button>
-                  {activeBeat.beatType !== 'narration' && (
+                  {isCombatBeat(activeBeat) && (
                     <button type="button" className="btn btn-xs btn-cyan" onClick={() => onOpenBeatMap(activeBeat.id)}>
                       Map
                     </button>

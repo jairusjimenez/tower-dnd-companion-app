@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { isCombatBeat } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 
 interface TurnNotice {
@@ -32,9 +33,9 @@ export function TurnNotificationModal() {
       ? (state.storyBeats || []).find((b) => b.id === activeBeatDetailId)
       : undefined;
 
-  const isCombatBeat = Boolean(
+  const isActiveCombatBeat = Boolean(
     currentBeat &&
-      currentBeat.beatType !== 'narration' &&
+      isCombatBeat(currentBeat) &&
       currentBeat.status !== 'resolved' &&
       currentBeat.status !== 'failed' &&
       ((currentBeat.arena?.tokens || []).some((t) => t.type === 'monster') || (currentBeat.encounters || []).length > 0),
@@ -58,7 +59,7 @@ export function TurnNotificationModal() {
       : null;
 
   useEffect(() => {
-    if (!session || !state || !activeBeatDetailId || !currentBeat || !isCombatBeat) {
+    if (!session || !state || !activeBeatDetailId || !currentBeat || !isActiveCombatBeat) {
       setNotice(null);
       return;
     }
@@ -95,7 +96,7 @@ export function TurnNotificationModal() {
     session,
     state,
     activeBeatDetailId,
-    isCombatBeat,
+    isActiveCombatBeat,
     activeCombatant,
     beatHasActiveCombatant,
     turnKey,

@@ -1,4 +1,4 @@
-import { computeActiveEffectModifiers, computeReachableMoveCells, getTerrainEffectRule } from '../../../shared';
+import { computeActiveEffectModifiers, computeReachableMoveCells, getTerrainEffectRule, isCombatBeat } from '../../../shared';
 import type { ActionRequestContext, ActionResult } from '../actions/types';
 import { commitState, pushSystemToast } from './gameHelpers';
 import { applyTerrainOnEnter } from './terrainEffects';
@@ -19,7 +19,7 @@ export function runAiDmTurns(
   },
 ): void {
   const beat = (ctx.state.storyBeats || []).find((b) => {
-    if (b.beatType === 'narration' || b.status === 'resolved' || b.status === 'failed') return false;
+    if (!isCombatBeat(b) || b.status === 'resolved' || b.status === 'failed') return false;
     if (options?.beatId && options?.allowManualOverride) {
       return b.id === options.beatId;
     }

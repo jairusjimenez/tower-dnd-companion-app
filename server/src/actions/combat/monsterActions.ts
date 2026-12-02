@@ -13,6 +13,7 @@ import {
   inferDefaultAttackAreaForMonster,
   getDefaultSkillsForMonster,
   getMonsterXpReward,
+  isCombatBeat,
   scaleMonsterSkillForFloor,
   spaceDistanceBetweenPoints,
   type AttackArea,
@@ -204,7 +205,7 @@ export function updateMonsterAction(ctx: ActionRequestContext, payload: Record<s
   const prevHp = Number(mon.hp ?? mon.maxHp ?? 0);
   const affectedBeats = (ctx.state.storyBeats || []).filter(
     (b) =>
-      b.beatType !== 'narration' &&
+      isCombatBeat(b) &&
       b.status !== 'resolved' &&
       b.status !== 'failed' &&
       (b.arena?.tokens || []).some((t) => t.type === 'monster' && t.id === mon.id),

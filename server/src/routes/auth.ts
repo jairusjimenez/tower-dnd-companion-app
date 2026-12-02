@@ -5,6 +5,7 @@ import {
   buildStarterEquipment,
   generateArenaTerrainFromPrompt,
   getDefaultSkillsForMonster,
+  isCombatBeat,
   type Monster,
   type SessionIdentity,
   type StoryBeat,
@@ -807,7 +808,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ServerContext): vo
         (state.storyBeats || []).find(
           (b) =>
             !b.id.startsWith('beat-mock-story-') &&
-            b.beatType !== 'narration' &&
+            isCombatBeat(b) &&
             b.presented &&
             b.status !== 'resolved',
         ) ||
@@ -959,7 +960,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: ServerContext): vo
       }
 
       if (targetBeat) {
-        if (targetBeat.beatType !== 'narration') {
+        if (isCombatBeat(targetBeat)) {
           targetBeat.aiDmEnabled = true;
         }
         joinedBeatId = targetBeat.id;

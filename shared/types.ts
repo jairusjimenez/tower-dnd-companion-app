@@ -861,11 +861,138 @@ export interface BeatCombatSnapshot {
   combatants: Combatant[];
 }
 
+export type ExplorationPace = 'cautious' | 'normal' | 'forced';
+export type ExplorationRole = 'scout' | 'navigator' | 'forager' | 'rearguard';
+export type ExplorationNodeKind =
+  | 'origin'
+  | 'destination'
+  | 'landmark'
+  | 'npc'
+  | 'camp'
+  | 'chest'
+  | 'hazard'
+  | 'ambush'
+  | 'crossroads'
+  | 'unknown';
+
+export interface ExplorationNode {
+  id: string;
+  x: number;
+  y: number;
+  kind: ExplorationNodeKind;
+  title: string;
+  description: string;
+  dmNote?: string | null;
+  visited: boolean;
+  revealed: boolean;
+  resolved: boolean;
+  landmarkType?: 'shrine' | 'ruins' | 'waystone' | 'overlook' | 'merchant' | 'altar';
+  checkStat?: 'STR' | 'AGI' | 'VIT' | 'INT' | 'PER' | 'LUCK';
+  checkDc?: number;
+  rewardGold?: number;
+  rewardXp?: number;
+  rewardFavor?: number;
+  npc?: {
+    name: string;
+    npcRole: string;
+    iconId?: TokenIconId;
+    dialogue: string;
+    rewardType?: MapToken['rewardType'];
+    rewardGold?: number;
+    rewardXp?: number;
+    rewardItemName?: string;
+    rewardClaimed?: boolean;
+  } | null;
+  chestTier?: ChestTier;
+  encounterSpecs?: BeatEncounterSpec[];
+  ambushTierOverride?: 'auto' | 'skirmish' | 'combat_beat';
+  linkedCombatBeatId?: string | null;
+}
+
+export interface ExplorationEdge {
+  from: string;
+  to: string;
+  danger?: 'safe' | 'normal' | 'perilous';
+  label?: string;
+}
+
+export interface ExplorationSkirmishEnemy {
+  id: string;
+  name: string;
+  hp: number;
+  maxHp: number;
+  ac: number;
+  dr: number;
+  attackBonus: number;
+  damageDice: string;
+  xpValue: number;
+  goldValue: number;
+  iconId?: TokenIconId;
+}
+
+export interface ExplorationSkirmishChoice {
+  action: 'attack' | 'spell' | 'defend' | 'run';
+  spellId?: string;
+  targetEnemyId?: string;
+  targetCharacterId?: string;
+}
+
+export interface ExplorationSkirmishState {
+  id: string;
+  nodeId: string;
+  round: number;
+  title: string;
+  enemies: ExplorationSkirmishEnemy[];
+  partyChoices: Record<string, ExplorationSkirmishChoice>;
+  log: string[];
+  status: 'active' | 'victory' | 'fled' | 'defeated' | 'escalated';
+}
+
+export interface ExplorationLogEntry {
+  id: string;
+  timestamp: string;
+  text: string;
+  tone: 'info' | 'loot' | 'combat' | 'warning';
+}
+
+export interface ExplorationBeatState {
+  originLabel: string;
+  destinationLabel: string;
+  biome: string;
+  weather: {
+    id: string;
+    label: string;
+    effectSummary: string;
+    ambushMod: number;
+    checkMod: number;
+  };
+  pace: ExplorationPace;
+  threat: number;
+  currentNodeId: string;
+  previousNodeId?: string | null;
+  destinationNodeId: string;
+  nodes: ExplorationNode[];
+  edges: ExplorationEdge[];
+  partyRoles: Record<string, ExplorationRole>;
+  moveVotes: Record<string, string>;
+  activeSkirmish: ExplorationSkirmishState | null;
+  pendingHighThreatAmbush: {
+    nodeId: string;
+    title: string;
+    enemies: BeatEncounterSpec[];
+    threatReason: string;
+    linkedCombatBeatId?: string | null;
+  } | null;
+  travelLog: ExplorationLogEntry[];
+}
+
 export interface StoryBeat {
   id: string;
   order: number;
   floor: number;
-  beatType?: 'narration' | 'combat';
+  beatType?: 'narration' | 'combat' | 'exploration';
+  returnToBeatId?: string | null;
+  exploration?: ExplorationBeatState | null;
   title: string;
   narration: string;
   dmSecret: string | null;

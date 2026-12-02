@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Character, StoryBeat } from '@shared/index';
+import { isCombatBeat, type Character, type StoryBeat } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 import { SegmentedBar } from '../common/SegmentedBar';
 
@@ -46,7 +46,7 @@ export function StoryBeatFinishedModal() {
 
   const prompts = beat.prompts || [];
   const spawnedCombatPrompt = prompts.find((p) => Boolean(p.spawnedCombatBeatId));
-  const isCombatVictory = beat.beatType !== 'narration' || Boolean(beat.victorySummary);
+  const isCombatVictory = isCombatBeat(beat) || Boolean(beat.victorySummary);
   const victory = beat.victorySummary;
 
   // Collect loot & rewards across combat victory drops, prompts, stat checks, opened chests, and beat XP

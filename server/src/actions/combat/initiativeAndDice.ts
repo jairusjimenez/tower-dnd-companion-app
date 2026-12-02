@@ -4,6 +4,7 @@ import {
   clampCombatMaxRounds,
   computePassiveModifiers,
   computeStatModifier,
+  isCombatBeat,
   type CombatDefeatPenaltyEntry,
   type GameState,
   type Monster,
@@ -107,7 +108,7 @@ function findActiveTimedCombatBeat(state: GameState): StoryBeat | undefined {
       (t) => t.type === 'monster' && Number(state.monsters.find((m) => m.id === t.id)?.hp ?? 0) > 0,
     );
   const candidates = (state.storyBeats || []).filter(
-    (b) => b.beatType !== 'narration' && b.status !== 'resolved' && b.status !== 'failed' && hasLivingMonster(b),
+    (b) => isCombatBeat(b) && b.status !== 'resolved' && b.status !== 'failed' && hasLivingMonster(b),
   );
   if (state.combat?.activeBeatId) {
     const activeMatch = candidates.find((b) => b.id === state.combat.activeBeatId);

@@ -23,6 +23,7 @@ import {
   getPartyFloor,
   hasObserveLineOfSight,
   inferSettlementRoleFromLabel,
+  isCombatBeat,
   isPartyInCombat,
   isTerrainImpassable,
   restSpotRestore,
@@ -1018,7 +1019,7 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
   if (sub === 'present_beat') {
     beat.presented = true;
     beat.status = 'active';
-    if (beat.beatType !== 'narration' && (beat.arena?.tokens || []).some((t) => t.type === 'monster')) {
+    if (isCombatBeat(beat) && (beat.arena?.tokens || []).some((t) => t.type === 'monster')) {
       syncCombatToBeat(ctx.state, beat.id);
     }
     pushSystemToast(ctx, {
@@ -1048,7 +1049,7 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
           advanceSettlementConstructionOnBeatResolved(ctx, beat.title);
         }
       }
-      if (payload.status === 'resolved' && beat.beatType !== 'narration' && !beat.victorySummary) {
+      if (payload.status === 'resolved' && isCombatBeat(beat) && !beat.victorySummary) {
         const log = beat.defeatedLog || [];
         beat.victorySummary = {
           timestamp: new Date().toISOString(),
@@ -2319,7 +2320,7 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
           advanceSettlementConstructionOnBeatResolved(ctx, beat.title);
         }
       }
-      if (payload.status === 'resolved' && beat.beatType !== 'narration' && !beat.victorySummary) {
+      if (payload.status === 'resolved' && isCombatBeat(beat) && !beat.victorySummary) {
         const log = beat.defeatedLog || [];
         beat.victorySummary = {
           timestamp: new Date().toISOString(),

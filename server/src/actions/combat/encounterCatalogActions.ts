@@ -13,6 +13,7 @@ import {
   inferDefaultAttackAreaForMonster,
   inferNpcIconId,
   inferSettlementRoleFromLabel,
+  isCombatBeat,
   isTerrainImpassable,
   getDefaultLootTableForMonster,
   getDefaultSkillsForMonster,
@@ -110,8 +111,8 @@ export async function bestiaryAction(ctx: ActionRequestContext, payload: Record<
       : (ctx.state.storyBeats || [])
           .slice()
           .reverse()
-          .find((b) => b.presented && b.status === 'active' && b.beatType !== 'narration');
-    if (!beat || beat.beatType === 'narration') {
+          .find((b) => b.presented && b.status === 'active' && isCombatBeat(b));
+    if (!beat || !isCombatBeat(beat)) {
       return { status: 400, error: 'No active combat beat found to spawn into.' };
     }
 

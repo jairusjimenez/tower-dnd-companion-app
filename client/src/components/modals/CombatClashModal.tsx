@@ -8,6 +8,7 @@ import {
   computeStatModifier,
   evaluateFormula,
   getEquippedTotals,
+  isCombatBeat,
   resolvePlayerDefenseReaction,
   resolvePlayerReactionStyle,
   scaleSpellForLevel,
@@ -181,7 +182,7 @@ export function CombatClashModal() {
 
   const activeBeat = (state.storyBeats || []).find(
     (b) =>
-      b.beatType !== 'narration' &&
+      isCombatBeat(b) &&
       b.status !== 'resolved' &&
       b.status !== 'failed' &&
       (b.arena?.tokens || []).some((t) => t.id === activeClash.monsterId),

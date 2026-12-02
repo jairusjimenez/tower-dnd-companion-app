@@ -11,6 +11,7 @@ import {
   getMaxSpellsForLevel,
   getPartyFloor,
   getSpellCategory,
+  isCombatBeat,
   isStatsAndEquipmentLocked,
   normalizeSpellElement,
   resolveConsumableEffects,
@@ -999,7 +1000,7 @@ export function inventoryAction(ctx: ActionRequestContext, payload: Record<strin
       ? (ctx.state.storyBeats || []).find(
           (b) =>
             b.id === activeCombatBeatId &&
-            b.beatType !== 'narration' &&
+            isCombatBeat(b) &&
             b.status !== 'resolved' &&
             b.status !== 'failed' &&
             (b.arena?.tokens || []).some((t) => t.id === ch.id) &&

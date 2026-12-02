@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { computePassiveModifiers, formatUnitEffectSpec, resolveConsumableEffects } from '@shared/index';
+import { computePassiveModifiers, formatUnitEffectSpec, isCombatBeat, resolveConsumableEffects } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 import { InventoryItemSvg } from '../common/EquipmentIcons';
 import { SegmentedBarTicks } from '../common/SegmentedBar';
@@ -78,7 +78,7 @@ export function ConsumableConfirmModal() {
 
   const activeCombatBeat = (state.storyBeats || []).find(
     (b) =>
-      b.beatType !== 'narration' &&
+      isCombatBeat(b) &&
       b.status !== 'resolved' &&
       b.status !== 'failed' &&
       (b.arena?.tokens || []).some((t) => t.id === characterId) &&

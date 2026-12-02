@@ -209,17 +209,24 @@ export function clampSpellToFloor(
   return { damageDice: clampedDice, rangeSpaces, mpCost, limits: lim, minMp };
 }
 
+/**
+ * Returns true only for combat story beats (including legacy beats with omitted beatType).
+ */
+export function isCombatBeat(beat?: { beatType?: string | null } | null): boolean {
+  return (beat?.beatType ?? 'combat') === 'combat';
+}
+
 export function isStatsAndEquipmentLocked(src: {
   session?: { status?: string };
-  storyBeats?: Array<{ presented?: boolean; status?: string }>;
+  storyBeats?: Array<{ presented?: boolean; status?: string; beatType?: string | null }>;
 }): boolean {
   return src.session?.status === 'active'
-    && (src.storyBeats || []).some((b) => Boolean(b.presented) && b.status === 'active');
+    && (src.storyBeats || []).some((b) => isCombatBeat(b) && Boolean(b.presented) && b.status === 'active');
 }
 
 /**
  * The party is "in combat" while any living monster stands on the arena of a live (presented,
- * unresolved) story beat, or while a monster attack still awaits a reaction. Rest Potions are
+ * unresolved) combat beat, or while a monster attack still awaits a reaction. Rest Potions are
  * blocked during combat and become usable once the fight is over.
  */
 export function isPartyInCombat(state: {
@@ -230,7 +237,7 @@ export function isPartyInCombat(state: {
   if ((state.pendingReactions || []).length > 0) return true;
   const aliveIds = new Set((state.monsters || []).filter((m) => Number(m.hp ?? 0) > 0).map((m) => m.id));
   return (state.storyBeats || [])
-    .filter((b) => b.presented && b.status !== 'resolved')
+    .filter((b) => isCombatBeat(b) && b.presented && b.status !== 'resolved')
     .some((b) => (b.arena?.tokens || []).some((t) => t.type === 'monster' && aliveIds.has(t.id)));
 }
 

@@ -21,6 +21,9 @@ import {
   getArenaCellPx,
   getMonsterXpReward,
   getPassiveOddsForFloor,
+  isCombatBeat,
+  isPartyInCombat,
+  isStatsAndEquipmentLocked,
   isTerrainImpassable,
   levelUpGrowth,
   pickPassiveTier,
@@ -4020,7 +4023,52 @@ async function runTests(): Promise<void> {
       assert.strictEqual(heroAfterInn.ac, baseHeroAc, 'Sanctuary Inn must restore base AC');
     }
 
-    console.log('ALL 41 PRODUCTION TEST SUITES PASSED!');
+    console.log('Running Suite 42: Exploration Beat Contracts & Combat-Only Audit...');
+    assert.strictEqual(isCombatBeat({ beatType: 'exploration' }), false, 'Exploration beat must not be a combat beat');
+    assert.strictEqual(isCombatBeat({ beatType: 'narration' }), false, 'Narration beat must not be a combat beat');
+    assert.strictEqual(isCombatBeat({ beatType: 'combat' }), true, 'Combat beat must be a combat beat');
+    assert.strictEqual(isCombatBeat({}), true, 'Legacy beat without beatType defaults to combat');
+    assert.strictEqual(
+      isStatsAndEquipmentLocked({
+        session: { status: 'active' },
+        storyBeats: [{ presented: true, status: 'active', beatType: 'exploration' }],
+      }),
+      false,
+      'Exploration beat must not lock character stats or equipment',
+    );
+    assert.strictEqual(
+      isStatsAndEquipmentLocked({
+        session: { status: 'active' },
+        storyBeats: [{ presented: true, status: 'active', beatType: 'combat' }],
+      }),
+      true,
+      'Active presented combat beat must lock character stats and equipment',
+    );
+    assert.strictEqual(
+      isPartyInCombat({
+        storyBeats: [
+          {
+            beatType: 'exploration',
+            presented: true,
+            status: 'active',
+            arena: {
+              cols: 20,
+              rows: 20,
+              biome: 'forest',
+              terrain: [],
+              tokens: [{ id: 'mon-exp-1', type: 'monster', name: 'Shadow', x: 1, y: 1 }],
+              chests: [],
+            },
+          } as any,
+        ],
+        monsters: [{ id: 'mon-exp-1', hp: 10 } as any],
+        pendingReactions: [],
+      }),
+      false,
+      'Exploration beat must not mark party as in combat',
+    );
+
+    console.log('ALL 42 PRODUCTION TEST SUITES PASSED!');
   } finally {
     await app.close();
     fs.rmSync(tempDir, { recursive: true, force: true });

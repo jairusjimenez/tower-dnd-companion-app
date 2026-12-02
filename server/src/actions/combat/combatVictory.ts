@@ -6,6 +6,7 @@ import {
   getMonsterXpReward,
   getChestDefaultsForFloor,
   isBossToken,
+  isCombatBeat,
   scaleLootDropForFloor,
   shouldMonsterDropChest,
   type Character,
@@ -27,7 +28,7 @@ import {
 import { type ActionRequestContext } from '../types';
 
 export function checkAndTriggerBeatVictory(ctx: ActionRequestContext, beat: StoryBeat | null | undefined): boolean {
-  if (!beat || beat.beatType === 'narration' || beat.status === 'resolved' || beat.status === 'failed') {
+  if (!beat || !isCombatBeat(beat) || beat.status === 'resolved' || beat.status === 'failed') {
     return false;
   }
   const remainingLiving = (beat.arena?.tokens || []).filter((t) => {
