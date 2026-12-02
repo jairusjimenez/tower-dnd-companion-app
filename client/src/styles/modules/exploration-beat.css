@@ -857,6 +857,11 @@
    Responsive Breakpoints (Mobile <= 959px & Compact <= 480px / 375px)
    ============================================================================ */
 @media (max-width: 959px) {
+  .topbar.exp-topbar,
+  .exp-topbar {
+    position: static;
+  }
+
   .exp-controls-strip {
     grid-template-columns: minmax(0, 1fr);
   }

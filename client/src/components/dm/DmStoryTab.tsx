@@ -1864,6 +1864,10 @@ export function DmStoryTab({
                       }
                     }}
                     onBlur={() => {
+                      if (expNodeCountInput.trim() === '') {
+                        setExpNodeCountInput(String(expNodeCount));
+                        return;
+                      }
                       const parsed = Math.trunc(Number(expNodeCountInput));
                       const clamped = Number.isFinite(parsed)
                         ? Math.max(5, Math.min(10, parsed))

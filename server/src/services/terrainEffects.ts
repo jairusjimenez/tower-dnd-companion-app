@@ -1,5 +1,6 @@
 import {
   getTerrainEffectRule,
+  isCombatBeat,
   type ActiveUnitEffect,
   type ArenaFxUnitPopup,
   type ArenaTerrainTile,
@@ -262,7 +263,7 @@ export function applyTerrainOnTurnStart(
   unitType: 'player' | 'monster',
 ): void {
   const beat = (ctx.state.storyBeats || []).find(
-    (b) => b.beatType !== 'narration' && b.status !== 'resolved' && b.status !== 'failed' && b.arena?.tokens?.some((t) => t.id === unitId),
+    (b) => isCombatBeat(b) && b.status !== 'resolved' && b.status !== 'failed' && b.arena?.tokens?.some((t) => t.id === unitId),
   );
   if (!beat?.arena) return;
   const tok = beat.arena.tokens.find((t) => t.id === unitId);

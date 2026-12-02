@@ -38,6 +38,7 @@ import { evaluateAmbushTier } from '../server/src/actions/explorationActions';
 import { rollDiceServer } from '../server/src/services/dice';
 import { parseDeityTextIntoEntries } from '../server/src/services/deities';
 import { recalculateCharacterAcAndDr } from '../server/src/services/gameHelpers';
+import { applyTerrainOnTurnStart } from '../server/src/services/terrainEffects';
 import { JsonStateRepository, migrateGameState } from '../server/src/store/jsonStore';
 import { getInitialState } from '../server/src/store/initialState';
 
@@ -5620,6 +5621,234 @@ async function runTests(): Promise<void> {
     assert.strictEqual(postDefeatState.data.characters[firstCharId].hp, 1, 'Skirmish defeat must revive ally at 1 HP');
     assert.strictEqual(postDefeatState.data.characters[heroCharId].currency.gold, 90, 'Skirmish defeat must apply -10% gold toll');
     assert.strictEqual(postDefeatState.data.characters[firstCharId].currency.gold, 90, 'Skirmish defeat must apply -10% gold toll to ally');
+
+    // 4.7 Weather checkMod in rollExplorationNodeCheck & Linked Combat Beat round-limit timeout
+    await dm.action('update_character', {
+      characterId: heroCharId,
+      updates: { hp: preT4Hero.maxHp, mp: preT4Hero.maxMp },
+    });
+    await dm.action('update_character', {
+      characterId: firstCharId,
+      updates: { hp: preT4First.maxHp, mp: preT4First.maxMp },
+    });
+    await dm.action('exploration_action', {
+      subAction: 'set_pace',
+      beatId: exp3Beat.id,
+      pace: 'normal',
+    });
+    await dm.action('exploration_action', {
+      subAction: 'update_node',
+      beatId: exp3Beat.id,
+      nodeId: exp3LandmarkNode.id,
+      resolved: false,
+      checkStat: 'PER',
+    });
+    const preWeatherState = await dm.get('/api/state');
+    const preWeatherExp = preWeatherState.data.storyBeats.find((b: any) => b.id === exp3Beat.id).exploration;
+    const weatherHero = preWeatherState.data.characters[heroCharId];
+    const expectedPerMod = computeStatModifier(
+      Number(weatherHero.stats?.PER ?? 10),
+      preWeatherState.data.mechanics,
+      weatherHero,
+    );
+    await dm.action('story_action', {
+      subAction: 'update_beat',
+      beatId: exp3Beat.id,
+      exploration: {
+        ...preWeatherExp,
+        weather: {
+          label: 'Gale Squall',
+          ambushMod: 0,
+          checkMod: -3,
+          effectSummary: '-3 to check rolls',
+        },
+      },
+    });
+    const moveToWeatherLandmarkRes = await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp3Beat.id,
+      targetNodeId: exp3LandmarkNode.id,
+    });
+    assert.strictEqual(moveToWeatherLandmarkRes.status, 200);
+    const weatherNegInspectRes = await heroPlayer.action('exploration_action', {
+      subAction: 'inspect_landmark',
+      beatId: exp3Beat.id,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(weatherNegInspectRes.status, 200, 'inspect_landmark with negative weather.checkMod must succeed');
+    assert.strictEqual(
+      weatherNegInspectRes.data.roll.modifier,
+      expectedPerMod - 3,
+      'rollExplorationNodeCheck must include weather.checkMod (-3) in roll modifier',
+    );
+    assert.ok(
+      String(weatherNegInspectRes.data.roll.breakdown || '').includes('Weather -3'),
+      `rollExplorationNodeCheck breakdown must include Weather -3 (got "${weatherNegInspectRes.data.roll.breakdown}")`,
+    );
+
+    // Also verify positive weather.checkMod (+2)
+    await dm.action('exploration_action', {
+      subAction: 'update_node',
+      beatId: exp3Beat.id,
+      nodeId: exp3LandmarkNode.id,
+      resolved: false,
+      checkStat: 'PER',
+    });
+    const midWeatherState = await dm.get('/api/state');
+    const midWeatherExp = midWeatherState.data.storyBeats.find((b: any) => b.id === exp3Beat.id).exploration;
+    await dm.action('story_action', {
+      subAction: 'update_beat',
+      beatId: exp3Beat.id,
+      exploration: {
+        ...midWeatherExp,
+        threat: 60,
+        weather: {
+          label: 'Sunlit Tailwind',
+          ambushMod: 0,
+          checkMod: 2,
+          effectSummary: '+2 to check rolls',
+        },
+      },
+    });
+    const weatherPosInspectRes = await heroPlayer.action('exploration_action', {
+      subAction: 'inspect_landmark',
+      beatId: exp3Beat.id,
+      characterId: heroCharId,
+    });
+    assert.strictEqual(weatherPosInspectRes.status, 200);
+    assert.strictEqual(
+      weatherPosInspectRes.data.roll.modifier,
+      expectedPerMod + 2,
+      'rollExplorationNodeCheck must include positive weather.checkMod (+2) in roll modifier',
+    );
+    assert.ok(
+      String(weatherPosInspectRes.data.roll.breakdown || '').includes('Weather +2'),
+      `rollExplorationNodeCheck breakdown must include Weather +2 (got "${weatherPosInspectRes.data.roll.breakdown}")`,
+    );
+
+    // Linked Combat Beat round-limit timeout -> syncLinkedExplorationOnCombatEnd('failed')
+    await dm.action('exploration_action', {
+      subAction: 'update_node',
+      beatId: exp3Beat.id,
+      nodeId: exp3AmbushNode.id,
+      kind: 'ambush',
+      ambushTierOverride: 'combat_beat',
+      resolved: false,
+      encounterSpecs: [
+        {
+          name: 'Timeout Warden',
+          floor: 2,
+          maxHp: 40,
+          ac: 16,
+          dr: 2,
+          attackFormula: '1d20+1',
+          damageFormula: '1',
+        },
+      ],
+    });
+    const enterTimeoutNodeRes = await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: exp3Beat.id,
+      targetNodeId: exp3AmbushNode.id,
+    });
+    assert.strictEqual(enterTimeoutNodeRes.status, 200);
+    assert.ok(enterTimeoutNodeRes.data.exploration.pendingHighThreatAmbush);
+    const timeoutLaunchRes = await dm.action('exploration_action', {
+      subAction: 'launch_ambush_beat',
+      beatId: exp3Beat.id,
+    });
+    assert.strictEqual(timeoutLaunchRes.status, 200);
+    const timeoutCombatBeat = timeoutLaunchRes.data.combatBeat;
+    assert.strictEqual(timeoutCombatBeat.returnToBeatId, exp3Beat.id);
+
+    const setMaxRoundsRes = await dm.action('story_action', {
+      subAction: 'set_status',
+      beatId: timeoutCombatBeat.id,
+      maxRounds: 1,
+    });
+    assert.strictEqual(setMaxRoundsRes.status, 200);
+
+    const preTimeoutState = await dm.get('/api/state');
+    const threatBeforeTimeout = Number(
+      preTimeoutState.data.storyBeats.find((b: any) => b.id === exp3Beat.id).exploration.threat,
+    );
+    const timeoutCombatantCount = Math.max(1, (preTimeoutState.data.combat?.combatants || []).length);
+    let timedOut = false;
+    for (let step = 0; step <= timeoutCombatantCount; step++) {
+      const turnRes = await dm.action('initiative_action', {
+        subAction: 'next_turn',
+        beatId: timeoutCombatBeat.id,
+      });
+      assert.strictEqual(turnRes.status, 200);
+      const checkState = await dm.get('/api/state');
+      const curTimeoutBeat = checkState.data.storyBeats.find((b: any) => b.id === timeoutCombatBeat.id);
+      if (curTimeoutBeat?.status === 'failed') {
+        timedOut = true;
+        break;
+      }
+    }
+    assert.ok(timedOut, 'Advancing past maxRounds=1 must fail the linked combat beat');
+    const postTimeoutState = await dm.get('/api/state');
+    const postTimeoutCombatBeat = postTimeoutState.data.storyBeats.find((b: any) => b.id === timeoutCombatBeat.id);
+    const postTimeoutParentExp = postTimeoutState.data.storyBeats.find((b: any) => b.id === exp3Beat.id).exploration;
+    assert.strictEqual(postTimeoutCombatBeat.status, 'failed');
+    assert.strictEqual(
+      postTimeoutParentExp.nodes.find((n: any) => n.id === exp3AmbushNode.id).resolved,
+      false,
+      'Round-limit timeout on linked combat beat must leave exploration node unresolved',
+    );
+    assert.strictEqual(
+      postTimeoutParentExp.currentNodeId,
+      exp3LandmarkNode.id,
+      'Round-limit timeout on linked combat beat must retreat party to previousNodeId',
+    );
+    assert.strictEqual(
+      postTimeoutParentExp.threat,
+      Math.max(0, threatBeforeTimeout - 10),
+      'Round-limit timeout on linked combat beat must lower Threat by 10',
+    );
+
+    // Unit check: applyTerrainOnTurnStart must ignore exploration beats (isCombatBeat)
+    const terrainUnitState = getInitialState();
+    terrainUnitState.characters.u1 = {
+      id: 'u1',
+      name: 'Ayla',
+      maxHp: 40,
+      hp: 20,
+      maxMp: 20,
+      mp: 10,
+      ac: 12,
+      dr: 0,
+      stats: { STR: 10, AGI: 10, CON: 10, INT: 10, PER: 10, LUCK: 10 },
+      activeEffects: [],
+    } as any;
+    terrainUnitState.storyBeats = [
+      {
+        id: 'b-terrain-exp',
+        order: 1,
+        floor: 1,
+        beatType: 'exploration',
+        title: 'Trail',
+        narration: '',
+        presented: true,
+        status: 'active',
+        xpReward: 0,
+        arena: {
+          cols: 10,
+          rows: 10,
+          biome: 'volcanic',
+          terrain: [{ x: 1, y: 1, type: 'lava' }],
+          tokens: [{ id: 'u1', name: 'Ayla', type: 'player', x: 1, y: 1, color: '#38bdf8' }],
+          chests: [],
+        },
+      } as any,
+    ];
+    applyTerrainOnTurnStart({ state: terrainUnitState } as any, 'u1', 'player');
+    assert.strictEqual(
+      terrainUnitState.characters.u1.hp,
+      20,
+      'applyTerrainOnTurnStart must not apply combat lava hazards to exploration beats',
+    );
 
     // Unit assertions for evaluateAmbushTier
     const unitState = getInitialState();

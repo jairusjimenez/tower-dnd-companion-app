@@ -429,8 +429,13 @@ function rollExplorationNodeCheck(
   const statMod = computeStatModifier(Number(ch.stats?.[statKey] ?? 10), state.mechanics, ch);
   const navBonus = getLivingRoleHolders(state, exp, 'navigator').length > 0 ? 2 : 0;
   const paceBonus = exp.pace === 'cautious' ? 2 : exp.pace === 'forced' ? -2 : 0;
+  const weatherBonus = Math.trunc(Number(exp.weather?.checkMod || 0));
   const dc = Number(node.checkDc || 11 + floor);
-  const roll = rollDiceServer({ count: 1, sides: 20, modifier: statMod + navBonus + paceBonus });
+  const roll = rollDiceServer({ count: 1, sides: 20, modifier: statMod + navBonus + paceBonus + weatherBonus });
+  if (weatherBonus !== 0) {
+    const weatherTag = weatherBonus > 0 ? `+${weatherBonus}` : `${weatherBonus}`;
+    roll.breakdown = `${roll.breakdown} (Weather ${weatherTag})`;
+  }
   return { floor, statKey, dc, roll, passed: roll.total >= dc };
 }
 

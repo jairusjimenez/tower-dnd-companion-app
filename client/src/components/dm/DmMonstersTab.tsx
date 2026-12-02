@@ -15,6 +15,7 @@ import {
   getItemTierTagClass,
   getMonsterXpReward,
   inferDefaultAttackAreaForMonster,
+  isCombatBeat,
   scaleLootDropForFloor,
   scaleMonsterForFloor,
   scaleMonsterSkillForFloor,
@@ -209,7 +210,7 @@ export function DmMonstersTab() {
   const activeCombatBeat = (state.storyBeats || [])
     .slice()
     .reverse()
-    .find((b) => b.presented && b.status === 'active' && b.beatType !== 'narration');
+    .find((b) => b.presented && b.status === 'active' && isCombatBeat(b));
 
   const queryLower = searchQuery.trim().toLowerCase();
   const filtered = bestiary.filter((b) => {

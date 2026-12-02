@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   FLOOR_THEMES,
+  isCombatBeat,
   type FloorConfig,
   type FloorThemeOption,
   type StoryBeat,
@@ -329,7 +330,7 @@ export function DmMapTab({
         const fallback = beatsDescending.find(
           (b) =>
             Boolean(b.presented) &&
-            b.beatType !== 'narration' &&
+            isCombatBeat(b) &&
             b.status === 'active' &&
             (livingMonstersByBeat[b.id]?.length || 0) > 0,
         );
