@@ -10,6 +10,7 @@ import {
   getArenaCellPx,
   getChestDefaultsForFloor,
   getFloorThemeLabel,
+  isCombatBeat,
   scaleMonsterForFloor,
   scaleTreasureForFloor,
   type ArenaTerrainTile,
@@ -17,6 +18,10 @@ import {
   type BeatTreasureSpec,
   type BestiaryEntry,
   type ChestTier,
+  type ExplorationBeatState,
+  type ExplorationEdge,
+  type ExplorationNode,
+  type ExplorationNodeKind,
   type NpcEntry,
   type NpcIconId,
   type StoryPromptBranch,
@@ -33,15 +38,17 @@ import {
 import { useVtt } from '../../context/VttContext';
 import { StoryFlowchartView } from '../common/StoryFlowchartView';
 import { TokenIconSvg } from '../common/TokenIconSvg';
+import { ExplorationMapSvg } from '../exploration/ExplorationMapSvg';
 
-type BeatPresetId = 'ambush' | 'boss' | 'camp_npc' | 'choice' | 'treasure';
+type BeatPresetId = 'ambush' | 'boss' | 'camp_npc' | 'choice' | 'treasure' | 'exploration';
+type BeatKindType = 'combat' | 'narration' | 'exploration';
 type CustomizeSection = 'settings' | 'monsters' | 'npcs' | 'loot' | 'map' | 'questions';
 
 interface PresetOption {
   id: BeatPresetId;
   icon: string;
   label: string;
-  beatType: 'combat' | 'narration';
+  beatType: BeatKindType;
   placeholder: string;
   getDefaults: (floor: number) => { xpReward: number; maxRounds: number };
 }
@@ -87,7 +94,168 @@ const BEAT_PRESETS: PresetOption[] = [
     placeholder: 'e.g. A vault guarded by a stone golem with an epic chest...',
     getDefaults: (f) => ({ xpReward: 60 + f * 30, maxRounds: 20 }),
   },
+  {
+    id: 'exploration',
+    icon: '🧭',
+    label: 'Exploration',
+    beatType: 'exploration',
+    placeholder: 'e.g. Travel from Ashgate City through haunted ruins to Obsidian Gate...',
+    getDefaults: (f) => ({ xpReward: 80 + f * 30, maxRounds: 20 }),
+  },
 ];
+
+const EXPLORATION_NODE_KINDS: Array<{ value: ExplorationNodeKind; label: string }> = [
+  { value: 'origin', label: 'Trailhead (Origin)' },
+  { value: 'destination', label: 'Destination' },
+  { value: 'landmark', label: 'Landmark' },
+  { value: 'npc', label: 'Traveler / NPC' },
+  { value: 'camp', label: 'Campsite' },
+  { value: 'chest', label: 'Trail Cache (Chest)' },
+  { value: 'hazard', label: 'Hazard' },
+  { value: 'ambush', label: 'Ambush' },
+  { value: 'crossroads', label: 'Crossroads' },
+];
+
+const DEFAULT_STAGE_COORDS: Record<number, Array<Array<{ x: number; y: number }>>> = {
+  5: [[{ x: 12, y: 50 }], [{ x: 36, y: 50 }], [{ x: 62, y: 26 }, { x: 62, y: 74 }], [{ x: 88, y: 50 }]],
+  6: [[{ x: 12, y: 50 }], [{ x: 32, y: 50 }], [{ x: 52, y: 24 }, { x: 52, y: 76 }], [{ x: 72, y: 50 }], [{ x: 88, y: 50 }]],
+  7: [[{ x: 12, y: 50 }], [{ x: 28, y: 50 }], [{ x: 49, y: 24 }, { x: 49, y: 76 }], [{ x: 70, y: 28 }, { x: 70, y: 72 }], [{ x: 88, y: 50 }]],
+  8: [[{ x: 12, y: 50 }], [{ x: 26, y: 50 }], [{ x: 44, y: 24 }, { x: 44, y: 76 }], [{ x: 62, y: 28 }, { x: 62, y: 72 }], [{ x: 76, y: 50 }], [{ x: 88, y: 50 }]],
+  9: [[{ x: 12, y: 50 }], [{ x: 25, y: 50 }], [{ x: 42, y: 22 }, { x: 42, y: 78 }], [{ x: 59, y: 30 }, { x: 59, y: 70 }], [{ x: 74, y: 24 }, { x: 74, y: 76 }], [{ x: 88, y: 50 }]],
+  10: [[{ x: 12, y: 50 }], [{ x: 24, y: 50 }], [{ x: 41, y: 24 }, { x: 41, y: 76 }], [{ x: 58, y: 20 }, { x: 58, y: 50 }, { x: 58, y: 80 }], [{ x: 75, y: 26 }, { x: 75, y: 74 }], [{ x: 88, y: 50 }]],
+};
+
+function buildDefaultExplorationDraft(
+  floor: number,
+  biome: string,
+  originInput: string,
+  destinationInput: string,
+  nodeCountInput: number,
+): ExplorationBeatState {
+  const safeFloor = Math.max(1, Math.trunc(Number(floor) || 1));
+  const nodeCount = Math.max(5, Math.min(10, Math.trunc(Number(nodeCountInput) || 7)));
+  const shortTheme = getFloorThemeLabel(biome || 'forest').split('(')[0].trim();
+  const originLabel = originInput.trim() || `${safeFloor}F ${shortTheme} Trailhead`;
+  const destinationLabel = destinationInput.trim() || `${safeFloor}F Sanctuary Gate`;
+  const stages = DEFAULT_STAGE_COORDS[nodeCount] || DEFAULT_STAGE_COORDS[7];
+  const intermediateKinds: ExplorationNodeKind[] = [
+    'crossroads',
+    'landmark',
+    'camp',
+    'ambush',
+    'chest',
+    'npc',
+    'hazard',
+    'landmark',
+  ];
+  const defaultDc = 11 + Math.floor(safeFloor * 1.2);
+  const nodes: ExplorationNode[] = [];
+  const stageIds: string[][] = [];
+  let midIdx = 0;
+
+  stages.forEach((stage, sIdx) => {
+    const ids: string[] = [];
+    stage.forEach((coord) => {
+      if (sIdx === 0) {
+        nodes.push({
+          id: 'node-origin',
+          x: coord.x,
+          y: coord.y,
+          kind: 'origin',
+          title: originLabel,
+          description: `Adventurers gather at ${originLabel} before setting out on the trail.`,
+          visited: true,
+          revealed: true,
+          resolved: true,
+        });
+        ids.push('node-origin');
+      } else if (sIdx === stages.length - 1) {
+        nodes.push({
+          id: 'node-dest',
+          x: coord.x,
+          y: coord.y,
+          kind: 'destination',
+          title: destinationLabel,
+          description: `The trail ends at ${destinationLabel}, marking the expedition's goal.`,
+          visited: false,
+          revealed: true,
+          resolved: false,
+        });
+        ids.push('node-dest');
+      } else {
+        const kind = intermediateKinds[midIdx % intermediateKinds.length];
+        const id = `node-${midIdx + 1}`;
+        const titles: Record<ExplorationNodeKind, string> = {
+          origin: originLabel,
+          destination: destinationLabel,
+          crossroads: 'Forked Trail Marker',
+          landmark: 'Weathered Waystone',
+          camp: 'Sheltered Hollow',
+          ambush: 'Shadowed Gorge',
+          chest: 'Forgotten Supply Cache',
+          npc: 'Wandering Scout',
+          hazard: 'Unstable Ridge',
+          unknown: 'Uncharted Waypoint',
+        };
+        nodes.push({
+          id,
+          x: coord.x,
+          y: coord.y,
+          kind,
+          title: titles[kind],
+          description: `A notable waypoint along the ${shortTheme.toLowerCase()} path for Adventurers to investigate.`,
+          visited: false,
+          revealed: midIdx === 0,
+          resolved: false,
+          ...(kind === 'landmark' || kind === 'hazard' ? { checkStat: 'PER', checkDc: defaultDc } : {}),
+          ambushTierOverride: 'auto',
+        });
+        ids.push(id);
+        midIdx += 1;
+      }
+    });
+    stageIds.push(ids);
+  });
+
+  const edges: ExplorationEdge[] = [];
+  for (let s = 0; s < stageIds.length - 1; s++) {
+    for (const from of stageIds[s]) {
+      for (const to of stageIds[s + 1]) {
+        const toNode = nodes.find((n) => n.id === to);
+        edges.push({
+          from,
+          to,
+          danger: toNode?.kind === 'ambush' || toNode?.kind === 'hazard' ? 'perilous' : toNode?.kind === 'camp' ? 'safe' : 'normal',
+        });
+      }
+    }
+  }
+
+  return {
+    originLabel,
+    destinationLabel,
+    biome: biome || 'forest',
+    weather: {
+      id: 'overcast_calm',
+      label: 'Overcast Calm',
+      effectSummary: 'Steady tower air with mild haze (+0% Ambush, +0 check mod).',
+      ambushMod: 0,
+      checkMod: 0,
+    },
+    pace: 'normal',
+    threat: 10,
+    currentNodeId: 'node-origin',
+    previousNodeId: null,
+    destinationNodeId: 'node-dest',
+    nodes,
+    edges,
+    partyRoles: {},
+    moveVotes: {},
+    activeSkirmish: null,
+    pendingHighThreatAmbush: null,
+    travelLog: [],
+  };
+}
 
 interface StagedNpc {
   name: string;
@@ -187,7 +355,7 @@ const EMPTY_NEW_ROSTER: DraftNewRosterEntries = { monsters: [], npcs: [], treasu
 
 interface ManifestedDraftResponse {
   draft?: {
-    beatType: 'combat' | 'narration';
+    beatType: BeatKindType;
     preset: BeatPresetId;
     title: string;
     floor: number;
@@ -204,6 +372,7 @@ interface ManifestedDraftResponse {
     chests: DraftChest[];
     treasures: BeatTreasureSpec[];
     newRosterEntries?: DraftNewRosterEntries;
+    exploration?: ExplorationBeatState | null;
     promptQuestion?: string;
     promptOptions?: string[];
     promptBranches?: StoryPromptBranch[];
@@ -225,12 +394,19 @@ export function DmStoryTab({
 
   // Unified + Create Composer state
   const [activePreset, setActivePreset] = useState<BeatPresetId>('ambush');
-  const [beatType, setBeatType] = useState<'combat' | 'narration'>('combat');
+  const [beatType, setBeatType] = useState<BeatKindType>('combat');
   const [scenePrompt, setScenePrompt] = useState('');
   const [manifesting, setManifesting] = useState(false);
   const [manifestBanner, setManifestBanner] = useState('');
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [customizeSection, setCustomizeSection] = useState<CustomizeSection>('settings');
+
+  // Exploration composer state
+  const [expOrigin, setExpOrigin] = useState('');
+  const [expDestination, setExpDestination] = useState('');
+  const [expNodeCount, setExpNodeCount] = useState(7);
+  const [draftExploration, setDraftExploration] = useState<ExplorationBeatState | null>(null);
+  const [selectedExpNodeId, setSelectedExpNodeId] = useState<string | null>(null);
 
   // Core beat fields
   const [title, setTitle] = useState('');
@@ -252,10 +428,18 @@ export function DmStoryTab({
   }, [initialCreateFloor, onConsumeInitialCreateFloor]);
 
   useEffect(() => {
-    const hasDraft = Boolean(title.trim() || narration.trim() || scenePrompt.trim() || dmSecret.trim());
+    const hasDraft = Boolean(
+      title.trim() ||
+        narration.trim() ||
+        scenePrompt.trim() ||
+        dmSecret.trim() ||
+        expOrigin.trim() ||
+        expDestination.trim() ||
+        (beatType === 'exploration' && draftExploration),
+    );
     setUnsavedDraft('dm-story-composer', hasDraft);
     return () => setUnsavedDraft('dm-story-composer', false);
-  }, [title, narration, scenePrompt, dmSecret, setUnsavedDraft]);
+  }, [title, narration, scenePrompt, dmSecret, expOrigin, expDestination, beatType, draftExploration, setUnsavedDraft]);
 
   // Q&A & Branching state
   const [narQuestion, setNarQuestion] = useState('');
@@ -486,6 +670,15 @@ export function DmStoryTab({
 
   const activePresetMeta = BEAT_PRESETS.find((p) => p.id === activePreset) || BEAT_PRESETS[0];
 
+  const ensureDraftExploration = (targetFloor = floor, targetBiome = draftBiome || activeFloorTheme) => {
+    setDraftExploration((prev) => {
+      if (prev) return prev;
+      const init = buildDefaultExplorationDraft(targetFloor, targetBiome, expOrigin, expDestination, expNodeCount);
+      setSelectedExpNodeId(init.nodes[0]?.id || null);
+      return init;
+    });
+  };
+
   const handleSelectPreset = (presetId: BeatPresetId) => {
     const meta = BEAT_PRESETS.find((p) => p.id === presetId);
     if (!meta) return;
@@ -494,16 +687,55 @@ export function DmStoryTab({
     const defs = meta.getDefaults(floor);
     setXpReward(defs.xpReward);
     setMaxRounds(defs.maxRounds);
-    if (meta.beatType === 'narration' && (customizeSection === 'monsters' || customizeSection === 'map')) {
+    if (meta.beatType === 'exploration') {
+      ensureDraftExploration(floor, draftBiome || activeFloorTheme);
+      if (customizeSection === 'monsters' || customizeSection === 'map') {
+        setCustomizeSection('settings');
+      }
+    } else if (meta.beatType === 'narration' && (customizeSection === 'monsters' || customizeSection === 'map')) {
       setCustomizeSection('questions');
     }
   };
 
-  const handleSwitchBeatType = (nextType: 'combat' | 'narration') => {
+  const handleSwitchBeatType = (nextType: BeatKindType) => {
     setBeatType(nextType);
-    if (nextType === 'narration' && (customizeSection === 'monsters' || customizeSection === 'map')) {
+    if (nextType === 'exploration') {
+      setActivePreset('exploration');
+      ensureDraftExploration(floor, draftBiome || activeFloorTheme);
+      if (customizeSection === 'monsters' || customizeSection === 'map') {
+        setCustomizeSection('settings');
+      }
+    } else if (nextType === 'narration' && (customizeSection === 'monsters' || customizeSection === 'map')) {
       setCustomizeSection('questions');
     }
+  };
+
+  const updateDraftExplorationNode = (nodeId: string, patch: Partial<ExplorationNode>) => {
+    setDraftExploration((prev) => {
+      if (!prev) return prev;
+      let nextOriginLabel = prev.originLabel;
+      let nextDestinationLabel = prev.destinationLabel;
+      const nextNodes = prev.nodes.map((node) => {
+        if (node.id !== nodeId) return node;
+        const updated = { ...node, ...patch };
+        if (patch.title !== undefined) {
+          if (updated.kind === 'origin') {
+            nextOriginLabel = patch.title;
+            setExpOrigin(patch.title);
+          } else if (updated.kind === 'destination') {
+            nextDestinationLabel = patch.title;
+            setExpDestination(patch.title);
+          }
+        }
+        return updated;
+      });
+      return {
+        ...prev,
+        originLabel: nextOriginLabel,
+        destinationLabel: nextDestinationLabel,
+        nodes: nextNodes,
+      };
+    });
   };
 
   const handleAutoGenerateMonsters = () => {
@@ -589,6 +821,8 @@ export function DmStoryTab({
     if (manifesting) return;
     setManifesting(true);
     try {
+      const isExplorationMode = beatType === 'exploration' || activePreset === 'exploration';
+      const clampedNodeCount = Math.max(5, Math.min(10, Math.trunc(Number(expNodeCount) || 7)));
       const res = await sendAction<ManifestedDraftResponse>('story_action', {
         subAction: 'manifest_beat_draft',
         prompt: scenePrompt.trim(),
@@ -597,6 +831,13 @@ export function DmStoryTab({
         floor,
         themeId: activeFloorTheme,
         gridSize,
+        ...(isExplorationMode
+          ? {
+              originLabel: expOrigin.trim() || undefined,
+              destinationLabel: expDestination.trim() || undefined,
+              nodeCount: clampedNodeCount,
+            }
+          : {}),
       });
       const d = res?.draft;
       if (!d) return;
@@ -613,6 +854,16 @@ export function DmStoryTab({
       setStagedNpcs(d.npcs || []);
       setDraftChests(d.chests || []);
       setStagedTreasures(d.treasures || []);
+      if (d.exploration) {
+        setDraftExploration(d.exploration);
+        setExpOrigin(d.exploration.originLabel || expOrigin);
+        setExpDestination(d.exploration.destinationLabel || expDestination);
+        setExpNodeCount(Math.max(5, Math.min(10, d.exploration.nodes?.length || clampedNodeCount)));
+        setSelectedExpNodeId(d.exploration.nodes?.[0]?.id || null);
+      } else if (d.beatType !== 'exploration') {
+        setDraftExploration(null);
+        setSelectedExpNodeId(null);
+      }
       const nextNewRoster: DraftNewRosterEntries = {
         monsters: d.newRosterEntries?.monsters || [],
         npcs: d.newRosterEntries?.npcs || [],
@@ -656,6 +907,7 @@ export function DmStoryTab({
       }
 
       const parts: string[] = [];
+      if (d.exploration?.nodes?.length) parts.push(`${d.exploration.nodes.length} trail waypoints`);
       if (d.encounters.length > 0) parts.push(`${d.encounters.length} monster${d.encounters.length > 1 ? 's' : ''}`);
       if (d.npcs.length > 0) parts.push(`${d.npcs.length} NPC`);
       if (d.chests.length > 0) parts.push(`${d.chests.length} chest`);
@@ -772,6 +1024,11 @@ export function DmStoryTab({
     setPresentNow(false);
     setCustomizeOpen(false);
     setCustomizeSection('settings');
+    setExpOrigin('');
+    setExpDestination('');
+    setExpNodeCount(7);
+    setDraftExploration(null);
+    setSelectedExpNodeId(null);
     setStagedMonsters([]);
     setStagedNpcs([]);
     setStagedTreasures([]);
@@ -858,6 +1115,16 @@ export function DmStoryTab({
       treasures: draftNewRoster.treasures.filter((t) => stagedTreasureNames.has(t.name.trim().toLowerCase())),
     };
 
+    const explorationPayload: ExplorationBeatState | undefined =
+      beatType === 'exploration' && draftExploration
+        ? {
+            ...draftExploration,
+            originLabel: expOrigin.trim() || draftExploration.originLabel,
+            destinationLabel: expDestination.trim() || draftExploration.destinationLabel,
+            biome: draftExploration.biome || activeFloorTheme,
+          }
+        : undefined;
+
     const createdTitle = title.trim();
     const res = await sendAction<{
       beat?: { id: string; prompts?: Array<{ id: string; target: string }> };
@@ -869,7 +1136,7 @@ export function DmStoryTab({
       floor,
       xpReward,
       maxRounds,
-      gridSize: beatType === 'narration' ? 20 : gridSize,
+      gridSize: beatType === 'combat' ? gridSize : 20,
       narration: narration.trim(),
       dmSecret: dmSecret.trim(),
       presentNow,
@@ -887,9 +1154,17 @@ export function DmStoryTab({
             ...(draftTerrain.length > 0 ? { terrain: draftTerrain } : {}),
             arenaPrompt: draftPrompt.trim(),
           }
-        : {
-            biome: activeFloorTheme,
-          }),
+        : beatType === 'exploration'
+          ? {
+              biome: explorationPayload?.biome || activeFloorTheme,
+              originLabel: expOrigin.trim() || undefined,
+              destinationLabel: expDestination.trim() || undefined,
+              nodeCount: Math.max(5, Math.min(10, Math.trunc(Number(expNodeCount) || 7))),
+              ...(explorationPayload ? { exploration: explorationPayload } : {}),
+            }
+          : {
+              biome: activeFloorTheme,
+            }),
     });
     if (!res) return;
 
@@ -907,11 +1182,16 @@ export function DmStoryTab({
       (res.addedRosterCounts?.npcs || 0) +
       (res.addedRosterCounts?.treasures || 0);
     pushLocalToast({
-      title: beatType === 'narration' ? 'STORY BEAT CREATED' : 'COMBAT BEAT CREATED',
+      title:
+        beatType === 'exploration'
+          ? 'EXPLORATION BEAT CREATED'
+          : beatType === 'narration'
+            ? 'STORY BEAT CREATED'
+            : 'COMBAT BEAT CREATED',
       message: addedTotal > 0
         ? `Added "${createdTitle}" and saved ${addedTotal} new roster entr${addedTotal === 1 ? 'y' : 'ies'}.`
         : `Added "${createdTitle}".`,
-      category: beatType === 'narration' ? 'info' : 'combat',
+      category: beatType === 'combat' ? 'combat' : 'info',
     });
   };
 
@@ -937,12 +1217,18 @@ export function DmStoryTab({
           { id: 'map', label: `Map (${draftTerrain.length})` },
           { id: 'questions', label: `Q&A (${pendingPromptCount})` },
         ]
-      : [
-          { id: 'settings', label: 'Settings' },
-          { id: 'questions', label: `Questions (${pendingPromptCount})` },
-          { id: 'npcs', label: `NPCs (${stagedNpcs.length})` },
-          { id: 'loot', label: `Loot (${stagedTreasures.length})` },
-        ];
+      : beatType === 'exploration'
+        ? [
+            { id: 'settings', label: 'Settings' },
+            { id: 'loot', label: `Loot (${stagedTreasures.length})` },
+            { id: 'questions', label: `Questions (${pendingPromptCount})` },
+          ]
+        : [
+            { id: 'settings', label: 'Settings' },
+            { id: 'questions', label: `Questions (${pendingPromptCount})` },
+            { id: 'npcs', label: `NPCs (${stagedNpcs.length})` },
+            { id: 'loot', label: `Loot (${stagedTreasures.length})` },
+          ];
 
   return (
     <div className="dm-story-shell">
@@ -1003,6 +1289,10 @@ export function DmStoryTab({
                   }
                   return rem;
                 })();
+                const expNodes = b.exploration?.nodes || [];
+                const expVisitedCount = expNodes.filter((n) => n.visited).length;
+                const expTotalCount = expNodes.length;
+                const isExpBeat = b.beatType === 'exploration';
                 return (
                   <div
                     key={b.id}
@@ -1011,10 +1301,27 @@ export function DmStoryTab({
                     <div className="item-card-top">
                       <strong>{b.title}</strong>
                       <div className="btn-row">
-                        <span className={`tag ${b.beatType === 'narration' ? 'tag-purple' : 'tag-crimson'}`}>
-                          {b.beatType === 'narration' ? 'NARRATION BEAT' : 'COMBAT BEAT'}
+                        <span
+                          className={`tag ${
+                            isExpBeat
+                              ? 'tag-green'
+                              : b.beatType === 'narration'
+                                ? 'tag-purple'
+                                : 'tag-crimson'
+                          }`}
+                        >
+                          {isExpBeat
+                            ? 'EXPLORATION BEAT'
+                            : b.beatType === 'narration'
+                              ? 'NARRATION BEAT'
+                              : 'COMBAT BEAT'}
                         </span>
-                        {b.beatType !== 'narration' && (
+                        {isExpBeat && b.exploration && (
+                          <span className="tag tag-cyan">
+                            {expVisitedCount}/{expTotalCount} Nodes
+                          </span>
+                        )}
+                        {isCombatBeat(b) && (
                           <span className="tag tag-gold">MAX {b.maxRounds || 20} ROUNDS</span>
                         )}
                         <span className={`tag ${b.status === 'failed' ? 'tag-crimson' : b.presented ? 'tag-cyan' : 'tag-gold'}`}>
@@ -1022,6 +1329,11 @@ export function DmStoryTab({
                         </span>
                       </div>
                     </div>
+                    {isExpBeat && b.exploration && (
+                      <div className="small muted">
+                        🧭 {b.exploration.originLabel} &rarr; {b.exploration.destinationLabel}
+                      </div>
+                    )}
                     {b.narration && <div className="story-narration">{b.narration}</div>}
                     {b.dmSecret && (
                       <div className="story-secret">
@@ -1267,10 +1579,14 @@ export function DmStoryTab({
                       </div>
                     </details>
                     <div className="btn-row mt-xs">
-                      <button type="button" className="btn btn-xs btn-gold" onClick={() => setActiveBeatDetailId(b.id)}>
-                        View Beat
+                      <button
+                        type="button"
+                        className={`btn btn-xs ${b.beatType === 'exploration' ? 'btn-cyan' : 'btn-gold'}`}
+                        onClick={() => setActiveBeatDetailId(b.id)}
+                      >
+                        {b.beatType === 'exploration' ? 'Open Trail' : 'View Beat'}
                       </button>
-                      {b.beatType !== 'narration' && (
+                      {isCombatBeat(b) && (
                         <button type="button" className="btn btn-xs btn-outline" onClick={() => setActiveBeatMapId(b.id)}>
                           View Map ({b.arena?.cols || 20}×{b.arena?.rows || 20})
                         </button>
@@ -1388,6 +1704,16 @@ export function DmStoryTab({
                   <button
                     type="button"
                     className="btn btn-sm btn-outline"
+                    onClick={() => {
+                      handleSelectPreset('exploration');
+                      setStoryViewTab('create');
+                    }}
+                  >
+                    🧭 Exploration
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline"
                     onClick={() => setStoryViewTab('create')}
                   >
                     + Create Beat
@@ -1400,12 +1726,24 @@ export function DmStoryTab({
       )}
 
       {storyViewTab === 'create' && (
-        <div className={`panel ${beatType === 'combat' ? 'card-glow-cyan' : 'card-glow-gold'}`}>
+        <div className={`panel ${beatType === 'combat' || beatType === 'exploration' ? 'card-glow-cyan' : 'card-glow-gold'}`}>
           <div className="dm-form-head">
             <div className="dm-form-head-row">
               <h3>+ Create Beat</h3>
-              <span className={`tag ${beatType === 'combat' ? 'tag-cyan' : 'tag-purple'}`}>
-                {beatType === 'combat' ? 'COMBAT ARENA' : 'NARRATION & Q&A'}
+              <span
+                className={`tag ${
+                  beatType === 'exploration'
+                    ? 'tag-green'
+                    : beatType === 'combat'
+                      ? 'tag-cyan'
+                      : 'tag-purple'
+                }`}
+              >
+                {beatType === 'exploration'
+                  ? 'EXPLORATION TRAIL'
+                  : beatType === 'combat'
+                    ? 'COMBAT ARENA'
+                    : 'NARRATION & Q&A'}
               </span>
             </div>
 
@@ -1423,6 +1761,69 @@ export function DmStoryTab({
               ))}
             </div>
 
+            {(beatType === 'exploration' || activePreset === 'exploration') && (
+              <div className="grid-3" id="dm-exp-composer-inputs">
+                <label>
+                  <span>Origin</span>
+                  <input
+                    type="text"
+                    id="dm-exp-origin"
+                    placeholder="e.g. Ashgate City"
+                    value={expOrigin}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setExpOrigin(val);
+                      setDraftExploration((prev) => {
+                        if (!prev) return prev;
+                        const label = val.trim() || `${floor}F Trailhead`;
+                        return {
+                          ...prev,
+                          originLabel: label,
+                          nodes: prev.nodes.map((n) => (n.kind === 'origin' ? { ...n, title: label } : n)),
+                        };
+                      });
+                    }}
+                  />
+                </label>
+                <label>
+                  <span>Destination</span>
+                  <input
+                    type="text"
+                    id="dm-exp-destination"
+                    placeholder="e.g. Obsidian Gate"
+                    value={expDestination}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setExpDestination(val);
+                      setDraftExploration((prev) => {
+                        if (!prev) return prev;
+                        const label = val.trim() || `${floor}F Sanctuary Gate`;
+                        return {
+                          ...prev,
+                          destinationLabel: label,
+                          nodes: prev.nodes.map((n) => (n.kind === 'destination' ? { ...n, title: label } : n)),
+                        };
+                      });
+                    }}
+                  />
+                </label>
+                <label>
+                  <span>Node Count (5–10)</span>
+                  <input
+                    type="number"
+                    id="dm-exp-node-count"
+                    min={5}
+                    max={10}
+                    value={expNodeCount}
+                    onChange={(e) => {
+                      const nextCount = Math.max(5, Math.min(10, Math.trunc(Number(e.target.value) || 7)));
+                      setExpNodeCount(nextCount);
+                    }}
+                  />
+                </label>
+              </div>
+            )}
+
             <div className="dm-manifest-bar">
               <input
                 type="text"
@@ -1439,11 +1840,15 @@ export function DmStoryTab({
               <button
                 type="button"
                 id="btn-auto-generate-beat"
-                className={`btn btn-sm ${beatType === 'combat' ? 'btn-cyan' : 'btn-gold'}`}
+                className={`btn btn-sm ${beatType === 'combat' || beatType === 'exploration' ? 'btn-cyan' : 'btn-gold'}`}
                 disabled={manifesting}
                 onClick={handleManifestBeat}
               >
-                {manifesting ? 'Manifesting...' : `✨ Manifest Beat (${floor}F)`}
+                {manifesting
+                  ? 'Manifesting...'
+                  : beatType === 'exploration' || activePreset === 'exploration'
+                    ? `✨ Manifest Trail (${floor}F)`
+                    : `✨ Manifest Beat (${floor}F)`}
               </button>
             </div>
 
@@ -1462,7 +1867,13 @@ export function DmStoryTab({
               <span>Beat Title</span>
               <input
                 type="text"
-                placeholder={beatType === 'combat' ? 'e.g. 1F • Mossy Bridge Ambush' : 'e.g. 1F • Whispers at the Gate'}
+                placeholder={
+                  beatType === 'exploration'
+                    ? 'e.g. 1F • Ashgate City to Obsidian Gate'
+                    : beatType === 'combat'
+                      ? 'e.g. 1F • Mossy Bridge Ambush'
+                      : 'e.g. 1F • Whispers at the Gate'
+                }
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
@@ -1481,11 +1892,26 @@ export function DmStoryTab({
 
             <div className="dm-config-pill">
               <div className="dm-config-summary">
-                <span className={`tag ${beatType === 'combat' ? 'tag-cyan' : 'tag-purple'}`}>
-                  {beatType === 'combat' ? '⚔️ Combat' : '💬 Narration'}
+                <span
+                  className={`tag ${
+                    beatType === 'exploration'
+                      ? 'tag-green'
+                      : beatType === 'combat'
+                        ? 'tag-cyan'
+                        : 'tag-purple'
+                  }`}
+                >
+                  {beatType === 'exploration'
+                    ? '🧭 Exploration'
+                    : beatType === 'combat'
+                      ? '⚔️ Combat'
+                      : '💬 Narration'}
                 </span>
                 <span className="tag tag-gold">{floor}F</span>
                 <span className="tag tag-outline">{xpReward} XP</span>
+                {beatType === 'exploration' && draftExploration && (
+                  <span className="tag tag-cyan">{draftExploration.nodes.length} Nodes</span>
+                )}
                 {beatType === 'combat' && <span className="tag tag-outline">{gridSize}×{gridSize}</span>}
                 {beatType === 'combat' && stagedMonsters.length > 0 && (
                   <span className="tag tag-crimson">{stagedMonsters.length} Monster{stagedMonsters.length > 1 ? 's' : ''}</span>
@@ -1507,6 +1933,120 @@ export function DmStoryTab({
               </button>
             </div>
 
+            {beatType === 'exploration' && draftExploration && (
+              <div id="dm-exp-trail-editor" className="dm-customize-panel">
+                <div className="item-card-top">
+                  <strong className="small">
+                    🧭 Trail Preview &amp; Inline Node Editor ({draftExploration.nodes.length} Nodes)
+                  </strong>
+                  <div className="btn-row">
+                    <span className="tag tag-cyan">{getFloorThemeLabel(draftExploration.biome)}</span>
+                    <span className="tag tag-outline">{draftExploration.weather.label}</span>
+                  </div>
+                </div>
+
+                <ExplorationMapSvg
+                  exploration={draftExploration}
+                  isDm={true}
+                  showSecrets={true}
+                  partyCount={Math.max(1, chars.length)}
+                  onSelectNode={(nodeId) => setSelectedExpNodeId(nodeId)}
+                />
+
+                <div className="list-stack" id="dm-exp-node-list">
+                  {draftExploration.nodes.map((node, idx) => {
+                    const isSelected = selectedExpNodeId === node.id;
+                    return (
+                      <div
+                        key={node.id}
+                        className="item-card"
+                        style={{
+                          padding: '8px 10px',
+                          borderColor: isSelected ? 'rgba(56, 189, 248, 0.75)' : undefined,
+                          background: isSelected ? 'rgba(14, 116, 144, 0.14)' : undefined,
+                        }}
+                      >
+                        <div className="item-card-top" style={{ marginBottom: '6px' }}>
+                          <strong className="small">
+                            <span className="tag tag-cyan">#{idx + 1}</span> {node.title || node.id}
+                          </strong>
+                          <span className="tag tag-outline">{node.kind.toUpperCase()}</span>
+                        </div>
+                        <div className="grid-2">
+                          <label>
+                            <span className="small muted">Node Title</span>
+                            <input
+                              type="text"
+                              value={node.title}
+                              onChange={(e) => updateDraftExplorationNode(node.id, { title: e.target.value })}
+                            />
+                          </label>
+                          <label>
+                            <span className="small muted">Node Kind</span>
+                            <select
+                              value={node.kind}
+                              onChange={(e) =>
+                                updateDraftExplorationNode(node.id, {
+                                  kind: e.target.value as ExplorationNodeKind,
+                                })
+                              }
+                            >
+                              {EXPLORATION_NODE_KINDS.map((k) => (
+                                <option key={k.value} value={k.value}>
+                                  {k.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                        <div className="grid-2 mt-xs">
+                          <label>
+                            <span className="small muted">Check DC (opt.)</span>
+                            <input
+                              type="number"
+                              min={5}
+                              max={35}
+                              placeholder="Auto"
+                              value={node.checkDc ?? ''}
+                              onChange={(e) => {
+                                const raw = e.target.value.trim();
+                                updateDraftExplorationNode(node.id, {
+                                  checkDc: raw === '' ? undefined : Math.max(5, Math.min(35, Number(raw) || 12)),
+                                });
+                              }}
+                            />
+                          </label>
+                          <label>
+                            <span className="small muted">Ambush Tier Override</span>
+                            <select
+                              value={node.ambushTierOverride || 'auto'}
+                              onChange={(e) =>
+                                updateDraftExplorationNode(node.id, {
+                                  ambushTierOverride: e.target.value as 'auto' | 'skirmish' | 'combat_beat',
+                                })
+                              }
+                            >
+                              <option value="auto">Auto (Threat-Scaled)</option>
+                              <option value="skirmish">Quick Skirmish</option>
+                              <option value="combat_beat">Full Combat Beat</option>
+                            </select>
+                          </label>
+                        </div>
+                        <label className="mt-xs">
+                          <span className="small muted">Node Description</span>
+                          <textarea
+                            rows={2}
+                            value={node.description}
+                            onChange={(e) => updateDraftExplorationNode(node.id, { description: e.target.value })}
+                          />
+                        </label>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {customizeOpen && (
               <div className="dm-customize-panel">
                 <div className="dm-customize-tabs" role="tablist" aria-label="Customize Beat Sections">
@@ -1524,7 +2064,7 @@ export function DmStoryTab({
 
                 {customizeSection === 'settings' && (
                   <div className="stack-form">
-                    <div className="btn-row" style={{ gap: '8px' }}>
+                    <div className="btn-row" style={{ gap: '8px', flexWrap: 'wrap' }}>
                       <button
                         type="button"
                         className={`btn btn-xs ${beatType === 'combat' ? 'btn-cyan' : 'btn-outline'}`}
@@ -1538,6 +2078,13 @@ export function DmStoryTab({
                         onClick={() => handleSwitchBeatType('narration')}
                       >
                         💬 Narration &amp; Q&amp;A
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-xs ${beatType === 'exploration' ? 'btn-cyan' : 'btn-outline'}`}
+                        onClick={() => handleSwitchBeatType('exploration')}
+                      >
+                        🧭 Exploration Trail
                       </button>
                     </div>
                     <div className="dm-grid-compact-2">
@@ -1556,6 +2103,8 @@ export function DmStoryTab({
                             setDraftBiome(themeId);
                             if (beatType === 'combat') {
                               handleGenerateDraftTerrain(themeId, draftPrompt.trim());
+                            } else if (beatType === 'exploration') {
+                              setDraftExploration((prev) => (prev ? { ...prev, biome: themeId } : prev));
                             }
                           }}
                         >
@@ -2412,7 +2961,11 @@ export function DmStoryTab({
                 </label>
               )}
               <button type="submit" className="btn btn-gold btn-lg btn-glow-gold">
-                {beatType === 'narration' ? 'Create Story Beat' : 'Create Combat Beat'}
+                {beatType === 'exploration'
+                  ? 'Create Exploration Beat'
+                  : beatType === 'narration'
+                    ? 'Create Story Beat'
+                    : 'Create Combat Beat'}
               </button>
             </div>
           </form>
