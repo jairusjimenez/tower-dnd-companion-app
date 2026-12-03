@@ -377,6 +377,14 @@ export function ExplorationMapSvg({
               <stop offset="65%" stopColor="#64748b" stopOpacity="0.12" />
               <stop offset="100%" stopColor="#334155" stopOpacity="0" />
             </radialGradient>
+            <radialGradient id="expMistWispGrad" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#e2e8f0" stopOpacity="0.16" />
+              <stop offset="55%" stopColor="#cbd5e1" stopOpacity="0.06" />
+              <stop offset="100%" stopColor="#cbd5e1" stopOpacity="0" />
+            </radialGradient>
+            <filter id="expMistBlur" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="16" />
+            </filter>
             <filter id="expNodeShadow" x="-30%" y="-30%" width="160%" height="160%">
               <feDropShadow dx="0" dy="4" stdDeviation="4" floodColor="#020617" floodOpacity="0.85" />
             </filter>
@@ -426,11 +434,11 @@ export function ExplorationMapSvg({
             {/* Ambient Weather Atmosphere */}
             <g pointerEvents="none">
               {palette.weatherKind === 'mist' && (
-                <>
-                  <ellipse cx="180" cy="120" rx="130" ry="34" fill="rgba(226, 232, 240, 0.08)" className="exp-weather-mist" />
-                  <ellipse cx="590" cy="150" rx="150" ry="38" fill="rgba(203, 213, 225, 0.07)" className="exp-weather-mist is-slow" />
-                  <ellipse cx="320" cy="340" rx="160" ry="32" fill="rgba(226, 232, 240, 0.06)" className="exp-weather-mist" />
-                </>
+                <g filter="url(#expMistBlur)">
+                  <ellipse cx="190" cy="126" rx="165" ry="54" fill="url(#expMistWispGrad)" className="exp-weather-mist" />
+                  <ellipse cx="590" cy="154" rx="185" ry="58" fill="url(#expMistWispGrad)" className="exp-weather-mist is-slow" />
+                  <ellipse cx="340" cy="336" rx="190" ry="52" fill="url(#expMistWispGrad)" className="exp-weather-mist" />
+                </g>
               )}
               {palette.weatherKind === 'snow' &&
                 Array.from({ length: 14 }).map((_, i) => (
