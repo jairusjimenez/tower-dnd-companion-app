@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   type Character,
   type ExplorationNode,
@@ -59,6 +59,11 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
   const [showSecrets, setShowSecrets] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dmActorCharId, setDmActorCharId] = useState('');
+  const [mobileSheet, setMobileSheet] = useState<'none' | 'pace' | 'role' | 'node' | 'story'>('none');
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false,
+  );
+  const lastAutoSheetKeyRef = useRef<string>('');
 
   const exp = beat.exploration || null;
   const isLive = state?.session?.status === 'active';
@@ -130,6 +135,38 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
       ) || null
     );
   }, [exp, state?.storyBeats]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleResize = () => {
+      const mobile = window.innerWidth <= 768;
+      setIsMobileViewport(mobile);
+      if (!mobile) {
+        setMobileSheet('none');
+      }
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  useEffect(() => {
+    if (!isMobileViewport || !exp) return;
+    const activeSkirmishId = exp.activeSkirmish?.status === 'active' ? exp.activeSkirmish.id : '';
+    const ambushId = exp.pendingHighThreatAmbush
+      ? `${exp.pendingHighThreatAmbush.nodeId}:${exp.pendingHighThreatAmbush.title}`
+      : '';
+    const autoKey = activeSkirmishId
+      ? `skirmish:${activeSkirmishId}`
+      : ambushId
+        ? `ambush:${ambushId}`
+        : '';
+    if (autoKey && autoKey !== lastAutoSheetKeyRef.current) {
+      lastAutoSheetKeyRef.current = autoKey;
+      setMobileSheet('node');
+    } else if (!autoKey) {
+      lastAutoSheetKeyRef.current = '';
+    }
+  }, [exp, isMobileViewport]);
 
   if (!exp) {
     return (
@@ -301,197 +338,103 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
     ? fallbackStatusHint
     : latestStatus?.message || fallbackStatusHint;
 
-  return (
-    <section id="beat-detail-view" className="view active app-shell exp-shell">
-      {/* Header Bar */}
-      <header className="topbar exp-topbar">
-        <div className="exp-topbar-row">
-          <div className="exp-topbar-left">
+  const activePaceOpt = PACE_OPTIONS.find((p) => p.id === exp.pace);
+  const activeRoleOpt = ROLE_OPTIONS.find((r) => r.id === myRole);
+  const currentKindBadge =
+    NODE_KIND_BADGES[currentNode?.kind || 'unknown'] || NODE_KIND_BADGES.unknown;
+
+  const threatBox = (
+    <div className="exp-telemetry-box exp-threat-box">
+      <div className="exp-telemetry-head">
+        <span className="exp-sub-label">TRAIL THREAT</span>
+        <strong className={`exp-threat-pct ${threatTone}`}>
+          {threatVal}%{threatVal >= 75 ? ' • HIGH RISK' : ''}
+        </strong>
+      </div>
+      <div className="exp-threat-track" role="progressbar" aria-valuenow={threatVal} aria-valuemin={0} aria-valuemax={100}>
+        <div className={`exp-threat-fill ${threatTone}`} style={{ width: `${threatVal}%` }} />
+        <span className="exp-threat-threshold" title="75% High-Threat Ambush Threshold" />
+      </div>
+    </div>
+  );
+
+  const paceControls = (
+    <div className="exp-telemetry-box">
+      <div className="exp-telemetry-head">
+        <span className="exp-sub-label">TRAVEL PACE</span>
+        <span className="exp-telemetry-hint">
+          {activePaceOpt?.hint || ''}
+        </span>
+      </div>
+      <div className="exp-pace-group" role="group" aria-label="Travel Pace">
+        {PACE_OPTIONS.map((opt) => (
+          <button
+            key={opt.id}
+            type="button"
+            id={`btn-exp-pace-${opt.id}`}
+            className={`exp-pill-btn${exp.pace === opt.id ? ' is-active' : ''}`}
+            disabled={busy || isResolvedJourney}
+            title={opt.hint}
+            onClick={() => void runExplorationSubAction('set_pace', { pace: opt.id })}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  const roleControls = (
+    <div className="exp-telemetry-box exp-role-box">
+      <div className="exp-telemetry-head">
+        <span className="exp-sub-label">PARTY ROLE</span>
+        {isDm && partyAdventurers.length > 0 && (
+          <select
+            aria-label="Select Adventurer for Exploration Actions"
+            className="exp-dm-char-select"
+            value={actingCharacterId || ''}
+            onChange={(e) => setDmActorCharId(e.target.value)}
+            disabled={busy}
+          >
+            {partyAdventurers.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      <div className="exp-role-group" role="group" aria-label="Exploration Role">
+        {ROLE_OPTIONS.map((opt) => {
+          const assignedCount = Object.values(exp.partyRoles || {}).filter((r) => r === opt.id).length;
+          const isMine = myRole === opt.id;
+          return (
             <button
+              key={opt.id}
               type="button"
-              id="btn-close-beat-detail"
-              className="btn btn-sm btn-outline"
-              onClick={onClose}
+              id={`btn-exp-role-${opt.id}`}
+              className={`exp-pill-btn${isMine ? ' is-active is-gold' : ''}`}
+              disabled={busy || isResolvedJourney || !actingCharacterId}
+              title={opt.hint}
+              onClick={() =>
+                void runExplorationSubAction('set_role', {
+                  characterId: actingCharacterId,
+                  role: opt.id,
+                })
+              }
             >
-              &larr; Back
+              <span>{opt.icon}</span>
+              <span>{opt.label}</span>
+              {assignedCount > 0 && <span className="exp-role-count">{assignedCount}</span>}
             </button>
-            <div className="exp-title-group">
-              <h3 id="beat-detail-title" className="exp-title">
-                {beat.title}
-              </h3>
-              <div className="exp-badge-strip">
-                <span id="beat-detail-floor" className="tag tag-gold">
-                  {beat.floor}F
-                </span>
-                <span
-                  id="beat-detail-status"
-                  className={`tag ${isResolvedJourney ? 'tag-green' : 'tag-cyan'}`}
-                >
-                  {isResolvedJourney ? 'JOURNEY COMPLETE' : 'EXPLORATION'}
-                </span>
-                {Boolean(beat.xpReward) && (
-                  <span id="beat-detail-xp" className="tag tag-purple">
-                    +{beat.xpReward} XP
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 
-          <div className="exp-weather-chip" title={exp.weather?.effectSummary || ''}>
-            <span className="exp-weather-icon" aria-hidden="true">
-              🌤️
-            </span>
-            <div className="exp-weather-text">
-              <strong>{exp.weather?.label || 'Overcast Calm'}</strong>
-              <span>
-                Ambush {Number(exp.weather?.ambushMod || 0) >= 0 ? `+${exp.weather?.ambushMod || 0}` : exp.weather?.ambushMod}% &bull; Checks{' '}
-                {Number(exp.weather?.checkMod || 0) >= 0 ? `+${exp.weather?.checkMod || 0}` : exp.weather?.checkMod}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Threat Gauge + Pace + Role Controls */}
-        <div className="exp-controls-strip">
-          {/* Threat Gauge */}
-          <div className="exp-telemetry-box exp-threat-box">
-            <div className="exp-telemetry-head">
-              <span className="exp-sub-label">TRAIL THREAT</span>
-              <strong className={`exp-threat-pct ${threatTone}`}>
-                {threatVal}%{threatVal >= 75 ? ' • HIGH RISK' : ''}
-              </strong>
-            </div>
-            <div className="exp-threat-track" role="progressbar" aria-valuenow={threatVal} aria-valuemin={0} aria-valuemax={100}>
-              <div className={`exp-threat-fill ${threatTone}`} style={{ width: `${threatVal}%` }} />
-              <span className="exp-threat-threshold" title="75% High-Threat Ambush Threshold" />
-            </div>
-          </div>
-
-          {/* Pace Selector */}
-          <div className="exp-telemetry-box">
-            <div className="exp-telemetry-head">
-              <span className="exp-sub-label">TRAVEL PACE</span>
-              <span className="exp-telemetry-hint">
-                {PACE_OPTIONS.find((p) => p.id === exp.pace)?.hint || ''}
-              </span>
-            </div>
-            <div className="exp-pace-group" role="group" aria-label="Travel Pace">
-              {PACE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  id={`btn-exp-pace-${opt.id}`}
-                  className={`exp-pill-btn${exp.pace === opt.id ? ' is-active' : ''}`}
-                  disabled={busy || isResolvedJourney}
-                  title={opt.hint}
-                  onClick={() => void runExplorationSubAction('set_pace', { pace: opt.id })}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Role Selector */}
-          <div className="exp-telemetry-box exp-role-box">
-            <div className="exp-telemetry-head">
-              <span className="exp-sub-label">PARTY ROLE</span>
-              {isDm && partyAdventurers.length > 0 && (
-                <select
-                  aria-label="Select Adventurer for Exploration Actions"
-                  className="exp-dm-char-select"
-                  value={actingCharacterId || ''}
-                  onChange={(e) => setDmActorCharId(e.target.value)}
-                  disabled={busy}
-                >
-                  {partyAdventurers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-            <div className="exp-role-group" role="group" aria-label="Exploration Role">
-              {ROLE_OPTIONS.map((opt) => {
-                const assignedCount = Object.values(exp.partyRoles || {}).filter((r) => r === opt.id).length;
-                const isMine = myRole === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    id={`btn-exp-role-${opt.id}`}
-                    className={`exp-pill-btn${isMine ? ' is-active is-gold' : ''}`}
-                    disabled={busy || isResolvedJourney || !actingCharacterId}
-                    title={opt.hint}
-                    onClick={() =>
-                      void runExplorationSubAction('set_role', {
-                        characterId: actingCharacterId,
-                        role: opt.id,
-                      })
-                    }
-                  >
-                    <span>{opt.icon}</span>
-                    <span>{opt.label}</span>
-                    {assignedCount > 0 && <span className="exp-role-count">{assignedCount}</span>}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <main className="app-content exp-content">
-        <div id="beat-detail-status-strip" className="dmhud-status-pill exp-status-pill" role="status" aria-live="polite">
-          <span className={`tag ${isDuplicateNarration ? 'tag-cyan' : statusTagClass}`}>
-            {statusPillTitle}
-          </span>
-          <span className="exp-status-msg">{statusPillMessage}</span>
-        </div>
-
-        {!isDm && !isLive && (
-          <div className="alert-banner warning exp-banner">
-            <div>
-              <strong>SESSION PAUSED</strong>{' '}
-              <span>{state?.session?.pausedMessage || 'Waiting for DM — peaceful trail prep remains open.'}</span>
-            </div>
-          </div>
-        )}
-
-        {(beat.narration || (isDm && beat.dmSecret)) && (
-          <div className="exp-narration-wrap">
-            {beat.narration && (
-              <div id="beat-detail-narration" className="story-narration exp-narration">
-                {beat.narration}
-              </div>
-            )}
-            {isDm && beat.dmSecret && (
-              <div id="beat-detail-secret" className="story-secret">
-                <strong>DM Secret:</strong> {beat.dmSecret}
-              </div>
-            )}
-          </div>
-        )}
-
-        <div className="exp-main-grid">
-          {/* Interactive SVG Point-Crawl Map */}
-          <ExplorationMapSvg
-            exploration={exp}
-            isDm={isDm}
-            showSecrets={showSecrets}
-            onToggleSecrets={() => setShowSecrets((v) => !v)}
-            partyCount={livingParty.length}
-            partyMembers={partyAdventurers}
-            myVoteNodeId={myVoteNodeId}
-            locked={hasLockout || isResolvedJourney}
-            busy={busy}
-            onSelectNode={handleSelectNode}
-          />
-
-          {/* Context Card: Switches cleanly between Skirmish, High-Threat Ambush, and Current Node */}
-          <div className="exp-context-col">
+  const contextCard = (
+    <>
             {activeSkirmish ? (
               <ExplorationSkirmishPanel
                 beatId={beat.id}
@@ -795,7 +738,501 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
                 </details>
               </section>
             )}
+    </>
+  );
+
+  const weatherChip = (
+    <div className="exp-weather-chip" title={exp.weather?.effectSummary || ''}>
+      <span className="exp-weather-icon" aria-hidden="true">
+        🌤️
+      </span>
+      <div className="exp-weather-text">
+        <strong>{exp.weather?.label || 'Overcast Calm'}</strong>
+        <span>
+          Ambush {Number(exp.weather?.ambushMod || 0) >= 0 ? `+${exp.weather?.ambushMod || 0}` : exp.weather?.ambushMod}% &bull; Checks{' '}
+          {Number(exp.weather?.checkMod || 0) >= 0 ? `+${exp.weather?.checkMod || 0}` : exp.weather?.checkMod}
+        </span>
+      </div>
+    </div>
+  );
+
+  const mapNodeElement = (
+    <ExplorationMapSvg
+      exploration={exp}
+      isDm={isDm}
+      showSecrets={showSecrets}
+      onToggleSecrets={() => setShowSecrets((v) => !v)}
+      partyCount={livingParty.length}
+      partyMembers={partyAdventurers}
+      myVoteNodeId={myVoteNodeId}
+      locked={hasLockout || isResolvedJourney}
+      busy={busy}
+      onSelectNode={handleSelectNode}
+    />
+  );
+
+  const renderMobileActionButtons = () => {
+    if (activeSkirmish) {
+      return (
+        <button
+          type="button"
+          className="btn btn-sm btn-crimson"
+          onClick={() => setMobileSheet('node')}
+        >
+          ⚔️ Open Skirmish
+        </button>
+      );
+    }
+    if (pendingAmbush) {
+      return (
+        <button
+          type="button"
+          className="btn btn-sm btn-crimson"
+          onClick={() => setMobileSheet('node')}
+        >
+          ⚠️ Resolve Ambush
+        </button>
+      );
+    }
+    if (linkedActiveCombatBeat) {
+      return (
+        <button
+          type="button"
+          className="btn btn-sm btn-crimson"
+          onClick={() => setActiveBeatDetailId(linkedActiveCombatBeat.id)}
+        >
+          ⚔️ Combat
+        </button>
+      );
+    }
+
+    const canTriggerNodeAction = Boolean(
+      currentNode &&
+        !hasLockout &&
+        !isResolvedJourney &&
+        (currentNode.kind === 'destination' || !currentNode.resolved),
+    );
+
+    const primaryNodeBtn = (() => {
+      if (!canTriggerNodeAction || !currentNode) return null;
+      if (currentNode.kind === 'destination') {
+        return (
+          <button
+            type="button"
+            className="btn btn-sm btn-gold"
+            disabled={busy}
+            onClick={() => void runExplorationSubAction('complete_journey')}
+          >
+            🏁 Complete
+          </button>
+        );
+      }
+      if (currentNode.kind === 'npc' && currentNode.npc) {
+        return (
+          <button
+            type="button"
+            className="btn btn-sm btn-cyan"
+            disabled={busy}
+            onClick={() => void handleTalkNpc()}
+          >
+            💬 Talk
+          </button>
+        );
+      }
+      if (currentNode.kind === 'camp') {
+        return (
+          <button
+            type="button"
+            className="btn btn-sm btn-green"
+            disabled={busy}
+            onClick={() =>
+              void runExplorationSubAction('camp_rest', {
+                ...(actingCharacterId ? { characterId: actingCharacterId } : {}),
+              })
+            }
+          >
+            🔥 Rest
+          </button>
+        );
+      }
+      if (currentNode.kind === 'chest') {
+        return (
+          <button
+            type="button"
+            className="btn btn-sm btn-gold"
+            disabled={busy}
+            onClick={() =>
+              void runExplorationSubAction('claim_chest', {
+                ...(actingCharacterId ? { characterId: actingCharacterId } : {}),
+              })
+            }
+          >
+            🗝️ Open
+          </button>
+        );
+      }
+      if (currentNode.kind === 'landmark' || currentNode.kind === 'hazard' || currentNode.kind === 'crossroads') {
+        return (
+          <button
+            type="button"
+            className="btn btn-sm btn-cyan"
+            onClick={() => setMobileSheet('node')}
+          >
+            🎲 Details
+          </button>
+        );
+      }
+      return null;
+    })();
+
+    const moveBtn =
+      !hasLockout && !isResolvedJourney && adjacentNodes.length > 0 ? (
+        adjacentNodes.length === 1 ? (
+          <button
+            type="button"
+            className="btn btn-sm btn-cyan"
+            disabled={busy}
+            onClick={() => handleSelectNode(adjacentNodes[0].id)}
+          >
+            {isDm ? '→ Advance' : '→ Vote Move'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-sm btn-outline"
+            onClick={() => setMobileSheet('node')}
+          >
+            🧭 {adjacentNodes.length} Paths
+          </button>
+        )
+      ) : null;
+
+    return (
+      <>
+        {primaryNodeBtn}
+        {moveBtn}
+        {!primaryNodeBtn && !moveBtn && (
+          <button
+            type="button"
+            className="btn btn-sm btn-outline"
+            onClick={() => setMobileSheet('node')}
+          >
+            📍 Details
+          </button>
+        )}
+      </>
+    );
+  };
+
+  if (isMobileViewport) {
+    const mobileSheetTitle =
+      mobileSheet === 'pace'
+        ? 'Travel Pace & Threat'
+        : mobileSheet === 'role'
+          ? 'Party Role'
+          : mobileSheet === 'story'
+            ? 'Trail Story & Weather'
+            : activeSkirmish
+              ? 'Active Skirmish'
+              : pendingAmbush
+                ? 'High-Threat Ambush'
+                : currentNode?.title || 'Current Waypoint';
+
+    return (
+      <section id="beat-detail-view" className="view active app-shell exp-shell exp-mobile-shell">
+        <header className="topbar exp-mobile-topbar">
+          <div className="exp-mobile-topbar-row">
+            <button
+              type="button"
+              id="btn-close-beat-detail"
+              className="btn btn-sm btn-outline exp-mobile-back-btn"
+              onClick={onClose}
+            >
+              &larr;
+            </button>
+            <div className="exp-mobile-title-wrap">
+              <span id="beat-detail-floor" className="tag tag-gold">
+                {beat.floor}F
+              </span>
+              <h3 id="beat-detail-title" className="exp-mobile-title">
+                {beat.title}
+              </h3>
+            </div>
+            <div className="exp-mobile-topbar-right">
+              <button
+                type="button"
+                className={`exp-mobile-threat-pill ${threatTone}`}
+                onClick={() => setMobileSheet((prev) => (prev === 'pace' ? 'none' : 'pace'))}
+                title="Trail Threat"
+              >
+                {threatVal}%
+              </button>
+              <button
+                type="button"
+                className="exp-mobile-weather-btn"
+                onClick={() => setMobileSheet((prev) => (prev === 'story' ? 'none' : 'story'))}
+                title={exp.weather?.label || 'Overcast Calm'}
+                aria-label="Open Trail Story and Weather"
+              >
+                🌤️
+              </button>
+            </div>
           </div>
+          <div
+            className="exp-mobile-threat-bar"
+            role="progressbar"
+            aria-valuenow={threatVal}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
+            <div className={`exp-mobile-threat-fill ${threatTone}`} style={{ width: `${threatVal}%` }} />
+          </div>
+        </header>
+
+        <main className="app-content exp-content exp-mobile-map-stage">
+          {!isDm && !isLive && (
+            <div className="alert-banner warning exp-mobile-paused-banner">
+              <strong>PAUSED</strong>{' '}
+              <span>{state?.session?.pausedMessage || 'Waiting for DM'}</span>
+            </div>
+          )}
+          {mapNodeElement}
+        </main>
+
+        <div className="exp-mobile-action-bar">
+          <button
+            type="button"
+            className="exp-mobile-node-summary"
+            onClick={() => setMobileSheet('node')}
+          >
+            <span className={`tag ${activeSkirmish || pendingAmbush ? 'tag-crimson' : currentKindBadge.tagClass}`}>
+              {activeSkirmish ? 'SKIRMISH' : pendingAmbush ? 'AMBUSH' : currentKindBadge.label}
+            </span>
+            <strong className="exp-mobile-node-title">
+              {activeSkirmish
+                ? activeSkirmish.title
+                : pendingAmbush
+                  ? pendingAmbush.title
+                  : currentNode?.title || 'Trailhead'}
+            </strong>
+          </button>
+          <div className="exp-mobile-action-btns">{renderMobileActionButtons()}</div>
+        </div>
+
+        <nav className="exp-mobile-dock" aria-label="Exploration Controls">
+          <button
+            type="button"
+            className={`exp-mobile-dock-btn${mobileSheet === 'pace' ? ' is-active' : ''}`}
+            onClick={() => setMobileSheet((prev) => (prev === 'pace' ? 'none' : 'pace'))}
+          >
+            <span className="exp-mobile-dock-icon" aria-hidden="true">🥾</span>
+            <span className="exp-mobile-dock-label">{activePaceOpt?.label || 'Pace'}</span>
+          </button>
+          <button
+            type="button"
+            className={`exp-mobile-dock-btn${mobileSheet === 'role' ? ' is-active' : ''}`}
+            onClick={() => setMobileSheet((prev) => (prev === 'role' ? 'none' : 'role'))}
+          >
+            <span className="exp-mobile-dock-icon" aria-hidden="true">{activeRoleOpt?.icon || '🧭'}</span>
+            <span className="exp-mobile-dock-label">{activeRoleOpt?.label || 'Role'}</span>
+          </button>
+          <button
+            type="button"
+            className={`exp-mobile-dock-btn${mobileSheet === 'node' ? ' is-active' : ''}${activeSkirmish || pendingAmbush ? ' is-alert' : ''}`}
+            onClick={() => setMobileSheet((prev) => (prev === 'node' ? 'none' : 'node'))}
+          >
+            <span className="exp-mobile-dock-icon" aria-hidden="true">
+              {activeSkirmish || pendingAmbush ? '⚔️' : '📍'}
+            </span>
+            <span className="exp-mobile-dock-label">
+              {activeSkirmish || pendingAmbush ? 'Fight' : 'Node'}
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`exp-mobile-dock-btn${mobileSheet === 'story' ? ' is-active' : ''}`}
+            onClick={() => setMobileSheet((prev) => (prev === 'story' ? 'none' : 'story'))}
+          >
+            <span className="exp-mobile-dock-icon" aria-hidden="true">📜</span>
+            <span className="exp-mobile-dock-label">Story</span>
+          </button>
+        </nav>
+
+        {mobileSheet !== 'none' && (
+          <div
+            className="exp-mobile-sheet-backdrop"
+            onClick={() => setMobileSheet('none')}
+          >
+            <section
+              className="exp-mobile-sheet"
+              role="dialog"
+              aria-modal="true"
+              aria-label={mobileSheetTitle}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="exp-mobile-sheet-handle" aria-hidden="true" />
+              <div className="exp-mobile-sheet-head">
+                <strong>{mobileSheetTitle}</strong>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline"
+                  onClick={() => setMobileSheet('none')}
+                >
+                  ✕ Close
+                </button>
+              </div>
+              <div className="exp-mobile-sheet-body">
+                {mobileSheet === 'pace' && (
+                  <div className="exp-mobile-sheet-stack">
+                    {threatBox}
+                    {paceControls}
+                  </div>
+                )}
+                {mobileSheet === 'role' && (
+                  <div className="exp-mobile-sheet-stack">{roleControls}</div>
+                )}
+                {mobileSheet === 'node' && contextCard}
+                {mobileSheet === 'story' && (
+                  <div className="exp-mobile-sheet-stack">
+                    {weatherChip}
+                    <div
+                      id="beat-detail-status-strip"
+                      className="dmhud-status-pill exp-status-pill"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      <span className={`tag ${isDuplicateNarration ? 'tag-cyan' : statusTagClass}`}>
+                        {statusPillTitle}
+                      </span>
+                      <span className="exp-status-msg">{statusPillMessage}</span>
+                    </div>
+                    {(beat.narration || (isDm && beat.dmSecret)) && (
+                      <div className="exp-narration-wrap">
+                        {beat.narration && (
+                          <div id="beat-detail-narration" className="story-narration exp-narration">
+                            {beat.narration}
+                          </div>
+                        )}
+                        {isDm && beat.dmSecret && (
+                          <div id="beat-detail-secret" className="story-secret">
+                            <strong>DM Secret:</strong> {beat.dmSecret}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <div className="panel exp-mobile-log-panel">
+                      <div className="exp-telemetry-head">
+                        <span className="exp-sub-label">TRAVEL LOG</span>
+                        <span className="tag tag-outline">{(exp.travelLog || []).length}</span>
+                      </div>
+                      <div className="exp-log-scroll">
+                        {(exp.travelLog || []).length > 0 ? (
+                          (exp.travelLog || []).map((entry) => (
+                            <div key={entry.id} className={`exp-log-line is-${entry.tone}`}>
+                              {entry.text}
+                            </div>
+                          ))
+                        ) : (
+                          <div className="small muted">No trail events logged yet.</div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  return (
+    <section id="beat-detail-view" className="view active app-shell exp-shell">
+      {/* Header Bar */}
+      <header className="topbar exp-topbar">
+        <div className="exp-topbar-row">
+          <div className="exp-topbar-left">
+            <button
+              type="button"
+              id="btn-close-beat-detail"
+              className="btn btn-sm btn-outline"
+              onClick={onClose}
+            >
+              &larr; Back
+            </button>
+            <div className="exp-title-group">
+              <h3 id="beat-detail-title" className="exp-title">
+                {beat.title}
+              </h3>
+              <div className="exp-badge-strip">
+                <span id="beat-detail-floor" className="tag tag-gold">
+                  {beat.floor}F
+                </span>
+                <span
+                  id="beat-detail-status"
+                  className={`tag ${isResolvedJourney ? 'tag-green' : 'tag-cyan'}`}
+                >
+                  {isResolvedJourney ? 'JOURNEY COMPLETE' : 'EXPLORATION'}
+                </span>
+                {Boolean(beat.xpReward) && (
+                  <span id="beat-detail-xp" className="tag tag-purple">
+                    +{beat.xpReward} XP
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {weatherChip}
+        </div>
+
+        {/* Threat Gauge + Pace + Role Controls */}
+        <div className="exp-controls-strip">
+          {threatBox}
+          {paceControls}
+          {roleControls}
+        </div>
+      </header>
+
+      <main className="app-content exp-content">
+        <div id="beat-detail-status-strip" className="dmhud-status-pill exp-status-pill" role="status" aria-live="polite">
+          <span className={`tag ${isDuplicateNarration ? 'tag-cyan' : statusTagClass}`}>
+            {statusPillTitle}
+          </span>
+          <span className="exp-status-msg">{statusPillMessage}</span>
+        </div>
+
+        {!isDm && !isLive && (
+          <div className="alert-banner warning exp-banner">
+            <div>
+              <strong>SESSION PAUSED</strong>{' '}
+              <span>{state?.session?.pausedMessage || 'Waiting for DM — peaceful trail prep remains open.'}</span>
+            </div>
+          </div>
+        )}
+
+        {(beat.narration || (isDm && beat.dmSecret)) && (
+          <div className="exp-narration-wrap">
+            {beat.narration && (
+              <div id="beat-detail-narration" className="story-narration exp-narration">
+                {beat.narration}
+              </div>
+            )}
+            {isDm && beat.dmSecret && (
+              <div id="beat-detail-secret" className="story-secret">
+                <strong>DM Secret:</strong> {beat.dmSecret}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="exp-main-grid">
+          {/* Interactive SVG Point-Crawl Map */}
+          {mapNodeElement}
+
+          {/* Context Card: Switches cleanly between Skirmish, High-Threat Ambush, and Current Node */}
+          <div className="exp-context-col">{contextCard}</div>
         </div>
       </main>
     </section>

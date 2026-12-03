@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import type { ExplorationBeatState, ExplorationNode, ExplorationNodeKind } from '@shared/index';
 
 export interface ExplorationPartyMemberChip {
@@ -329,6 +329,22 @@ export function ExplorationMapSvg({
   );
 
   const totalVoters = Math.max(1, partyCount);
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = canvasWrapRef.current;
+    const coord = nodeCoords.get(exploration.currentNodeId);
+    if (!el || !coord) return;
+    if (el.scrollWidth <= el.clientWidth) return;
+    const targetX = (coord.x / 800) * el.scrollWidth - el.clientWidth / 2;
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    const clamped = Math.max(0, Math.min(maxScroll, targetX));
+    if (typeof el.scrollTo === 'function') {
+      el.scrollTo({ left: clamped, behavior: 'smooth' });
+    } else {
+      el.scrollLeft = clamped;
+    }
+  }, [exploration.currentNodeId, nodeCoords]);
 
   return (
     <div className="exp-map-panel panel">
@@ -352,7 +368,7 @@ export function ExplorationMapSvg({
         )}
       </div>
 
-      <div className="exp-map-canvas-wrap">
+      <div ref={canvasWrapRef} className="exp-map-canvas-wrap">
         <svg
           className="exp-map-svg"
           viewBox="0 0 800 440"
