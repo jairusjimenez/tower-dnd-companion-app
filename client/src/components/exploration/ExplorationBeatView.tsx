@@ -291,6 +291,16 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
           ? 'tag-green'
           : 'tag-cyan';
 
+  const isDuplicateNarration = Boolean(
+    beat.narration &&
+      latestStatus?.message &&
+      latestStatus.message.trim() === beat.narration.trim(),
+  );
+  const statusPillTitle = isDuplicateNarration ? 'TRAIL' : latestStatus?.title || 'TRAIL';
+  const statusPillMessage = isDuplicateNarration
+    ? fallbackStatusHint
+    : latestStatus?.message || fallbackStatusHint;
+
   return (
     <section id="beat-detail-view" className="view active app-shell exp-shell">
       {/* Header Bar */}
@@ -435,10 +445,10 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
 
       <main className="app-content exp-content">
         <div id="beat-detail-status-strip" className="dmhud-status-pill exp-status-pill" role="status" aria-live="polite">
-          <span className={`tag ${statusTagClass}`}>
-            {latestStatus?.title || 'TRAIL'}
+          <span className={`tag ${isDuplicateNarration ? 'tag-cyan' : statusTagClass}`}>
+            {statusPillTitle}
           </span>
-          <span className="exp-status-msg">{latestStatus?.message || fallbackStatusHint}</span>
+          <span className="exp-status-msg">{statusPillMessage}</span>
         </div>
 
         {!isDm && !isLive && (
@@ -473,6 +483,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
             showSecrets={showSecrets}
             onToggleSecrets={() => setShowSecrets((v) => !v)}
             partyCount={livingParty.length}
+            partyMembers={partyAdventurers}
             myVoteNodeId={myVoteNodeId}
             locked={hasLockout || isResolvedJourney}
             busy={busy}

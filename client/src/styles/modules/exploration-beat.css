@@ -16,8 +16,8 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: 8px;
+  padding: 8px 14px;
 }
 
 .exp-topbar-row {
@@ -109,11 +109,11 @@
   background: rgba(8, 15, 29, 0.8);
   border: 1px solid rgba(36, 54, 84, 0.9);
   border-radius: 10px;
-  padding: 8px 10px;
+  padding: 6px 9px;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
 }
 
@@ -370,7 +370,111 @@
 }
 
 .exp-svg-node.is-clickable:hover .exp-svg-node-disc {
-  filter: brightness(1.18);
+  filter: brightness(1.24);
+}
+
+.exp-trail-marching {
+  animation: expTrailMarch 1.4s linear infinite;
+}
+
+@keyframes expTrailMarch {
+  to {
+    stroke-dashoffset: -30;
+  }
+}
+
+.exp-weather-mist {
+  animation: expMistDrift 11s ease-in-out infinite alternate;
+}
+
+.exp-weather-mist.is-slow {
+  animation-duration: 16s;
+}
+
+@keyframes expMistDrift {
+  from {
+    transform: translateX(-10px);
+  }
+  to {
+    transform: translateX(12px);
+  }
+}
+
+.exp-weather-snow {
+  animation: expSnowFall 7s linear infinite;
+}
+
+.exp-weather-snow.is-slow {
+  animation-duration: 10s;
+}
+
+@keyframes expSnowFall {
+  0% {
+    transform: translateY(-10px);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.65;
+  }
+  85% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translateY(28px);
+    opacity: 0;
+  }
+}
+
+.exp-weather-ember {
+  animation: expEmberRise 5s ease-in infinite;
+}
+
+.exp-weather-ember.is-slow {
+  animation-duration: 7.5s;
+}
+
+@keyframes expEmberRise {
+  0% {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateY(-28px);
+    opacity: 0;
+  }
+}
+
+.exp-weather-mote {
+  animation: expMoteFloat 6s ease-in-out infinite alternate;
+}
+
+.exp-weather-mote.is-slow {
+  animation-duration: 9s;
+}
+
+@keyframes expMoteFloat {
+  from {
+    transform: translateY(4px);
+    opacity: 0.25;
+  }
+  to {
+    transform: translateY(-6px);
+    opacity: 0.7;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .exp-trail-marching,
+  .exp-weather-mist,
+  .exp-weather-snow,
+  .exp-weather-ember,
+  .exp-weather-mote,
+  .exp-svg-pulse-ring {
+    animation: none;
+  }
 }
 
 .exp-svg-pulse-ring {
