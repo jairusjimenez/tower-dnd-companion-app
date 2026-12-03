@@ -1722,3 +1722,56 @@
   font-size: 0.76rem;
   font-weight: 700;
 }
+
+/* ============================================================================
+   Roadside Event Choices
+   ============================================================================ */
+.exp-road-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.exp-road-choice-btn {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: rgba(12, 20, 35, 0.88);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
+}
+
+.exp-road-choice-btn:hover:not(:disabled) {
+  border-color: rgba(251, 191, 36, 0.55);
+  background: rgba(18, 29, 50, 0.96);
+}
+
+.exp-road-choice-btn:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.exp-road-choice-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.exp-road-choice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.86rem;
+}
+
+.exp-road-choice-desc {
+  font-size: 0.76rem;
+  line-height: 1.35;
+  color: #94a3b8;
+}

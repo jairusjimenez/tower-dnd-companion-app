@@ -240,11 +240,14 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
     const ambushId = exp.pendingHighThreatAmbush
       ? `${exp.pendingHighThreatAmbush.nodeId}:${exp.pendingHighThreatAmbush.title}`
       : '';
+    const roadEventId = exp.activeRoadEvent?.status === 'active' ? exp.activeRoadEvent.id : '';
     const autoKey = activeSkirmishId
       ? `skirmish:${activeSkirmishId}`
       : ambushId
         ? `ambush:${ambushId}`
-        : '';
+        : roadEventId
+          ? `roadEvent:${roadEventId}`
+          : '';
     if (autoKey && autoKey !== lastAutoSheetKeyRef.current) {
       lastAutoSheetKeyRef.current = autoKey;
       setMobileSheet('node');
@@ -317,7 +320,13 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
     (exp.nodes || []).find((n) => n.id === exp.currentNodeId) || exp.nodes?.[0] || null;
   const activeSkirmish = exp.activeSkirmish?.status === 'active' ? exp.activeSkirmish : null;
   const pendingAmbush = exp.pendingHighThreatAmbush || null;
-  const hasLockout = Boolean(activeSkirmish || pendingAmbush || linkedActiveCombatBeat);
+  const activeRoadEvent = exp.activeRoadEvent || null;
+  const hasLockout = Boolean(
+    activeSkirmish ||
+      pendingAmbush ||
+      activeRoadEvent?.status === 'active' ||
+      linkedActiveCombatBeat,
+  );
 
   const threatVal = Math.max(0, Math.min(100, Math.round(Number(exp.threat || 0))));
   const threatTone = threatVal >= 75 ? 'is-high' : threatVal >= 40 ? 'is-mid' : 'is-low';
@@ -405,6 +414,71 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
       rollRevealTimerRef.current = window.setTimeout(() => {
         setActiveCheckRoll((curr) =>
           curr && curr.nodeId === nodeId ? { ...curr, revealing: false } : curr,
+        );
+      }, 520);
+    }
+  };
+
+  const handleRoadEventChoice = async (choiceId: string) => {
+    if (!activeRoadEvent || busy) return;
+    const eventRollKey = `road-event:${activeRoadEvent.id}`;
+    const choiceMeta = activeRoadEvent.choices.find((c) => c.id === choiceId);
+    const res = await runExplorationSubAction('resolve_road_event', {
+      choiceId,
+      ...(actingCharacterId ? { characterId: actingCharacterId } : {}),
+    });
+    const rawRoll = res?.roll as
+      | {
+          formula?: string;
+          rolls?: number[];
+          total?: number;
+          modifier?: number;
+          breakdown?: string;
+          isCrit?: boolean;
+          isFumble?: boolean;
+        }
+      | undefined;
+    if (res?.ok && rawRoll && !res?.ambushTriggered) {
+      const stat = String(res.stat || choiceMeta?.stat || 'PER');
+      const dc = Number(res.dc || choiceMeta?.dc || 11 + beat.floor);
+      const passed = Boolean(res.passed);
+      const actor =
+        partyAdventurers.find((c) => c.id === actingCharacterId)?.name ||
+        me?.name ||
+        'Adventurer';
+      const rollEntry: RollLogEntry = {
+        id: `exp-road-roll-${Date.now()}`,
+        rollerName: actor,
+        rollerRole: isDm ? 'dm' : 'player',
+        label: `${stat} Check vs DC ${dc}`,
+        formula: rawRoll.formula || '1d20',
+        rolls: Array.isArray(rawRoll.rolls) ? rawRoll.rolls : [Number(rawRoll.total || 0)],
+        dropped: [],
+        modifier: Number(rawRoll.modifier || 0),
+        total: Number(rawRoll.total || 0),
+        breakdown: rawRoll.breakdown || `${rawRoll.total ?? 0}`,
+        timestamp: new Date().toISOString(),
+        dc,
+        passed,
+        mode: 'normal',
+        isCrit: Boolean(rawRoll.isCrit),
+        isFumble: Boolean(rawRoll.isFumble),
+        isSecret: false,
+      };
+      if (rollRevealTimerRef.current !== null) {
+        window.clearTimeout(rollRevealTimerRef.current);
+      }
+      setActiveCheckRoll({
+        nodeId: eventRollKey,
+        roll: rollEntry,
+        dc,
+        stat,
+        passed,
+        revealing: true,
+      });
+      rollRevealTimerRef.current = window.setTimeout(() => {
+        setActiveCheckRoll((curr) =>
+          curr && curr.nodeId === eventRollKey ? { ...curr, revealing: false } : curr,
         );
       }, 520);
     }
@@ -563,10 +637,14 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
     ? activeSkirmish.log?.[0] || 'Hostiles block the trail! Choose your skirmish action.'
     : pendingAmbush
       ? pendingAmbush.threatReason
-      : resolvedNodeSummary?.summary ||
-        (currentNode?.description && currentNode.description.trim()) ||
-        FALLBACK_NODE_FLAVOR[currentNode?.kind || 'unknown'] ||
-        FALLBACK_NODE_FLAVOR.unknown;
+      : activeRoadEvent
+        ? activeRoadEvent.status === 'resolved' && activeRoadEvent.resolution
+          ? activeRoadEvent.resolution.summary
+          : activeRoadEvent.description
+        : resolvedNodeSummary?.summary ||
+          (currentNode?.description && currentNode.description.trim()) ||
+          FALLBACK_NODE_FLAVOR[currentNode?.kind || 'unknown'] ||
+          FALLBACK_NODE_FLAVOR.unknown;
 
   const threatBox = (
     <div className="exp-telemetry-box exp-threat-box">
@@ -760,6 +838,144 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
                   <div className="alert-banner warning" style={{ margin: 0 }}>
                     <strong>High-Threat Ambush Looming — awaiting DM...</strong>
                   </div>
+                )}
+              </section>
+            ) : activeRoadEvent ? (
+              <section
+                id="exp-road-event-card"
+                className="panel card-glow-gold exp-context-card"
+              >
+                <div className="exp-context-head">
+                  <div>
+                    <div className="exp-tag-row">
+                      <span className="tag tag-gold">ROADSIDE EVENT</span>
+                      {activeRoadEvent.status === 'resolved' && (
+                        <span className="tag tag-green">✓ Resolved</span>
+                      )}
+                    </div>
+                    <h3 className="exp-context-title">
+                      <span aria-hidden="true">{activeRoadEvent.icon}</span> {activeRoadEvent.title}
+                    </h3>
+                  </div>
+                  {isDm && activeRoadEvent.status === 'active' && (
+                    <button
+                      type="button"
+                      id="btn-exp-dismiss-road-event"
+                      className="btn btn-xs btn-outline"
+                      disabled={busy}
+                      onClick={() => void runExplorationSubAction('dismiss_road_event')}
+                    >
+                      ✕ Dismiss
+                    </button>
+                  )}
+                </div>
+
+                <p className="exp-node-desc">{activeRoadEvent.description}</p>
+
+                {activeCheckRoll && activeCheckRoll.nodeId === `road-event:${activeRoadEvent.id}` && (
+                  <div className="exp-check-roll-stage">
+                    <div className="exp-check-roll-head">
+                      <span>🎲 {activeCheckRoll.stat} CHECK</span>
+                      <span className="tag tag-outline">DC {activeCheckRoll.dc}</span>
+                    </div>
+                    <DiceTrayStage id="exp-node-dice-stage" roll={activeCheckRoll.roll} />
+                  </div>
+                )}
+
+                {activeRoadEvent.status === 'active' ? (
+                  <div className="exp-road-choices">
+                    {activeRoadEvent.choices.map((choice) => (
+                      <button
+                        key={choice.id}
+                        type="button"
+                        id={`btn-exp-road-choice-${choice.id}`}
+                        className="exp-road-choice-btn"
+                        disabled={busy || isStandbyPlayer}
+                        onClick={() => void handleRoadEventChoice(choice.id)}
+                      >
+                        <div className="exp-road-choice-head">
+                          <span>
+                            <span aria-hidden="true">{choice.icon}</span>{' '}
+                            <strong>{choice.label}</strong>
+                          </span>
+                          {choice.stat && choice.dc !== undefined && (
+                            <span className="tag tag-cyan">
+                              {choice.stat} DC {choice.dc}
+                            </span>
+                          )}
+                        </div>
+                        {choice.description && (
+                          <span className="exp-road-choice-desc">{choice.description}</span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  (!activeCheckRoll ||
+                    activeCheckRoll.nodeId !== `road-event:${activeRoadEvent.id}` ||
+                    !activeCheckRoll.revealing) && (
+                    <>
+                      {activeRoadEvent.resolution && (
+                        <div className={`exp-resolution-card is-${activeRoadEvent.resolution.outcome}`}>
+                          <div className="exp-resolution-head">
+                            <div className="exp-tag-row">
+                              <span
+                                className={`tag ${
+                                  activeRoadEvent.resolution.outcome === 'failure'
+                                    ? 'tag-crimson'
+                                    : 'tag-green'
+                                }`}
+                              >
+                                {activeRoadEvent.resolution.outcome === 'failure'
+                                  ? '✕ FAILED'
+                                  : '✓ RESOLVED'}
+                              </span>
+                              <strong>{activeRoadEvent.resolution.headline}</strong>
+                            </div>
+                            {activeRoadEvent.resolution.rollTotal !== undefined &&
+                              activeRoadEvent.resolution.dc !== undefined && (
+                                <span
+                                  className="tag tag-gold"
+                                  title={activeRoadEvent.resolution.rollBreakdown || ''}
+                                >
+                                  🎲 {activeRoadEvent.resolution.rollTotal} vs DC{' '}
+                                  {activeRoadEvent.resolution.dc}
+                                </span>
+                              )}
+                          </div>
+                          <p className="exp-resolution-summary">
+                            {activeRoadEvent.resolution.summary}
+                          </p>
+                          {activeRoadEvent.resolution.rewards &&
+                            activeRoadEvent.resolution.rewards.length > 0 && (
+                              <div className="exp-resolution-rewards">
+                                {activeRoadEvent.resolution.rewards.map((rw, idx) => {
+                                  const chip = formatResolutionReward(rw);
+                                  return (
+                                    <span
+                                      key={`${rw}-${idx}`}
+                                      className={`tag ${chip.tagClass} exp-reward-pill`}
+                                    >
+                                      <span aria-hidden="true">{chip.icon}</span>
+                                      <span>{chip.label}</span>
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        id="btn-exp-road-event-continue"
+                        className="btn btn-cyan"
+                        disabled={busy}
+                        onClick={() => void runExplorationSubAction('dismiss_road_event')}
+                      >
+                        &rarr; Continue to {currentNode?.title || 'Trail'}
+                      </button>
+                    </>
+                  )
                 )}
               </section>
             ) : (
@@ -1108,6 +1324,26 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
         </button>
       );
     }
+    if (activeRoadEvent) {
+      return activeRoadEvent.status === 'active' ? (
+        <button
+          type="button"
+          className="btn btn-sm btn-gold"
+          onClick={() => setMobileSheet('node')}
+        >
+          ✨ Road Event
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="btn btn-sm btn-cyan"
+          disabled={busy}
+          onClick={() => void runExplorationSubAction('dismiss_road_event')}
+        >
+          &rarr; Continue
+        </button>
+      );
+    }
     if (linkedActiveCombatBeat) {
       return (
         <button
@@ -1277,7 +1513,9 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
               ? 'Active Skirmish'
               : pendingAmbush
                 ? 'High-Threat Ambush'
-                : currentNode?.title || 'Current Waypoint';
+                : activeRoadEvent
+                  ? activeRoadEvent.title
+                  : currentNode?.title || 'Current Waypoint';
 
     return (
       <section id="beat-detail-view" className="view active app-shell exp-shell exp-mobile-shell">
@@ -1381,15 +1619,31 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
               className="exp-mobile-node-summary"
               onClick={() => setMobileSheet('node')}
             >
-              <span className={`tag ${activeSkirmish || pendingAmbush ? 'tag-crimson' : currentKindBadge.tagClass}`}>
-                {activeSkirmish ? 'SKIRMISH' : pendingAmbush ? 'AMBUSH' : currentKindBadge.label}
+              <span
+                className={`tag ${
+                  activeSkirmish || pendingAmbush
+                    ? 'tag-crimson'
+                    : activeRoadEvent
+                      ? 'tag-gold'
+                      : currentKindBadge.tagClass
+                }`}
+              >
+                {activeSkirmish
+                  ? 'SKIRMISH'
+                  : pendingAmbush
+                    ? 'AMBUSH'
+                    : activeRoadEvent
+                      ? 'ROAD EVENT'
+                      : currentKindBadge.label}
               </span>
               <strong className="exp-mobile-node-title">
                 {activeSkirmish
                   ? activeSkirmish.title
                   : pendingAmbush
                     ? pendingAmbush.title
-                    : currentNode?.title || 'Trailhead'}
+                    : activeRoadEvent
+                      ? `${activeRoadEvent.icon} ${activeRoadEvent.title}`
+                      : currentNode?.title || 'Trailhead'}
               </strong>
             </button>
             <div className="exp-mobile-action-btns">{renderMobileActionButtons()}</div>
@@ -1428,14 +1682,26 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
           <button
             type="button"
             aria-pressed={mobileSheet === 'node'}
-            className={`exp-mobile-dock-btn${mobileSheet === 'node' ? ' is-active' : ''}${activeSkirmish || pendingAmbush ? ' is-alert' : ''}`}
+            className={`exp-mobile-dock-btn${mobileSheet === 'node' ? ' is-active' : ''}${
+              activeSkirmish || pendingAmbush || activeRoadEvent?.status === 'active'
+                ? ' is-alert'
+                : ''
+            }`}
             onClick={() => setMobileSheet((prev) => (prev === 'node' ? 'none' : 'node'))}
           >
             <span className="exp-mobile-dock-icon" aria-hidden="true">
-              {activeSkirmish || pendingAmbush ? '⚔️' : '📍'}
+              {activeSkirmish || pendingAmbush
+                ? '⚔️'
+                : activeRoadEvent
+                  ? activeRoadEvent.icon
+                  : '📍'}
             </span>
             <span className="exp-mobile-dock-label">
-              {activeSkirmish || pendingAmbush ? 'Fight' : 'Node'}
+              {activeSkirmish || pendingAmbush
+                ? 'Fight'
+                : activeRoadEvent
+                  ? 'Event'
+                  : 'Node'}
             </span>
           </button>
           <button

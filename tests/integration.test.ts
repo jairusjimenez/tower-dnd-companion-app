@@ -4297,6 +4297,9 @@ async function runTests(): Promise<void> {
           });
         }
       }
+      if (curExp.activeRoadEvent) {
+        await dm.action('exploration_action', { subAction: 'dismiss_road_event', beatId });
+      }
       if (restoreUnresolved && nodeId) {
         await dm.action('exploration_action', {
           subAction: 'update_node',
@@ -4379,6 +4382,7 @@ async function runTests(): Promise<void> {
     assert.strictEqual(vote2Res.status, 200);
     assert.strictEqual(vote2Res.data.traveled, true, 'Unanimous living vote must auto-execute travel');
     assert.strictEqual(vote2Res.data.exploration.currentNodeId, 'node-2');
+    await clearRandomRoadAmbush(expBeat.id);
 
     // 4. inspect_landmark (1 attempt, sets resolved = true)
     const inspectRes = await heroPlayer.action('exploration_action', {
@@ -4438,6 +4442,7 @@ async function runTests(): Promise<void> {
     });
     assert.strictEqual(dmTeleportCampRes.status, 200, 'DM must be able to travel/teleport with 0 votes');
     assert.strictEqual(dmTeleportCampRes.data.exploration.currentNodeId, 'node-3');
+    await clearRandomRoadAmbush(expBeat.id);
 
     // Ensure high enough threat to observe -15 reduction, wound hero, and apply debuff + buff
     await dm.action('update_character', {
@@ -4504,6 +4509,7 @@ async function runTests(): Promise<void> {
       targetNodeId: 'node-5',
     });
     assert.strictEqual(dmMoveChestRes.status, 200);
+    await clearRandomRoadAmbush(expBeat.id);
     const preChestState = await dm.get('/api/state');
     const preChestHero = preChestState.data.characters[heroCharId];
     const expOpenChestRes = await heroPlayer.action('exploration_action', {
@@ -4615,6 +4621,7 @@ async function runTests(): Promise<void> {
       beatId: exp2Beat.id,
       targetNodeId: npcNode.id,
     });
+    await clearRandomRoadAmbush(exp2Beat.id);
     const talkNpcRes = await heroPlayer.action('exploration_action', {
       subAction: 'talk_node_npc',
       beatId: exp2Beat.id,
@@ -4749,6 +4756,64 @@ async function runTests(): Promise<void> {
     assert.strictEqual(soloVoteRes.status, 200, 'Designated member vote must succeed');
     assert.strictEqual(soloVoteRes.data.traveled, true, '1/1 designated member vote must auto-travel');
     assert.strictEqual(soloVoteRes.data.autoTraveled, true);
+    await clearRandomRoadAmbush(hiddenExpBeat.id);
+
+    // 12. Roadside event trigger, standby guard, choice resolution, and 100% Threat road ambush
+    const triggerEventRes = await dm.action('exploration_action', {
+      subAction: 'trigger_road_event',
+      beatId: hiddenExpBeat.id,
+      templateId: 'overturned_carriage',
+    });
+    assert.strictEqual(triggerEventRes.status, 200, 'DM trigger_road_event must succeed');
+    assert.strictEqual(triggerEventRes.data.exploration.activeRoadEvent?.status, 'active');
+
+    const standbyRoadRes = await firstPlayer.action('exploration_action', {
+      subAction: 'resolve_road_event',
+      beatId: hiddenExpBeat.id,
+      choiceId: 'leave_it',
+    });
+    assert.strictEqual(standbyRoadRes.status, 403, 'Standby player must be blocked from resolving road event');
+
+    const resolveRoadRes = await heroPlayer.action('exploration_action', {
+      subAction: 'resolve_road_event',
+      beatId: hiddenExpBeat.id,
+      choiceId: 'leave_it',
+    });
+    assert.strictEqual(resolveRoadRes.status, 200, 'Designated member must resolve road event');
+    assert.strictEqual(resolveRoadRes.data.roadEvent.status, 'resolved');
+    assert.ok(resolveRoadRes.data.roadEvent.resolution?.headline, 'Road event must persist resolution headline');
+
+    const dismissRoadRes = await heroPlayer.action('exploration_action', {
+      subAction: 'dismiss_road_event',
+      beatId: hiddenExpBeat.id,
+    });
+    assert.strictEqual(dismissRoadRes.status, 200, 'Player can dismiss already-resolved road event');
+    assert.strictEqual(dismissRoadRes.data.exploration.activeRoadEvent, null);
+
+    // Verify 100% Threat triggers a road ambush even when moving to a non-ambush node (e.g. landmark/origin)
+    const preHighThreatState = await dm.get('/api/state');
+    const preHighThreatExp = preHighThreatState.data.storyBeats.find((b: any) => b.id === hiddenExpBeat.id).exploration;
+    const setThreat100Res = await dm.action('story_action', {
+      subAction: 'update_beat',
+      beatId: hiddenExpBeat.id,
+      exploration: { ...preHighThreatExp, threat: 100 },
+    });
+    assert.strictEqual(setThreat100Res.status, 200);
+    const nextNonSafeNode = hiddenExp.nodes.find(
+      (n: any) => n.id !== adjTargetId && n.kind !== 'origin' && n.kind !== 'destination',
+    );
+    const highThreatMoveRes = await dm.action('exploration_action', {
+      subAction: 'travel_to_node',
+      beatId: hiddenExpBeat.id,
+      targetNodeId: nextNonSafeNode.id,
+    });
+    assert.strictEqual(highThreatMoveRes.status, 200);
+    assert.strictEqual(
+      highThreatMoveRes.data.ambushTriggered,
+      true,
+      '100% Threat must trigger a road ambush on any non-origin/non-destination travel leg',
+    );
+    await clearRandomRoadAmbush(hiddenExpBeat.id);
 
     const resetPartyRes = await dm.action('manage_party', {
       subAction: 'set_active',
@@ -5731,6 +5796,28 @@ async function runTests(): Promise<void> {
       targetNodeId: exp3LandmarkNode.id,
     });
     assert.strictEqual(moveToWeatherLandmarkRes.status, 200);
+    if (moveToWeatherLandmarkRes.data.exploration?.pendingHighThreatAmbush) {
+      await dm.action('exploration_action', { subAction: 'dismiss_ambush', beatId: exp3Beat.id });
+    } else if (moveToWeatherLandmarkRes.data.exploration?.activeSkirmish?.status === 'active') {
+      const escWeatherRes = await dm.action('exploration_action', {
+        subAction: 'skirmish_escalate',
+        beatId: exp3Beat.id,
+      });
+      if (escWeatherRes.status === 200 && escWeatherRes.data.combatBeat?.id) {
+        await dm.action('story_action', {
+          subAction: 'set_status',
+          beatId: escWeatherRes.data.combatBeat.id,
+          status: 'resolved',
+        });
+        await dm.action('exploration_action', {
+          subAction: 'return_to_exploration',
+          beatId: escWeatherRes.data.combatBeat.id,
+        });
+      }
+    }
+    if (moveToWeatherLandmarkRes.data.exploration?.activeRoadEvent) {
+      await dm.action('exploration_action', { subAction: 'dismiss_road_event', beatId: exp3Beat.id });
+    }
     const weatherNegInspectRes = await heroPlayer.action('exploration_action', {
       subAction: 'inspect_landmark',
       beatId: exp3Beat.id,

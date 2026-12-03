@@ -63,6 +63,12 @@ import {
   syncCharacterDerived,
   syncMonsterDerived,
 } from '../services/gameHelpers';
+import {
+  buildRoadEventState,
+  getRoadEventTemplate,
+  pickRoadEventForLeg,
+  ROAD_EVENT_TEMPLATES,
+} from '../data/explorationRoadEvents';
 import { maskExplorationForRole } from '../store/filterState';
 import { createDefaultBeatArena } from '../store/initialState';
 import { spawnMonsterAction } from './combat/monsterActions';
@@ -189,6 +195,9 @@ function getAmbushLockoutError(state: GameState, exp: ExplorationBeatState): Act
   }
   if (exp.pendingHighThreatAmbush) {
     return { status: 400, error: 'Resolve the pending high-threat ambush before continuing exploration.' };
+  }
+  if (exp.activeRoadEvent?.status === 'active') {
+    return { status: 400, error: 'Resolve the active roadside event before continuing exploration.' };
   }
   const currentNode = (exp.nodes || []).find((n) => n.id === exp.currentNodeId);
   const linkedIds = new Set<string>(
@@ -718,27 +727,31 @@ function executeNodeTravel(
     'info',
   );
 
+  if (exp.activeRoadEvent?.status === 'resolved') {
+    exp.activeRoadEvent = null;
+  }
+
   let ambushSpecs: BeatEncounterSpec[] | null = null;
-  if (!wasResolved) {
-    if (targetNode.kind === 'ambush') {
-      ambushSpecs = targetNode.encounterSpecs?.length
-        ? expandEncounterSpecs(targetNode.encounterSpecs)
-        : drawRoadAmbushEnemies(ctx.state, floor);
-    } else if ((targetNode.kind === 'crossroads' || targetNode.kind === 'hazard') && !targetNode.encounterSpecs?.length) {
-      const paceMod = pace === 'cautious' ? -10 : pace === 'forced' ? 10 : 0;
-      const weatherMod = Number(exp.weather?.ambushMod || 0);
-      const edgeMod = edge?.danger === 'safe' ? -5 : edge?.danger === 'perilous' ? 8 : 0;
-      const roadChance =
-        exp.threat >= 100
-          ? 100
-          : Math.max(5, Math.min(95, Math.round(exp.threat * 0.45) + paceMod + weatherMod + edgeMod));
-      if (exp.threat >= 100 || crypto.randomInt(1, 101) <= roadChance) {
-        ambushSpecs = drawRoadAmbushEnemies(ctx.state, floor);
-      }
+  if (!wasResolved && targetNode.kind === 'ambush') {
+    ambushSpecs = targetNode.encounterSpecs?.length
+      ? expandEncounterSpecs(targetNode.encounterSpecs)
+      : drawRoadAmbushEnemies(ctx.state, floor);
+  } else if (targetNode.kind !== 'origin' && targetNode.kind !== 'destination') {
+    const paceMod = pace === 'cautious' ? -10 : pace === 'forced' ? 10 : 0;
+    const weatherMod = Number(exp.weather?.ambushMod || 0);
+    const edgeMod = edge?.danger === 'safe' ? -5 : edge?.danger === 'perilous' ? 8 : 0;
+    const campMod = targetNode.kind === 'camp' ? -10 : 0;
+    const roadChance =
+      exp.threat >= 100
+        ? 100
+        : Math.max(0, Math.min(95, Math.round(exp.threat * 0.4) + paceMod + weatherMod + edgeMod + campMod));
+    if (exp.threat >= 100 || (roadChance > 0 && crypto.randomInt(1, 101) <= roadChance)) {
+      ambushSpecs = drawRoadAmbushEnemies(ctx.state, floor);
     }
   }
 
   let ambushTier: 'skirmish' | 'combat_beat' | undefined;
+  let roadEventTriggered = false;
   if (ambushSpecs && ambushSpecs.length > 0) {
     ambushTier = evaluateAmbushTier(ctx.state, beat, targetNode, ambushSpecs);
     const enemyNames = ambushSpecs.map((e) => e.name).join(', ');
@@ -772,19 +785,45 @@ function executeNodeTravel(
     if (targetNode.kind === 'crossroads') {
       targetNode.resolved = true;
     }
-    const arrivalDesc =
-      (targetNode.description && targetNode.description.trim()) ||
-      `Adventurers arrived at ${targetNode.title}.`;
-    pushSystemToast(ctx, {
-      title: targetNode.title.toUpperCase(),
-      message: arrivalDesc,
-      category:
-        targetNode.kind === 'destination' || targetNode.kind === 'chest'
-          ? 'loot'
-          : targetNode.kind === 'hazard'
-            ? 'warning'
-            : 'info',
-    });
+    if (
+      targetNode.kind !== 'origin' &&
+      targetNode.kind !== 'destination' &&
+      !exp.activeRoadEvent &&
+      crypto.randomInt(1, 101) <= 35
+    ) {
+      const roadEvent = pickRoadEventForLeg(
+        exp.biome,
+        floor,
+        targetNode.id,
+        exp.seenRoadEventIds || [],
+      );
+      if (roadEvent) {
+        exp.activeRoadEvent = roadEvent;
+        exp.seenRoadEventIds = [...(exp.seenRoadEventIds || []), roadEvent.templateId];
+        roadEventTriggered = true;
+        pushTravelLog(exp, `Roadside Event: ${roadEvent.title} — ${roadEvent.description}`, 'warning');
+        pushSystemToast(ctx, {
+          title: `ROADSIDE EVENT: ${roadEvent.title.toUpperCase()}`,
+          message: roadEvent.description,
+          category: 'warning',
+        });
+      }
+    }
+    if (!roadEventTriggered) {
+      const arrivalDesc =
+        (targetNode.description && targetNode.description.trim()) ||
+        `Adventurers arrived at ${targetNode.title}.`;
+      pushSystemToast(ctx, {
+        title: targetNode.title.toUpperCase(),
+        message: arrivalDesc,
+        category:
+          targetNode.kind === 'destination' || targetNode.kind === 'chest'
+            ? 'loot'
+            : targetNode.kind === 'hazard'
+              ? 'warning'
+              : 'info',
+      });
+    }
   }
 
   commitState(ctx);
@@ -794,6 +833,7 @@ function executeNodeTravel(
     movedBy,
     threatDelta,
     scoutRevealedIds,
+    roadEventTriggered,
     ...(ambushTier ? { ambushTriggered: true, ambushTier } : { ambushTriggered: false }),
     ...formatExplorationPayload(beat, exp, ctx.role),
   };
@@ -1939,7 +1979,7 @@ function resolveSkirmishRound(
 
     exp.threat = Math.max(0, Number(exp.threat || 0) - 10);
     const node = (exp.nodes || []).find((n) => n.id === skirmish.nodeId);
-    if (node) node.resolved = true;
+    if (node && (node.kind === 'ambush' || node.kind === 'crossroads')) node.resolved = true;
 
     const victoryMsg = `Skirmish victory at ${node?.title || skirmish.title}! Earned +${perCharXp} XP & +${perCharGold}G each (-10 Threat).`;
     const finalSkirmish: ExplorationSkirmishState = {
@@ -2326,7 +2366,7 @@ function handleDismissAmbush(
     return { status: 400, error: 'There is no pending high-threat ambush to dismiss.' };
   }
   const node = (exp.nodes || []).find((n) => n.id === pending.nodeId);
-  if (node) node.resolved = true;
+  if (node && (node.kind === 'ambush' || node.kind === 'crossroads')) node.resolved = true;
   exp.pendingHighThreatAmbush = null;
   pushTravelLog(exp, `Dungeon Master cleared the ambush threat at ${node?.title || pending.title}.`, 'info');
   commitState(ctx);
@@ -2420,7 +2460,7 @@ export function syncLinkedExplorationOnCombatEnd(
   }
 
   if (outcome === 'resolved') {
-    if (linkedNode) linkedNode.resolved = true;
+    if (linkedNode && (linkedNode.kind === 'ambush' || linkedNode.kind === 'crossroads')) linkedNode.resolved = true;
     exp.threat = Math.max(0, Number(exp.threat || 0) - 25);
     pushTravelLog(
       exp,
@@ -2549,9 +2589,234 @@ export function explorationAction(ctx: ActionRequestContext, payload: Record<str
       return handleDowngradeAmbush(ctx, beat, exp);
     case 'dismiss_ambush':
       return handleDismissAmbush(ctx, beat, exp);
+    case 'trigger_road_event':
+      return handleTriggerRoadEvent(ctx, beat, exp, payload);
+    case 'resolve_road_event':
+      return handleResolveRoadEvent(ctx, beat, exp, payload);
+    case 'dismiss_road_event':
+      return handleDismissRoadEvent(ctx, beat, exp);
     case 'complete_journey':
       return handleCompleteJourney(ctx, beat, exp);
     default:
       return { status: 400, error: `Unknown exploration_action subAction: ${sub}` };
   }
+}
+
+function handleTriggerRoadEvent(
+  ctx: ActionRequestContext,
+  beat: StoryBeat,
+  exp: ExplorationBeatState,
+  payload: Record<string, unknown>,
+): ActionResult {
+  if (ctx.role !== 'dm') {
+    return { status: 403, error: 'Only the Dungeon Master can trigger a roadside event.' };
+  }
+  const floor = Math.max(1, Math.trunc(Number(beat.floor || 1)));
+  const templateId = payload.templateId ? String(payload.templateId) : '';
+  const roadEvent = templateId
+    ? (() => {
+        const tmpl = getRoadEventTemplate(templateId) || ROAD_EVENT_TEMPLATES[0];
+        return tmpl ? buildRoadEventState(tmpl, exp.currentNodeId, floor) : null;
+      })()
+    : pickRoadEventForLeg(exp.biome, floor, exp.currentNodeId, exp.seenRoadEventIds || []);
+  if (!roadEvent) {
+    return { status: 404, error: 'No roadside event template available.' };
+  }
+  exp.activeRoadEvent = roadEvent;
+  exp.seenRoadEventIds = [...(exp.seenRoadEventIds || []), roadEvent.templateId];
+  pushTravelLog(exp, `Roadside Event: ${roadEvent.title} — ${roadEvent.description}`, 'warning');
+  commitState(ctx);
+  return {
+    ok: true,
+    roadEvent,
+    ...formatExplorationPayload(beat, exp, ctx.role),
+  };
+}
+
+function handleResolveRoadEvent(
+  ctx: ActionRequestContext,
+  beat: StoryBeat,
+  exp: ExplorationBeatState,
+  payload: Record<string, unknown>,
+): ActionResult {
+  const event = exp.activeRoadEvent;
+  if (!event || event.status !== 'active') {
+    return { status: 400, error: 'There is no active roadside event to resolve.' };
+  }
+  const { ch, error: charErr } = resolveActorCharacter(ctx, payload, 'resolve this roadside event');
+  if (charErr || !ch) return charErr!;
+  const partyGuard = ensureInDesignatedParty(ctx.state, exp, ch, ctx.role);
+  if (partyGuard) return partyGuard;
+
+  const choiceId = String(payload.choiceId || '');
+  const clientChoice = event.choices.find((c) => c.id === choiceId);
+  const template = getRoadEventTemplate(event.templateId);
+  const tmplChoice = template?.choices.find((c) => c.id === choiceId);
+  if (!clientChoice || !tmplChoice) {
+    return { status: 404, error: 'Selected roadside event choice not found.' };
+  }
+
+  const floor = Math.max(1, Math.trunc(Number(beat.floor || 1)));
+  let roll: ReturnType<typeof rollDiceServer> | undefined;
+  let passed = true;
+  const statKey = clientChoice.stat;
+  const dc = clientChoice.dc;
+  if (statKey && dc !== undefined) {
+    const statMod = computeStatModifier(Number(ch.stats?.[statKey] ?? 10), ctx.state.mechanics, ch);
+    const navBonus = getLivingRoleHolders(ctx.state, exp, 'navigator').length > 0 ? 2 : 0;
+    const paceBonus = exp.pace === 'cautious' ? 2 : exp.pace === 'forced' ? -2 : 0;
+    const weatherBonus = Math.trunc(Number(exp.weather?.checkMod || 0));
+    roll = rollDiceServer({ count: 1, sides: 20, modifier: statMod + navBonus + paceBonus + weatherBonus });
+    passed = roll.total >= dc;
+  }
+
+  const spec = passed ? tmplChoice.onSuccess : tmplChoice.onFailure || tmplChoice.onSuccess;
+  const rewards: string[] = [];
+
+  if (spec.goldMult && spec.goldMult > 0) {
+    const goldGain = applyGoldBonus(ch, Math.max(1, Math.round(spec.goldMult * floor)), false);
+    ch.currency = ch.currency || { gold: 0, manaStones: 0 };
+    ch.currency.gold = Number(ch.currency.gold || 0) + goldGain;
+    rewards.push(`+${goldGain}G`);
+  }
+  if (spec.goldCost && spec.goldCost > 0) {
+    ch.currency = ch.currency || { gold: 0, manaStones: 0 };
+    const spent = Math.min(Number(ch.currency.gold || 0), spec.goldCost);
+    ch.currency.gold = Math.max(0, Number(ch.currency.gold || 0) - spent);
+    if (spent > 0) rewards.push(`-${spent}G`);
+  }
+  if (spec.xp && spec.xp > 0) {
+    grantXpToCharacter(ctx.state, ch, spec.xp);
+    rewards.push(`+${spec.xp} XP`);
+  }
+  if (spec.favor && spec.favor > 0) {
+    ch.favor = Number(ch.favor || 0) + spec.favor;
+    rewards.push(`+${spec.favor} Favor`);
+  }
+  if (spec.manaStones && spec.manaStones > 0) {
+    ch.currency = ch.currency || { gold: 0, manaStones: 0 };
+    ch.currency.manaStones = Number(ch.currency.manaStones || 0) + spec.manaStones;
+    rewards.push(`+${spec.manaStones} Mana Stone${spec.manaStones > 1 ? 's' : ''}`);
+  }
+  if ((spec.hpPct && spec.hpPct > 0) || (spec.mpPct && spec.mpPct > 0)) {
+    const partyTargets = getLivingPartyAdventurers(ctx.state, exp);
+    const healTargets = partyTargets.length > 0 ? partyTargets : [ch];
+    for (const target of healTargets) {
+      if (spec.hpPct && spec.hpPct > 0) {
+        const hpHeal = Math.max(1, Math.round((target.maxHp * spec.hpPct) / 100));
+        target.hp = Math.min(target.maxHp, Number(target.hp || 0) + hpHeal);
+      }
+      if (spec.mpPct && spec.mpPct > 0) {
+        const mpHeal = Math.max(1, Math.round((target.maxMp * spec.mpPct) / 100));
+        target.mp = Math.min(target.maxMp, Number(target.mp || 0) + mpHeal);
+      }
+      syncCharacterDerived(ctx, target.id);
+    }
+    if (spec.hpPct && spec.hpPct > 0) rewards.push(`+${spec.hpPct}% HP`);
+    if (spec.mpPct && spec.mpPct > 0) rewards.push(`+${spec.mpPct}% MP`);
+  }
+  if (spec.damageMult && spec.damageMult > 0) {
+    const rawDmg = Math.max(2, floor * spec.damageMult);
+    const dmgTaken = applyIncomingDamageToCharacter(ctx, ch, rawDmg, { damageType: 'Physical' }).dmgTaken;
+    rewards.push(`-${dmgTaken} HP`);
+  }
+  if (spec.threatDelta && spec.threatDelta !== 0) {
+    exp.threat = Math.max(0, Math.min(100, Number(exp.threat || 0) + spec.threatDelta));
+    rewards.push(`${spec.threatDelta > 0 ? '+' : ''}${spec.threatDelta} Threat`);
+  }
+  if (spec.revealAdjacent) {
+    const revealed = revealAdjacentNodes(exp, exp.currentNodeId);
+    if (revealed.length > 0) {
+      rewards.push(`Revealed ${revealed.map((n) => n.title).join(', ')}`);
+    }
+  }
+  syncCharacterDerived(ctx, ch.id);
+
+  const summary = spec.summary.replace('{actor}', ch.name);
+
+  if (spec.triggerSkirmish) {
+    const ambushSpecs = drawRoadAmbushEnemies(ctx.state, floor);
+    const enemyNames = ambushSpecs.map((e) => e.name).join(', ');
+    const intro = `${summary} ${enemyNames} rushed the party!`;
+    exp.activeSkirmish = buildSkirmishState(
+      ctx.state,
+      exp.currentNodeId,
+      `${event.title} Ambush`,
+      ambushSpecs,
+      floor,
+      intro,
+    );
+    exp.activeRoadEvent = null;
+    pushTravelLog(exp, intro, 'combat');
+    pushSystemToast(ctx, {
+      title: 'SURPRISE TRAIL SKIRMISH!',
+      message: intro,
+      category: 'combat',
+    });
+    commitState(ctx);
+    return {
+      ok: true,
+      passed,
+      ...(statKey ? { stat: statKey } : {}),
+      ...(dc !== undefined ? { dc } : {}),
+      ...(roll ? { roll } : {}),
+      ambushTriggered: true,
+      skirmish: exp.activeSkirmish,
+      ...formatExplorationPayload(beat, exp, ctx.role),
+    };
+  }
+
+  event.status = 'resolved';
+  event.resolution = {
+    outcome: passed ? 'success' : 'failure',
+    headline: spec.headline,
+    summary,
+    actorName: ch.name,
+    ...(statKey ? { stat: statKey } : {}),
+    ...(dc !== undefined ? { dc } : {}),
+    ...(roll
+      ? {
+          rollTotal: roll.total,
+          rollDie: roll.rolls?.[0],
+          rollFormula: roll.formula,
+          rollBreakdown: roll.breakdown,
+        }
+      : {}),
+    rewards,
+  };
+
+  pushTravelLog(exp, `${event.title}: ${summary}`, passed ? 'loot' : 'warning');
+  logPlayerHistory(ctx.state, ch.id, 'story', `${event.title} — ${summary}`);
+  pushSystemToast(ctx, {
+    title: spec.headline.toUpperCase(),
+    message: summary,
+    category: passed ? 'loot' : 'warning',
+  });
+  commitState(ctx);
+  return {
+    ok: true,
+    passed,
+    ...(statKey ? { stat: statKey } : {}),
+    ...(dc !== undefined ? { dc } : {}),
+    ...(roll ? { roll } : {}),
+    ambushTriggered: false,
+    roadEvent: event,
+    ...formatExplorationPayload(beat, exp, ctx.role),
+  };
+}
+
+function handleDismissRoadEvent(
+  ctx: ActionRequestContext,
+  beat: StoryBeat,
+  exp: ExplorationBeatState,
+): ActionResult {
+  if (!exp.activeRoadEvent) {
+    return { ok: true, ...formatExplorationPayload(beat, exp, ctx.role) };
+  }
+  if (exp.activeRoadEvent.status === 'active' && ctx.role !== 'dm') {
+    return { status: 403, error: 'Only the Dungeon Master can dismiss an unresolved roadside event.' };
+  }
+  exp.activeRoadEvent = null;
+  commitState(ctx);
+  return { ok: true, ...formatExplorationPayload(beat, exp, ctx.role) };
 }

@@ -970,6 +970,28 @@ export interface ExplorationLogEntry {
   tone: 'info' | 'loot' | 'combat' | 'warning';
 }
 
+export interface ExplorationRoadEventChoice {
+  id: string;
+  label: string;
+  icon: string;
+  description?: string;
+  stat?: 'STR' | 'AGI' | 'VIT' | 'INT' | 'PER' | 'LUCK';
+  dc?: number;
+  tone?: 'cyan' | 'gold' | 'purple' | 'crimson' | 'outline';
+}
+
+export interface ExplorationRoadEventState {
+  id: string;
+  templateId: string;
+  nodeId: string;
+  title: string;
+  icon: string;
+  description: string;
+  status: 'active' | 'resolved';
+  choices: ExplorationRoadEventChoice[];
+  resolution?: ExplorationNodeResolution | null;
+}
+
 export interface ExplorationBeatState {
   originLabel: string;
   destinationLabel: string;
@@ -992,6 +1014,8 @@ export interface ExplorationBeatState {
   moveVotes: Record<string, string>;
   partyId?: string | null;
   activeSkirmish: ExplorationSkirmishState | null;
+  activeRoadEvent?: ExplorationRoadEventState | null;
+  seenRoadEventIds?: string[];
   pendingHighThreatAmbush: {
     nodeId: string;
     title: string;
