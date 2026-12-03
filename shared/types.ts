@@ -975,6 +975,7 @@ export interface ExplorationBeatState {
   edges: ExplorationEdge[];
   partyRoles: Record<string, ExplorationRole>;
   moveVotes: Record<string, string>;
+  partyId?: string | null;
   activeSkirmish: ExplorationSkirmishState | null;
   pendingHighThreatAmbush: {
     nodeId: string;
@@ -1218,12 +1219,20 @@ export interface RollLogEntry {
   isSecret: boolean;
 }
 
+export interface PartyGroup {
+  id: string;
+  name: string;
+  memberIds: string[];
+}
+
 export interface SessionState {
   status: SessionStatus;
   sessionNumber: number;
   title: string;
   pausedMessage: string;
   startedAt: string;
+  parties?: PartyGroup[];
+  activePartyId?: string | null;
 }
 
 export interface PlayerAccountRecord {

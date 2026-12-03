@@ -30,6 +30,7 @@ import { moveTokenAction, updateMapAction } from './mapActions';
 import {
   broadcastToastAction,
   dmManageInvitesAction,
+  managePartyAction,
   resetCampaignAction,
   sessionControlAction,
   updateMechanicsAction,
@@ -52,6 +53,7 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
   session_control: sessionControlAction,
   broadcast_toast: broadcastToastAction,
   dm_manage_invites: dmManageInvitesAction,
+  manage_party: managePartyAction,
   update_mechanics: updateMechanicsAction,
   update_notes: updateNotesAction,
   reset_campaign: resetCampaignAction,

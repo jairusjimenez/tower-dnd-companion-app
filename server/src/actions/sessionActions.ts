@@ -1,4 +1,4 @@
-import { TOWER_LAWS, evaluateFormula, type StatMilestone, type TowerLawId } from '../../../shared';
+import { TOWER_LAWS, evaluateFormula, type GameState, type PartyGroup, type StatMilestone, type TowerLawId } from '../../../shared';
 import {
   commitState,
   createNewCharacterRecord,
@@ -305,4 +305,105 @@ export function resetCampaignAction(ctx: ActionRequestContext): ActionResult {
   ctx.repo.reset();
   ctx.sseHub.broadcast('state');
   return { ok: true };
+}
+
+function pruneExplorationVotesForActiveParty(state: GameState): void {
+  const parties = state.session.parties || [];
+  for (const beat of state.storyBeats || []) {
+    if (beat.beatType !== 'exploration' || !beat.exploration || beat.status === 'resolved') continue;
+    const exp = beat.exploration;
+    const effectiveId = exp.partyId || state.session.activePartyId || null;
+    if (!effectiveId) continue;
+    const party = parties.find((p) => p.id === effectiveId);
+    if (!party || party.memberIds.length === 0) continue;
+    const validIds = new Set(
+      party.memberIds.filter((cid) => Boolean(state.characters?.[cid])),
+    );
+    if (validIds.size === 0) continue;
+    for (const voterId of Object.keys(exp.moveVotes || {})) {
+      if (!validIds.has(voterId)) {
+        delete exp.moveVotes[voterId];
+      }
+    }
+  }
+}
+
+export function managePartyAction(ctx: ActionRequestContext, payload: Record<string, unknown>): ActionResult {
+  if (ctx.role !== 'dm') {
+    return { status: 403, error: 'Only the Dungeon Master can manage designated parties.' };
+  }
+  ctx.state.session.parties = ctx.state.session.parties || [];
+  const parties: PartyGroup[] = ctx.state.session.parties;
+  const sub = String(payload.subAction || '');
+
+  const sanitizeMemberIds = (raw: unknown): string[] => {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of raw) {
+      const cid = String(item || '').trim();
+      if (!cid || seen.has(cid) || !ctx.state.characters?.[cid]) continue;
+      seen.add(cid);
+      out.push(cid);
+    }
+    return out;
+  };
+
+  if (sub === 'create') {
+    const name = String(payload.name || '').trim().slice(0, 60);
+    if (!name) return { status: 400, error: 'Party name is required.' };
+    const memberIds = sanitizeMemberIds(payload.memberIds);
+    const id = `party-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const party: PartyGroup = { id, name, memberIds };
+    parties.push(party);
+    if (payload.setActive !== false) {
+      ctx.state.session.activePartyId = id;
+    }
+  } else if (sub === 'update') {
+    const partyId = String(payload.partyId || '').trim();
+    const party = parties.find((p) => p.id === partyId);
+    if (!party) return { status: 404, error: 'Designated party not found.' };
+    if (payload.name !== undefined) {
+      const name = String(payload.name || '').trim().slice(0, 60);
+      if (!name) return { status: 400, error: 'Party name cannot be empty.' };
+      party.name = name;
+    }
+    if (payload.memberIds !== undefined) {
+      party.memberIds = sanitizeMemberIds(payload.memberIds);
+    }
+  } else if (sub === 'delete') {
+    const partyId = String(payload.partyId || '').trim();
+    const idx = parties.findIndex((p) => p.id === partyId);
+    if (idx < 0) return { status: 404, error: 'Designated party not found.' };
+    parties.splice(idx, 1);
+    if (ctx.state.session.activePartyId === partyId) {
+      ctx.state.session.activePartyId = null;
+    }
+    for (const beat of ctx.state.storyBeats || []) {
+      if (beat.exploration?.partyId === partyId) {
+        beat.exploration.partyId = null;
+      }
+    }
+  } else if (sub === 'set_active') {
+    const rawId = payload.partyId;
+    if (rawId === null || rawId === undefined || String(rawId).trim() === '') {
+      ctx.state.session.activePartyId = null;
+    } else {
+      const partyId = String(rawId).trim();
+      const party = parties.find((p) => p.id === partyId);
+      if (!party) return { status: 404, error: 'Designated party not found.' };
+      ctx.state.session.activePartyId = party.id;
+    }
+  } else {
+    return { status: 400, error: `Unknown manage_party subAction: ${sub}` };
+  }
+
+  pruneExplorationVotesForActiveParty(ctx.state);
+  commitState(ctx);
+  return {
+    ok: true,
+    parties: ctx.state.session.parties,
+    activePartyId: ctx.state.session.activePartyId ?? null,
+    session: ctx.state.session,
+  };
 }

@@ -4699,6 +4699,61 @@ async function runTests(): Promise<void> {
       playerHiddenFallbackRes.status === 403 || playerHiddenFallbackRes.status === 404,
       `Player fallback lookup must ignore unpresented exploration beats (got ${playerHiddenFallbackRes.status})`,
     );
+
+    // 11. DM-designated party controls exploration membership & 1/1 auto-travel
+    const presentHiddenRes = await dm.action('story_action', {
+      subAction: 'present_beat',
+      beatId: hiddenExpBeat.id,
+    });
+    assert.strictEqual(presentHiddenRes.status, 200);
+
+    const createPartyRes = await dm.action('manage_party', {
+      subAction: 'create',
+      name: 'Solo Vanguard',
+      memberIds: [heroCharId],
+      setActive: true,
+    });
+    assert.strictEqual(createPartyRes.status, 200, 'DM manage_party create must succeed');
+    assert.ok(createPartyRes.data.activePartyId, 'activePartyId must be set');
+    const createdPartyId = String(createPartyRes.data.activePartyId);
+
+    const hiddenExp = presentHiddenRes.data.beat.exploration;
+    const startEdge = hiddenExp.edges.find(
+      (e: any) => e.from === hiddenExp.currentNodeId || e.to === hiddenExp.currentNodeId,
+    );
+    const adjTargetId =
+      startEdge.from === hiddenExp.currentNodeId ? startEdge.to : startEdge.from;
+
+    const standbyVoteRes = await firstPlayer.action('exploration_action', {
+      subAction: 'vote_move',
+      beatId: hiddenExpBeat.id,
+      targetNodeId: adjTargetId,
+    });
+    assert.strictEqual(
+      standbyVoteRes.status,
+      403,
+      'Non-member (Standby) player must be blocked from voting when a party is designated',
+    );
+
+    const soloVoteRes = await heroPlayer.action('exploration_action', {
+      subAction: 'vote_move',
+      beatId: hiddenExpBeat.id,
+      targetNodeId: adjTargetId,
+    });
+    assert.strictEqual(soloVoteRes.status, 200, 'Designated member vote must succeed');
+    assert.strictEqual(soloVoteRes.data.traveled, true, '1/1 designated member vote must auto-travel');
+    assert.strictEqual(soloVoteRes.data.autoTraveled, true);
+
+    const resetPartyRes = await dm.action('manage_party', {
+      subAction: 'set_active',
+      partyId: null,
+    });
+    assert.strictEqual(resetPartyRes.status, 200);
+    const deletePartyRes = await dm.action('manage_party', {
+      subAction: 'delete',
+      partyId: createdPartyId,
+    });
+    assert.strictEqual(deletePartyRes.status, 200);
   } finally {
     await app.close();
     fs.rmSync(tempDir, { recursive: true, force: true });

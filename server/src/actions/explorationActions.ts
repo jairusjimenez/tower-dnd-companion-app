@@ -39,6 +39,7 @@ import {
   type GameState,
   type Monster,
   type MonsterAttackArea,
+  type PartyGroup,
   type Settlement,
   type SettlementResident,
   type StoryBeat,
@@ -110,10 +111,33 @@ function resolveExplorationBeat(
   return { beat, exp: beat.exploration };
 }
 
-function getPartyAdventurers(state: GameState, includeFallen = false): Character[] {
+function resolveDesignatedParty(
+  state: GameState,
+  exp?: ExplorationBeatState | null,
+): PartyGroup | null {
+  const targetId = exp?.partyId || state.session?.activePartyId || null;
+  if (!targetId) return null;
+  return (state.session?.parties || []).find((p) => p.id === targetId) || null;
+}
+
+function getPartyAdventurers(
+  state: GameState,
+  includeFallen = false,
+  exp?: ExplorationBeatState | null,
+): Character[] {
   const allChars = Object.values(state.characters || {});
   const accounts = Object.values(state.playerAccounts || {});
   const filterLiving = (ch: Character) => includeFallen || Number(ch.hp || 0) > 0;
+
+  const designated = resolveDesignatedParty(state, exp);
+  if (designated && designated.memberIds.length > 0) {
+    const memberSet = new Set(designated.memberIds);
+    const matching = allChars.filter((ch) => memberSet.has(ch.id));
+    if (matching.length > 0) {
+      return matching.filter(filterLiving);
+    }
+  }
+
   if (accounts.length > 0) {
     const nonMockActivated = new Set(
       accounts
@@ -131,12 +155,32 @@ function getPartyAdventurers(state: GameState, includeFallen = false): Character
   return allChars.filter(filterLiving);
 }
 
-function getLivingPartyAdventurers(state: GameState): Character[] {
-  return getPartyAdventurers(state, false);
+function getLivingPartyAdventurers(state: GameState, exp?: ExplorationBeatState | null): Character[] {
+  return getPartyAdventurers(state, false, exp);
 }
 
 function getLivingRoleHolders(state: GameState, exp: ExplorationBeatState, role: ExplorationRole): Character[] {
-  return getLivingPartyAdventurers(state).filter((ch) => exp.partyRoles?.[ch.id] === role);
+  return getLivingPartyAdventurers(state, exp).filter((ch) => exp.partyRoles?.[ch.id] === role);
+}
+
+function ensureInDesignatedParty(
+  state: GameState,
+  exp: ExplorationBeatState,
+  ch: Character,
+  role: ActionRequestContext['role'],
+): ActionResult | null {
+  if (role === 'dm') return null;
+  const designated = resolveDesignatedParty(state, exp);
+  if (!designated || designated.memberIds.length === 0) return null;
+  const hasValidMembers = designated.memberIds.some((cid) => Boolean(state.characters?.[cid]));
+  if (!hasValidMembers) return null;
+  if (!designated.memberIds.includes(ch.id)) {
+    return {
+      status: 403,
+      error: `Only Adventurers in the designated party ("${designated.name}") can act in this exploration.`,
+    };
+  }
+  return null;
 }
 
 function getAmbushLockoutError(state: GameState, exp: ExplorationBeatState): ActionResult | null {
@@ -195,7 +239,7 @@ export function evaluateAmbushTier(
     return 'combat_beat';
   }
 
-  const livingParty = getLivingPartyAdventurers(state);
+  const livingParty = getLivingPartyAdventurers(state, beat.exploration);
   const partyList = livingParty.length > 0 ? livingParty : Object.values(state.characters || {});
   const partyMaxHp = partyList.reduce((sum, ch) => sum + Math.max(0, Number(ch.maxHp || 0)), 0);
   const enemyTotalHp = specs.reduce((sum, e) => {
@@ -338,7 +382,7 @@ function describeHighThreatReason(
   if ((enemies as AmbushEncounterInput[]).some((e) => isBossAmbushEnemy(state, e))) {
     return 'A Boss-tier predator blocked the trail!';
   }
-  const livingParty = getLivingPartyAdventurers(state);
+  const livingParty = getLivingPartyAdventurers(state, exp);
   const partyList = livingParty.length > 0 ? livingParty : Object.values(state.characters || {});
   const partyMaxHp = partyList.reduce((sum, ch) => sum + Math.max(0, Number(ch.maxHp || 0)), 0);
   const enemyTotalHp = (enemies as AmbushEncounterInput[]).reduce(
@@ -589,7 +633,7 @@ function executeNodeTravel(
 ): ActionResult {
   const floor = Math.max(1, Math.trunc(Number(beat.floor || 1)));
   const pace: ExplorationPace = VALID_PACES.has(exp.pace) ? exp.pace : 'normal';
-  const livingParty = getLivingPartyAdventurers(ctx.state);
+  const livingParty = getLivingPartyAdventurers(ctx.state, exp);
 
   // Forced march drains 2 MP, or non-lethal 2 HP clamped >= 1 when MP === 0
   if (pace === 'forced') {
@@ -795,6 +839,8 @@ function handleVoteMove(
   if (lockErr) return lockErr;
   const { ch, error } = resolveActorCharacter(ctx, payload, 'vote on travel');
   if (error || !ch) return error!;
+  const partyGuard = ensureInDesignatedParty(ctx.state, exp, ch, ctx.role);
+  if (partyGuard) return partyGuard;
   const targetNode = (exp.nodes || []).find((n) => n.id === String(payload.targetNodeId || ''));
   if (!targetNode) return { status: 404, error: 'Target waypoint not found.' };
   if (targetNode.id === exp.currentNodeId) {
@@ -812,7 +858,7 @@ function handleVoteMove(
     'info',
   );
 
-  const living = getLivingPartyAdventurers(ctx.state);
+  const living = getLivingPartyAdventurers(ctx.state, exp);
   if (living.length > 0 && living.every((c) => exp.moveVotes[c.id] === targetNode.id)) {
     return { ...executeNodeTravel(ctx, beat, exp, targetNode, 'party_vote'), autoTraveled: true };
   }
@@ -1126,7 +1172,7 @@ function handleOpenNodeChest(
     if (charErr || !ch) return charErr!;
     recipients = [ch];
   } else {
-    recipients = getLivingPartyAdventurers(ctx.state);
+    recipients = getLivingPartyAdventurers(ctx.state, exp);
     if (recipients.length === 0) recipients = Object.values(ctx.state.characters || {});
   }
   if (recipients.length === 0) return { status: 404, error: 'No Adventurers found to receive loot.' };
@@ -1628,7 +1674,7 @@ function handleSkirmishPartyDefeat(
   skirmish: ExplorationSkirmishState,
   roundLogs: string[],
 ): ActionResult {
-  const partyAll = getPartyAdventurers(ctx.state, true);
+  const partyAll = getPartyAdventurers(ctx.state, true, exp);
   let totalGoldLost = 0;
   for (const ch of partyAll) {
     if (Number(ch.hp || 0) <= 0) ch.hp = 1;
@@ -1693,7 +1739,7 @@ function resolveSkirmishRound(
   }
 
   const floor = Math.max(1, Math.trunc(Number(beat.floor || 1)));
-  const livingParty = getLivingPartyAdventurers(ctx.state);
+  const livingParty = getLivingPartyAdventurers(ctx.state, exp);
   if (livingParty.length === 0) {
     return handleSkirmishPartyDefeat(ctx, beat, exp, skirmish, ['No living Adventurers remained standing.']);
   }
@@ -1750,12 +1796,12 @@ function resolveSkirmishRound(
     const defendingOnFlee = new Set<string>();
     for (const enemy of skirmish.enemies) {
       if (Number(enemy.hp || 0) <= 0) continue;
-      const aliveTargets = getLivingPartyAdventurers(ctx.state);
+      const aliveTargets = getLivingPartyAdventurers(ctx.state, exp);
       if (aliveTargets.length === 0) break;
       const target = aliveTargets[crypto.randomInt(0, aliveTargets.length)];
       applySkirmishEnemyStrike(ctx, enemy, target, defendingOnFlee, true, hasRearguard, roundLogs);
     }
-    if (getLivingPartyAdventurers(ctx.state).length === 0) {
+    if (getLivingPartyAdventurers(ctx.state, exp).length === 0) {
       return handleSkirmishPartyDefeat(ctx, beat, exp, skirmish, roundLogs);
     }
     skirmish.round = Number(skirmish.round || 1) + 1;
@@ -1791,7 +1837,7 @@ function resolveSkirmishRound(
   if (skirmish.enemies.every((e) => Number(e.hp || 0) <= 0)) {
     const totalXp = skirmish.enemies.reduce((sum, e) => sum + Math.max(0, Number(e.xpValue || 0)), 0);
     const totalGold = skirmish.enemies.reduce((sum, e) => sum + Math.max(0, Number(e.goldValue || 0)), 0);
-    const recipients = getLivingPartyAdventurers(ctx.state);
+    const recipients = getLivingPartyAdventurers(ctx.state, exp);
     const rewardTargets = recipients.length > 0 ? recipients : livingParty;
     const perCharXp = Math.max(1, Math.ceil(totalXp / Math.max(1, rewardTargets.length)));
     const perCharGold = Math.max(1, Math.ceil(totalGold / Math.max(1, rewardTargets.length)));
@@ -1851,13 +1897,13 @@ function resolveSkirmishRound(
   // Surviving enemies counterattack 1 random living Adventurer each
   for (const enemy of skirmish.enemies) {
     if (Number(enemy.hp || 0) <= 0) continue;
-    const aliveTargets = getLivingPartyAdventurers(ctx.state);
+    const aliveTargets = getLivingPartyAdventurers(ctx.state, exp);
     if (aliveTargets.length === 0) break;
     const target = aliveTargets[crypto.randomInt(0, aliveTargets.length)];
     applySkirmishEnemyStrike(ctx, enemy, target, defendingIds, false, hasRearguard, roundLogs);
   }
 
-  if (getLivingPartyAdventurers(ctx.state).length === 0) {
+  if (getLivingPartyAdventurers(ctx.state, exp).length === 0) {
     return handleSkirmishPartyDefeat(ctx, beat, exp, skirmish, roundLogs);
   }
 
@@ -1889,6 +1935,8 @@ function handleSkirmishChoose(
   }
   const { ch, error } = resolveActorCharacter(ctx, payload, 'act in this skirmish');
   if (error || !ch) return error!;
+  const partyGuard = ensureInDesignatedParty(ctx.state, exp, ch, ctx.role);
+  if (partyGuard) return partyGuard;
 
   const action = String(payload.action || '') as ExplorationSkirmishChoice['action'];
   if (!['attack', 'spell', 'defend', 'run'].includes(action)) {
@@ -1919,7 +1967,7 @@ function handleSkirmishChoose(
     ...(payload.targetCharacterId ? { targetCharacterId: String(payload.targetCharacterId) } : {}),
   };
 
-  const living = getLivingPartyAdventurers(ctx.state);
+  const living = getLivingPartyAdventurers(ctx.state, exp);
   if (living.length > 0 && living.every((c) => Boolean(skirmish.partyChoices[c.id]))) {
     return { ...resolveSkirmishRound(ctx, beat, exp), autoResolved: true };
   }
@@ -2357,9 +2405,37 @@ export function explorationAction(ctx: ActionRequestContext, payload: Record<str
         'assign an exploration role',
       );
       if (error || !ch) return error!;
+      const partyGuard = ensureInDesignatedParty(ctx.state, exp, ch, ctx.role);
+      if (partyGuard) return partyGuard;
       exp.partyRoles = exp.partyRoles || {};
       exp.partyRoles[ch.id] = roleVal;
       pushTravelLog(exp, `${ch.name} assumed the ${roleVal} role.`, 'info');
+      commitState(ctx);
+      return { ok: true, ...formatExplorationPayload(beat, exp, ctx.role) };
+    }
+    case 'set_party': {
+      if (ctx.role !== 'dm') {
+        return { status: 403, error: 'Only the Dungeon Master can designate an exploration party.' };
+      }
+      const rawPartyId = payload.partyId;
+      if (rawPartyId === null || rawPartyId === undefined || String(rawPartyId).trim() === '') {
+        exp.partyId = null;
+        pushTravelLog(exp, 'Exploration party reset to session default.', 'info');
+      } else {
+        const partyId = String(rawPartyId).trim();
+        const party = (ctx.state.session.parties || []).find((p) => p.id === partyId);
+        if (!party) {
+          return { status: 404, error: 'Designated party not found.' };
+        }
+        exp.partyId = party.id;
+        const memberSet = new Set(party.memberIds);
+        for (const voterId of Object.keys(exp.moveVotes || {})) {
+          if (!memberSet.has(voterId)) {
+            delete exp.moveVotes[voterId];
+          }
+        }
+        pushTravelLog(exp, `Designated party set to "${party.name}".`, 'info');
+      }
       commitState(ctx);
       return { ok: true, ...formatExplorationPayload(beat, exp, ctx.role) };
     }

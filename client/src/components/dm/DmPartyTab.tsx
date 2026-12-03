@@ -21,6 +21,10 @@ export function DmPartyTab() {
   const [partyViewTab, setPartyViewTab] = useState<PartySubTab>('party');
   const [expandedCharIds, setExpandedCharIds] = useState<Record<string, boolean>>({});
   const [massBusy, setMassBusy] = useState(false);
+  const [partyBusy, setPartyBusy] = useState(false);
+  const [creatingParty, setCreatingParty] = useState(false);
+  const [newPartyName, setNewPartyName] = useState('');
+  const [newPartyMemberIds, setNewPartyMemberIds] = useState<string[]>([]);
 
   const [diceCount, setDiceCount] = useState(1);
   const [diceSides, setDiceSides] = useState(20);
@@ -33,24 +37,95 @@ export function DmPartyTab() {
   if (!state) return null;
 
   const chars = Object.values(state.characters || {});
+  const parties = state.session?.parties || [];
+  const activePartyId = state.session?.activePartyId || null;
+  const activeParty = parties.find((p) => p.id === activePartyId) || null;
+  const activePartyMembers =
+    activeParty && activeParty.memberIds.length > 0
+      ? chars.filter((c) => activeParty.memberIds.includes(c.id))
+      : chars;
+  const targetPartyChars = activePartyMembers.length > 0 ? activePartyMembers : chars;
 
   const toggleDetails = (charId: string) => {
     setExpandedCharIds((prev) => ({ ...prev, [charId]: !prev[charId] }));
   };
 
+  const handleSetActiveParty = async (partyId: string | null) => {
+    if (partyBusy) return;
+    setPartyBusy(true);
+    try {
+      await sendAction('manage_party', { subAction: 'set_active', partyId });
+    } finally {
+      setPartyBusy(false);
+    }
+  };
+
+  const handleCreateParty = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newPartyName.trim();
+    if (!trimmed || partyBusy) return;
+    setPartyBusy(true);
+    try {
+      const res = await sendAction<{ ok?: boolean }>('manage_party', {
+        subAction: 'create',
+        name: trimmed,
+        memberIds: newPartyMemberIds,
+        setActive: true,
+      });
+      if (res?.ok !== false) {
+        setNewPartyName('');
+        setNewPartyMemberIds([]);
+        setCreatingParty(false);
+      }
+    } finally {
+      setPartyBusy(false);
+    }
+  };
+
+  const handleTogglePartyMember = async (charId: string) => {
+    if (!activeParty || partyBusy) return;
+    const exists = activeParty.memberIds.includes(charId);
+    const nextIds = exists
+      ? activeParty.memberIds.filter((id) => id !== charId)
+      : [...activeParty.memberIds, charId];
+    setPartyBusy(true);
+    try {
+      await sendAction('manage_party', {
+        subAction: 'update',
+        partyId: activeParty.id,
+        memberIds: nextIds,
+      });
+    } finally {
+      setPartyBusy(false);
+    }
+  };
+
+  const handleDeleteActiveParty = async () => {
+    if (!activeParty || partyBusy) return;
+    setPartyBusy(true);
+    try {
+      await sendAction('manage_party', {
+        subAction: 'delete',
+        partyId: activeParty.id,
+      });
+    } finally {
+      setPartyBusy(false);
+    }
+  };
+
   const handlePartyMassHeal = async (kind: 'hp' | 'mp') => {
-    if (massBusy || chars.length === 0) return;
+    if (massBusy || targetPartyChars.length === 0) return;
     setMassBusy(true);
     try {
       const updates = kind === 'hp' ? { hpDelta: 10 } : { mpDelta: 5 };
       await Promise.all(
-        chars.map((c) => sendAction('update_character', { characterId: c.id, updates })),
+        targetPartyChars.map((c) => sendAction('update_character', { characterId: c.id, updates })),
       );
       pushLocalToast({
         title: kind === 'hp' ? 'PARTY HEALED' : 'PARTY MANA RESTORED',
         message: kind === 'hp'
-          ? `Restored +10 HP to all ${chars.length} Adventurer(s).`
-          : `Restored +5 MP to all ${chars.length} Adventurer(s).`,
+          ? `Restored +10 HP to ${targetPartyChars.length} Adventurer(s)${activeParty ? ` in ${activeParty.name}` : ''}.`
+          : `Restored +5 MP to ${targetPartyChars.length} Adventurer(s)${activeParty ? ` in ${activeParty.name}` : ''}.`,
         category: 'info',
       });
     } finally {
@@ -130,8 +205,133 @@ export function DmPartyTab() {
         <div className={`dm-party-col ${partyViewTab !== 'party' ? 'is-mobile-hidden' : ''}`}>
           <div className="panel card-glow-cyan">
             <div className="panel-header">
-              <h3>Party Adventurers ({chars.length})</h3>
-              <span className="tag tag-cyan">Live Vitals</span>
+              <h3>
+                Party Adventurers ({activeParty ? `${activePartyMembers.length}/${chars.length}` : chars.length})
+              </h3>
+              <span className="tag tag-cyan">{activeParty ? activeParty.name : 'Live Vitals'}</span>
+            </div>
+
+            <div className="dm-party-roster-box">
+              <div className="dm-party-roster-head">
+                <span className="exp-sub-label">DESIGNATED PARTY</span>
+                <button
+                  type="button"
+                  id="btn-dm-new-party-toggle"
+                  className="btn btn-xs btn-outline"
+                  disabled={partyBusy}
+                  onClick={() => {
+                    setCreatingParty((v) => !v);
+                    if (!creatingParty && newPartyMemberIds.length === 0) {
+                      setNewPartyMemberIds(chars.map((c) => c.id));
+                    }
+                  }}
+                >
+                  {creatingParty ? '✕ Cancel' : '+ New Party'}
+                </button>
+              </div>
+
+              <div className="dm-party-pill-row">
+                <button
+                  type="button"
+                  id="btn-dm-party-all"
+                  className={`exp-pill-btn${activePartyId === null ? ' is-active' : ''}`}
+                  disabled={partyBusy}
+                  onClick={() => void handleSetActiveParty(null)}
+                >
+                  All Adventurers ({chars.length})
+                </button>
+                {parties.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`exp-pill-btn${activePartyId === p.id ? ' is-active is-gold' : ''}`}
+                    disabled={partyBusy}
+                    onClick={() => void handleSetActiveParty(p.id)}
+                  >
+                    🛡️ {p.name} ({p.memberIds.length})
+                  </button>
+                ))}
+              </div>
+
+              {creatingParty && (
+                <form className="dm-party-create-form" onSubmit={(e) => void handleCreateParty(e)}>
+                  <input
+                    type="text"
+                    id="input-dm-new-party-name"
+                    placeholder="Party name (e.g. Vanguard Squad)"
+                    value={newPartyName}
+                    maxLength={60}
+                    onChange={(e) => setNewPartyName(e.target.value)}
+                    disabled={partyBusy}
+                  />
+                  {chars.length > 0 && (
+                    <div className="dm-party-member-chips">
+                      {chars.map((c) => {
+                        const checked = newPartyMemberIds.includes(c.id);
+                        return (
+                          <label key={c.id} className={`dm-party-chip${checked ? ' is-selected' : ''}`}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={partyBusy}
+                              onChange={() =>
+                                setNewPartyMemberIds((prev) =>
+                                  prev.includes(c.id) ? prev.filter((id) => id !== c.id) : [...prev, c.id],
+                                )
+                              }
+                            />
+                            <span>{c.name}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div className="btn-row">
+                    <button
+                      type="submit"
+                      id="btn-dm-create-party-submit"
+                      className="btn btn-xs btn-gold"
+                      disabled={partyBusy || !newPartyName.trim()}
+                    >
+                      ✓ Create &amp; Activate
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {activeParty && (
+                <div className="dm-party-active-editor">
+                  <div className="dm-party-roster-head">
+                    <span className="small muted">Members in {activeParty.name}:</span>
+                    <button
+                      type="button"
+                      id="btn-dm-delete-active-party"
+                      className="btn btn-xs btn-danger-outline"
+                      disabled={partyBusy}
+                      onClick={() => void handleDeleteActiveParty()}
+                    >
+                      Delete Party
+                    </button>
+                  </div>
+                  <div className="dm-party-member-chips">
+                    {chars.map((c) => {
+                      const inParty = activeParty.memberIds.includes(c.id);
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          className={`dm-party-chip${inParty ? ' is-selected' : ''}`}
+                          disabled={partyBusy}
+                          onClick={() => void handleTogglePartyMember(c.id)}
+                        >
+                          <span>{inParty ? '✓' : '+'}</span>
+                          <span>{c.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             {chars.length > 0 && (
@@ -214,6 +414,11 @@ export function DmPartyTab() {
                           </div>
                         </div>
                         <div className="dm-adv-badges">
+                          {activeParty && (
+                            <span className={`tag ${activeParty.memberIds.includes(c.id) ? 'tag-gold' : 'tag-outline'}`}>
+                              {activeParty.memberIds.includes(c.id) ? '★ Active Party' : 'Standby'}
+                            </span>
+                          )}
                           {c.hp <= 0 && <span className="tag tag-crimson">💀 FALLEN</span>}
                           <span className="tag tag-cyan">AC {c.ac}</span>
                           <span className="tag tag-outline">DR {c.dr || 0}</span>

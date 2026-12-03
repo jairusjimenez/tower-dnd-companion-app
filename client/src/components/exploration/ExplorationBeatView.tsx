@@ -69,8 +69,22 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
   const isLive = state?.session?.status === 'active';
   const isResolvedJourney = beat.status === 'resolved';
 
+  const savedParties = state?.session?.parties || [];
+  const effectivePartyId = exp?.partyId || state?.session?.activePartyId || null;
+  const designatedParty = useMemo(
+    () => (effectivePartyId ? savedParties.find((p) => p.id === effectivePartyId) || null : null),
+    [effectivePartyId, savedParties],
+  );
+
   const partyAdventurers = useMemo(() => {
     const allChars = Object.values(state?.characters || {}) as Character[];
+    if (designatedParty && designatedParty.memberIds.length > 0) {
+      const memberSet = new Set(designatedParty.memberIds);
+      const designatedChars = allChars.filter((c) => memberSet.has(c.id));
+      if (designatedChars.length > 0) {
+        return designatedChars;
+      }
+    }
     const accounts = Object.values(state?.playerAccounts || {});
     if (accounts.length > 0) {
       const nonMockActivated = new Set(
@@ -89,7 +103,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
       }
     }
     return allChars;
-  }, [state?.characters, state?.playerAccounts]);
+  }, [designatedParty, state?.characters, state?.playerAccounts]);
 
   const livingParty = useMemo(
     () => partyAdventurers.filter((c) => Number(c.hp || 0) > 0),
@@ -100,6 +114,14 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
     if (isDm || !session?.characterId) return null;
     return state?.characters?.[session.characterId] || null;
   }, [isDm, session?.characterId, state?.characters]);
+
+  const isStandbyPlayer = Boolean(
+    !isDm &&
+      designatedParty &&
+      me &&
+      designatedParty.memberIds.some((cid) => Boolean(state?.characters?.[cid])) &&
+      !designatedParty.memberIds.includes(me.id),
+  );
 
   useEffect(() => {
     if (!isDm) return;
@@ -228,6 +250,14 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
 
   const handleSelectNode = (targetNodeId: string) => {
     if (busy || isResolvedJourney) return;
+    if (isStandbyPlayer && designatedParty) {
+      pushLocalToast({
+        title: 'STANDBY ADVENTURER',
+        message: `Only members of "${designatedParty.name}" can vote on trail movement.`,
+        category: 'warning',
+      });
+      return;
+    }
     if (targetNodeId === exp.currentNodeId) return;
     if (hasLockout) {
       pushLocalToast({
@@ -388,21 +418,48 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
     <div className="exp-telemetry-box exp-role-box">
       <div className="exp-telemetry-head">
         <span className="exp-sub-label">PARTY ROLE</span>
-        {isDm && partyAdventurers.length > 0 && (
-          <select
-            aria-label="Select Adventurer for Exploration Actions"
-            className="exp-dm-char-select"
-            value={actingCharacterId || ''}
-            onChange={(e) => setDmActorCharId(e.target.value)}
-            disabled={busy}
-          >
-            {partyAdventurers.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
+        <div className="exp-role-selects">
+          {isDm && savedParties.length > 0 && (
+            <select
+              aria-label="Designate Exploration Party"
+              className="exp-dm-char-select"
+              value={exp.partyId || ''}
+              onChange={(e) =>
+                void runExplorationSubAction('set_party', {
+                  partyId: e.target.value || null,
+                })
+              }
+              disabled={busy}
+            >
+              <option value="">
+                Session Default
+                {state?.session?.activePartyId
+                  ? ` (${savedParties.find((p) => p.id === state.session?.activePartyId)?.name || 'Active'})`
+                  : ''}
               </option>
-            ))}
-          </select>
-        )}
+              {savedParties.map((p) => (
+                <option key={p.id} value={p.id}>
+                  🛡️ {p.name} ({p.memberIds.length})
+                </option>
+              ))}
+            </select>
+          )}
+          {isDm && partyAdventurers.length > 0 && (
+            <select
+              aria-label="Select Adventurer for Exploration Actions"
+              className="exp-dm-char-select"
+              value={actingCharacterId || ''}
+              onChange={(e) => setDmActorCharId(e.target.value)}
+              disabled={busy}
+            >
+              {partyAdventurers.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
       </div>
       <div className="exp-role-group" role="group" aria-label="Exploration Role">
         {ROLE_OPTIONS.map((opt) => {
@@ -414,7 +471,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
               type="button"
               id={`btn-exp-role-${opt.id}`}
               className={`exp-pill-btn${isMine ? ' is-active is-gold' : ''}`}
-              disabled={busy || isResolvedJourney || !actingCharacterId}
+              disabled={busy || isResolvedJourney || isStandbyPlayer || !actingCharacterId}
               title={opt.hint}
               onClick={() =>
                 void runExplorationSubAction('set_role', {
@@ -765,7 +822,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
       partyCount={livingParty.length}
       partyMembers={partyAdventurers}
       myVoteNodeId={myVoteNodeId}
-      locked={hasLockout || isResolvedJourney}
+      locked={hasLockout || isResolvedJourney || isStandbyPlayer}
       busy={busy}
       onSelectNode={handleSelectNode}
     />
@@ -889,7 +946,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
     const alreadyVoted = Boolean(singleAdj && !isDm && myVoteNodeId === singleAdj.id);
 
     const moveBtn =
-      !hasLockout && !isResolvedJourney && adjacentNodes.length > 0 ? (
+      !hasLockout && !isResolvedJourney && !isStandbyPlayer && adjacentNodes.length > 0 ? (
         singleAdj ? (
           <button
             type="button"
@@ -957,6 +1014,11 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
               <span id="beat-detail-floor" className="tag tag-gold">
                 {beat.floor}F
               </span>
+              {designatedParty && (
+                <span className="tag tag-purple exp-party-badge" title={`Designated Party: ${designatedParty.name}`}>
+                  🛡️ {designatedParty.name}
+                </span>
+              )}
               <h3 id="beat-detail-title" className="exp-mobile-title">
                 {beat.title}
               </h3>
@@ -997,6 +1059,12 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
             <div className="alert-banner warning exp-mobile-paused-banner">
               <strong>PAUSED</strong>{' '}
               <span>{state?.session?.pausedMessage || 'Waiting for DM'}</span>
+            </div>
+          )}
+          {isStandbyPlayer && designatedParty && (
+            <div className="alert-banner exp-mobile-paused-banner">
+              <strong>STANDBY</strong>{' '}
+              <span>Active Party: {designatedParty.name}</span>
             </div>
           )}
           {mapNodeElement}
@@ -1187,6 +1255,11 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
                     +{beat.xpReward} XP
                   </span>
                 )}
+                {designatedParty && (
+                  <span className="tag tag-gold exp-party-badge">
+                    🛡️ {designatedParty.name} ({partyAdventurers.length})
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -1215,6 +1288,17 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
             <div>
               <strong>SESSION PAUSED</strong>{' '}
               <span>{state?.session?.pausedMessage || 'Waiting for DM — peaceful trail prep remains open.'}</span>
+            </div>
+          </div>
+        )}
+
+        {isStandbyPlayer && designatedParty && (
+          <div className="alert-banner exp-banner">
+            <div>
+              <strong>STANDBY ADVENTURER</strong>{' '}
+              <span>
+                Active Exploration Party: <strong>{designatedParty.name}</strong>. You can spectate while designated members explore.
+              </span>
             </div>
           </div>
         )}
