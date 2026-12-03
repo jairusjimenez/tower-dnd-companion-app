@@ -1632,3 +1632,84 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ============================================================================
+   Exploration Node Dice Roll Stage & Outcome Summary Card
+   ============================================================================ */
+.exp-check-roll-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(7, 13, 25, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  animation: expFlavorIn 0.22s ease-out;
+}
+
+.exp-check-roll-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #38bdf8;
+}
+
+.exp-check-roll-stage .dice-sim-stage {
+  min-height: 76px;
+}
+
+.exp-resolution-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(10, 17, 30, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  animation: expFlavorIn 0.24s ease-out;
+}
+
+.exp-resolution-card.is-success {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: linear-gradient(135deg, rgba(6, 78, 59, 0.22), rgba(10, 17, 30, 0.94));
+}
+
+.exp-resolution-card.is-failure {
+  border-color: rgba(248, 113, 113, 0.48);
+  background: linear-gradient(135deg, rgba(127, 29, 29, 0.24), rgba(10, 17, 30, 0.94));
+}
+
+.exp-resolution-card.is-info {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: linear-gradient(135deg, rgba(12, 74, 110, 0.22), rgba(10, 17, 30, 0.94));
+}
+
+.exp-resolution-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.exp-resolution-head strong {
+  font-size: 0.86rem;
+  color: #f8fafc;
+}
+
+.exp-resolution-summary {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: #e2e8f0;
+}
+
+.exp-resolution-rewards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

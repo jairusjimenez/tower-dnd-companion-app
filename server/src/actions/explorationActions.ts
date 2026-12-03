@@ -906,7 +906,7 @@ function handleTravelToNode(
     if (!findConnectingEdge(exp, exp.currentNodeId, targetNode.id)) {
       return { status: 400, error: 'Adventurers can only travel to adjacent waypoints.' };
     }
-    const living = getLivingPartyAdventurers(ctx.state);
+    const living = getLivingPartyAdventurers(ctx.state, exp);
     if (living.length === 0 || !living.every((c) => exp.moveVotes?.[c.id] === targetNode.id)) {
       return {
         status: 400,
@@ -965,6 +965,21 @@ function handleInspectLandmark(
     }
     syncCharacterDerived(ctx, ch.id);
     const rewardSummary = rewards.join(', ');
+    node.resolution = {
+      outcome: 'success',
+      headline: 'Landmark Discovered',
+      summary: rewardSummary
+        ? `${ch.name} deciphered ${node.title} — ${rewardSummary}.`
+        : `${ch.name} uncovered hidden secrets at ${node.title}.`,
+      actorName: ch.name,
+      stat: statKey,
+      dc,
+      rollTotal: roll.total,
+      rollDie: roll.rolls?.[0],
+      rollFormula: roll.formula,
+      rollBreakdown: roll.breakdown,
+      rewards,
+    };
     logPlayerHistory(
       ctx.state,
       ch.id,
@@ -992,6 +1007,19 @@ function handleInspectLandmark(
     });
   } else {
     exp.threat = Math.min(100, Number(exp.threat || 0) + 5);
+    node.resolution = {
+      outcome: 'failure',
+      headline: 'Inspection Failed',
+      summary: `${ch.name} failed to decipher ${node.title} (${roll.total} vs DC ${dc}; +5 Threat).`,
+      actorName: ch.name,
+      stat: statKey,
+      dc,
+      rollTotal: roll.total,
+      rollDie: roll.rolls?.[0],
+      rollFormula: roll.formula,
+      rollBreakdown: roll.breakdown,
+      rewards: ['+5 Threat'],
+    };
     pushTravelLog(exp, `${ch.name} failed to decipher ${node.title} (${roll.total} vs DC ${dc}; +5 Threat).`, 'warning');
     pushSystemToast(ctx, {
       title: 'LANDMARK CHECK FAILED',
@@ -1034,6 +1062,18 @@ function handleResolveHazard(
   let damageTaken = 0;
 
   if (passed) {
+    node.resolution = {
+      outcome: 'success',
+      headline: 'Hazard Cleared',
+      summary: `${ch.name} navigated ${node.title} cleanly (${roll.total} vs DC ${dc}).`,
+      actorName: ch.name,
+      stat: statKey,
+      dc,
+      rollTotal: roll.total,
+      rollDie: roll.rolls?.[0],
+      rollFormula: roll.formula,
+      rollBreakdown: roll.breakdown,
+    };
     pushTravelLog(exp, `${ch.name} navigated ${node.title} cleanly (${roll.total} vs DC ${dc}).`, 'info');
     pushSystemToast(ctx, {
       title: `HAZARD CLEARED: ${node.title.toUpperCase()}`,
@@ -1053,6 +1093,19 @@ function handleResolveHazard(
     const rawDmg = Math.max(2, floor * 2);
     damageTaken = applyIncomingDamageToCharacter(ctx, ch, rawDmg, { damageType: 'Physical' }).dmgTaken;
     exp.threat = Math.min(100, Number(exp.threat || 0) + 8);
+    node.resolution = {
+      outcome: 'failure',
+      headline: 'Hazard Triggered',
+      summary: `${ch.name} stumbled at ${node.title} (${roll.total} vs DC ${dc}), taking ${damageTaken} dmg (+8 Threat).`,
+      actorName: ch.name,
+      stat: statKey,
+      dc,
+      rollTotal: roll.total,
+      rollDie: roll.rolls?.[0],
+      rollFormula: roll.formula,
+      rollBreakdown: roll.breakdown,
+      rewards: [`-${damageTaken} HP`, '+8 Threat'],
+    };
     logPlayerHistory(
       ctx.state,
       ch.id,
@@ -1138,6 +1191,12 @@ function handleCampRest(
 
   node.resolved = true;
   exp.threat = Math.max(0, Number(exp.threat || 0) - 15);
+  node.resolution = {
+    outcome: 'success',
+    headline: 'Camp Rest Complete',
+    summary: `Adventurers rested at ${node.title}, restoring 50% HP & MP, clearing debuffs, and lowering Threat to ${exp.threat}%.`,
+    rewards: ['+50% HP/MP', 'Debuffs Cleared', '-15 Threat'],
+  };
   pushTravelLog(
     exp,
     `Adventurers rested at ${node.title} (+50% HP/MP, debuffs cleared, Threat lowered to ${exp.threat}%).`,
@@ -1194,6 +1253,16 @@ function handleOpenNodeChest(
 
   node.resolved = true;
   const chestLootSummary = payoutExplorationNodeChest(ctx, beat, node, recipients);
+  node.resolution = {
+    outcome: 'success',
+    headline: 'Trail Cache Opened',
+    summary: `${chestLootSummary.openerName} opened ${chestLootSummary.chestName}.`,
+    actorName: chestLootSummary.openerName,
+    rewards: [
+      `+${chestLootSummary.goldGained}G`,
+      ...chestLootSummary.items.map((i) => i.name),
+    ],
+  };
   pushTravelLog(
     exp,
     `${chestLootSummary.openerName} opened ${chestLootSummary.chestName} (+${chestLootSummary.goldGained}G${chestLootSummary.items.length ? `, ${chestLootSummary.items.map((i) => i.name).join(', ')}` : ''}).`,

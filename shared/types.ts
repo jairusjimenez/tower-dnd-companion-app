@@ -875,6 +875,20 @@ export type ExplorationNodeKind =
   | 'crossroads'
   | 'unknown';
 
+export interface ExplorationNodeResolution {
+  outcome: 'success' | 'failure' | 'info';
+  headline: string;
+  summary: string;
+  actorName?: string;
+  stat?: string;
+  dc?: number;
+  rollTotal?: number;
+  rollDie?: number;
+  rollFormula?: string;
+  rollBreakdown?: string;
+  rewards?: string[];
+}
+
 export interface ExplorationNode {
   id: string;
   x: number;
@@ -886,6 +900,7 @@ export interface ExplorationNode {
   visited: boolean;
   revealed: boolean;
   resolved: boolean;
+  resolution?: ExplorationNodeResolution | null;
   landmarkType?: 'shrine' | 'ruins' | 'waystone' | 'overlook' | 'merchant' | 'altar';
   checkStat?: 'STR' | 'AGI' | 'VIT' | 'INT' | 'PER' | 'LUCK';
   checkDc?: number;

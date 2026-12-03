@@ -4388,6 +4388,12 @@ async function runTests(): Promise<void> {
     });
     assert.strictEqual(inspectRes.status, 200, 'inspect_landmark must succeed on landmark node');
     assert.strictEqual(inspectRes.data.node.resolved, true, 'inspect_landmark must mark node resolved');
+    assert.ok(inspectRes.data.node.resolution, 'inspect_landmark must persist node.resolution summary');
+    assert.ok(inspectRes.data.node.resolution.headline, 'node.resolution must include headline');
+    assert.ok(inspectRes.data.node.resolution.summary, 'node.resolution must include summary');
+    assert.strictEqual(inspectRes.data.node.resolution.stat, inspectRes.data.stat);
+    assert.strictEqual(inspectRes.data.node.resolution.dc, inspectRes.data.dc);
+    assert.strictEqual(inspectRes.data.node.resolution.rollTotal, inspectRes.data.roll.total);
 
     const inspectTwiceRes = await heroPlayer.action('exploration_action', {
       subAction: 'inspect_landmark',

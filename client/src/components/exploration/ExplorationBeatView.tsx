@@ -4,9 +4,11 @@ import {
   type ExplorationNode,
   type ExplorationPace,
   type ExplorationRole,
+  type RollLogEntry,
   type StoryBeat,
 } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
+import { DiceTrayStage } from '../common/DiceTrayStage';
 import { TokenIconSvg } from '../common/TokenIconSvg';
 import { ExplorationMapSvg } from './ExplorationMapSvg';
 import { ExplorationSkirmishPanel } from './ExplorationSkirmishPanel';
@@ -84,6 +86,15 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
     text: string;
     subtext?: string;
   } | null>(null);
+  const [activeCheckRoll, setActiveCheckRoll] = useState<{
+    nodeId: string;
+    roll: RollLogEntry;
+    dc: number;
+    stat: string;
+    passed: boolean;
+    revealing: boolean;
+  } | null>(null);
+  const rollRevealTimerRef = useRef<number | null>(null);
 
   const exp = beat.exploration || null;
   const isLive = state?.session?.status === 'active';
@@ -211,7 +222,16 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
   }, [exp, isMobileViewport]);
 
   useEffect(() => {
+    return () => {
+      if (rollRevealTimerRef.current !== null) {
+        window.clearTimeout(rollRevealTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!exp?.currentNodeId) return;
+    setActiveCheckRoll((curr) => (curr && curr.nodeId !== exp.currentNodeId ? null : curr));
     if (prevNodeIdRef.current === null) {
       prevNodeIdRef.current = exp.currentNodeId;
       return;
@@ -296,6 +316,65 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
       });
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleNodeCheckAction = async (subAction: 'inspect_landmark' | 'resolve_hazard') => {
+    if (!currentNode || busy) return;
+    const nodeId = currentNode.id;
+    const res = await runExplorationSubAction(subAction, {
+      ...(actingCharacterId ? { characterId: actingCharacterId } : {}),
+    });
+    const rawRoll = res?.roll as
+      | {
+          formula?: string;
+          rolls?: number[];
+          total?: number;
+          modifier?: number;
+          breakdown?: string;
+          isCrit?: boolean;
+          isFumble?: boolean;
+        }
+      | undefined;
+    if (res?.ok && rawRoll) {
+      const stat = String(res.stat || currentNode.checkStat || (subAction === 'inspect_landmark' ? 'PER' : 'AGI'));
+      const dc = Number(res.dc || currentNode.checkDc || 11 + beat.floor);
+      const passed = Boolean(res.passed);
+      const actor =
+        partyAdventurers.find((c) => c.id === actingCharacterId)?.name ||
+        me?.name ||
+        'Adventurer';
+      const rollEntry: RollLogEntry = {
+        id: `exp-roll-${Date.now()}`,
+        rollerName: actor,
+        rollerRole: isDm ? 'dm' : 'player',
+        label: `${stat} Check vs DC ${dc}`,
+        formula: rawRoll.formula || '1d20',
+        rolls: Array.isArray(rawRoll.rolls) ? rawRoll.rolls : [Number(rawRoll.total || 0)],
+        dropped: [],
+        modifier: Number(rawRoll.modifier || 0),
+        total: Number(rawRoll.total || 0),
+        breakdown: rawRoll.breakdown || `${rawRoll.total ?? 0}`,
+        timestamp: new Date().toISOString(),
+        dc,
+        passed,
+        mode: 'normal',
+        isCrit: Boolean(rawRoll.isCrit),
+        isFumble: Boolean(rawRoll.isFumble),
+        isSecret: false,
+      };
+      if (rollRevealTimerRef.current !== null) {
+        window.clearTimeout(rollRevealTimerRef.current);
+      }
+      setActiveCheckRoll({ nodeId, roll: rollEntry, dc, stat, passed, revealing: true });
+      if (isMobileViewport) {
+        setMobileSheet('node');
+      }
+      rollRevealTimerRef.current = window.setTimeout(() => {
+        setActiveCheckRoll((curr) =>
+          curr && curr.nodeId === nodeId ? { ...curr, revealing: false } : curr,
+        );
+      }, 520);
     }
   };
 
@@ -423,11 +502,37 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
   const activeRoleOpt = ROLE_OPTIONS.find((r) => r.id === myRole);
   const currentKindBadge =
     NODE_KIND_BADGES[currentNode?.kind || 'unknown'] || NODE_KIND_BADGES.unknown;
+  const resolvedNodeSummary = useMemo(() => {
+    if (!currentNode) return null;
+    if (currentNode.resolution) return currentNode.resolution;
+    if (
+      currentNode.resolved &&
+      currentNode.kind !== 'origin' &&
+      currentNode.kind !== 'crossroads'
+    ) {
+      const logMatch = (exp.travelLog || []).find(
+        (entry) =>
+          entry.text.includes(currentNode.title) &&
+          !entry.text.includes('marched to') &&
+          !entry.text.includes('voted to advance'),
+      );
+      if (logMatch) {
+        return {
+          outcome: (logMatch.tone === 'warning' ? 'failure' : 'success') as 'success' | 'failure',
+          headline: 'Resolved',
+          summary: logMatch.text,
+        };
+      }
+    }
+    return null;
+  }, [currentNode, exp.travelLog]);
+
   const currentNodeFlavor = activeSkirmish
     ? activeSkirmish.log?.[0] || 'Hostiles block the trail! Choose your skirmish action.'
     : pendingAmbush
       ? pendingAmbush.threatReason
-      : (currentNode?.description && currentNode.description.trim()) ||
+      : resolvedNodeSummary?.summary ||
+        (currentNode?.description && currentNode.description.trim()) ||
         FALLBACK_NODE_FLAVOR[currentNode?.kind || 'unknown'] ||
         FALLBACK_NODE_FLAVOR.unknown;
 
@@ -663,8 +768,67 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
                     </div>
 
                     <p className="exp-node-desc">
-                      {currentNodeFlavor}
+                      {(currentNode.description && currentNode.description.trim()) ||
+                        FALLBACK_NODE_FLAVOR[currentNode.kind] ||
+                        FALLBACK_NODE_FLAVOR.unknown}
                     </p>
+
+                    {activeCheckRoll && activeCheckRoll.nodeId === currentNode.id && (
+                      <div className="exp-check-roll-stage">
+                        <div className="exp-check-roll-head">
+                          <span>🎲 {activeCheckRoll.stat} CHECK</span>
+                          <span className="tag tag-outline">DC {activeCheckRoll.dc}</span>
+                        </div>
+                        <DiceTrayStage id="exp-node-dice-stage" roll={activeCheckRoll.roll} />
+                      </div>
+                    )}
+
+                    {(!activeCheckRoll ||
+                      activeCheckRoll.nodeId !== currentNode.id ||
+                      !activeCheckRoll.revealing) &&
+                      resolvedNodeSummary && (
+                        <div className={`exp-resolution-card is-${resolvedNodeSummary.outcome}`}>
+                          <div className="exp-resolution-head">
+                            <div className="exp-tag-row">
+                              <span
+                                className={`tag ${
+                                  resolvedNodeSummary.outcome === 'failure'
+                                    ? 'tag-crimson'
+                                    : resolvedNodeSummary.outcome === 'info'
+                                      ? 'tag-cyan'
+                                      : 'tag-green'
+                                }`}
+                              >
+                                {resolvedNodeSummary.outcome === 'failure'
+                                  ? '✕ FAILED'
+                                  : resolvedNodeSummary.outcome === 'info'
+                                    ? '✨ RESOLVED'
+                                    : '✓ SUCCESS'}
+                              </span>
+                              <strong>{resolvedNodeSummary.headline}</strong>
+                            </div>
+                            {resolvedNodeSummary.rollTotal !== undefined &&
+                              resolvedNodeSummary.dc !== undefined && (
+                                <span
+                                  className="tag tag-gold"
+                                  title={resolvedNodeSummary.rollBreakdown || ''}
+                                >
+                                  🎲 {resolvedNodeSummary.rollTotal} vs DC {resolvedNodeSummary.dc}
+                                </span>
+                              )}
+                          </div>
+                          <p className="exp-resolution-summary">{resolvedNodeSummary.summary}</p>
+                          {resolvedNodeSummary.rewards && resolvedNodeSummary.rewards.length > 0 && (
+                            <div className="exp-resolution-rewards">
+                              {resolvedNodeSummary.rewards.map((rw, idx) => (
+                                <span key={`${rw}-${idx}`} className="tag tag-outline">
+                                  {rw}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                     {isDm && currentNode.dmNote && (
                       <div className="story-secret exp-dm-node-note">
@@ -681,11 +845,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
                             id="btn-exp-inspect-landmark"
                             className="btn btn-purple"
                             disabled={busy}
-                            onClick={() =>
-                              void runExplorationSubAction('inspect_landmark', {
-                                ...(actingCharacterId ? { characterId: actingCharacterId } : {}),
-                              })
-                            }
+                            onClick={() => void handleNodeCheckAction('inspect_landmark')}
                           >
                             🔍 Inspect Landmark ({currentNode.checkStat || 'PER'} DC {currentNode.checkDc || 11 + beat.floor})
                           </button>
@@ -697,11 +857,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
                             id="btn-exp-resolve-hazard"
                             className="btn btn-gold"
                             disabled={busy}
-                            onClick={() =>
-                              void runExplorationSubAction('resolve_hazard', {
-                                ...(actingCharacterId ? { characterId: actingCharacterId } : {}),
-                              })
-                            }
+                            onClick={() => void handleNodeCheckAction('resolve_hazard')}
                           >
                             ⚡ Navigate Hazard ({currentNode.checkStat || 'AGI'} DC {currentNode.checkDc || 11 + beat.floor})
                           </button>
@@ -986,7 +1142,31 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
           </button>
         );
       }
-      if (currentNode.kind === 'landmark' || currentNode.kind === 'hazard' || currentNode.kind === 'crossroads') {
+      if (currentNode.kind === 'landmark') {
+        return (
+          <button
+            type="button"
+            className="btn btn-sm btn-purple"
+            disabled={busy}
+            onClick={() => void handleNodeCheckAction('inspect_landmark')}
+          >
+            🔍 Inspect
+          </button>
+        );
+      }
+      if (currentNode.kind === 'hazard') {
+        return (
+          <button
+            type="button"
+            className="btn btn-sm btn-gold"
+            disabled={busy}
+            onClick={() => void handleNodeCheckAction('resolve_hazard')}
+          >
+            ⚡ Cross
+          </button>
+        );
+      }
+      if (currentNode.kind === 'crossroads') {
         return (
           <button
             type="button"
