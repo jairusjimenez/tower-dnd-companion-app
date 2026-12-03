@@ -843,7 +843,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
         return (
           <button
             type="button"
-            className="btn btn-sm btn-green"
+            className="btn btn-sm exp-btn-green"
             disabled={busy}
             onClick={() =>
               void runExplorationSubAction('camp_rest', {
@@ -862,7 +862,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
             className="btn btn-sm btn-gold"
             disabled={busy}
             onClick={() =>
-              void runExplorationSubAction('claim_chest', {
+              void runExplorationSubAction('open_node_chest', {
                 ...(actingCharacterId ? { characterId: actingCharacterId } : {}),
               })
             }
@@ -885,16 +885,19 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
       return null;
     })();
 
+    const singleAdj = adjacentNodes.length === 1 ? adjacentNodes[0] : null;
+    const alreadyVoted = Boolean(singleAdj && !isDm && myVoteNodeId === singleAdj.id);
+
     const moveBtn =
       !hasLockout && !isResolvedJourney && adjacentNodes.length > 0 ? (
-        adjacentNodes.length === 1 ? (
+        singleAdj ? (
           <button
             type="button"
-            className="btn btn-sm btn-cyan"
+            className={`btn btn-sm ${alreadyVoted ? 'btn-gold' : 'btn-cyan'}`}
             disabled={busy}
-            onClick={() => handleSelectNode(adjacentNodes[0].id)}
+            onClick={() => handleSelectNode(singleAdj.id)}
           >
-            {isDm ? '→ Advance' : '→ Vote Move'}
+            {isDm ? '→ Advance' : alreadyVoted ? '✓ Voted' : '→ Vote Move'}
           </button>
         ) : (
           <button
@@ -1022,6 +1025,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
         <nav className="exp-mobile-dock" aria-label="Exploration Controls">
           <button
             type="button"
+            aria-pressed={mobileSheet === 'pace'}
             className={`exp-mobile-dock-btn${mobileSheet === 'pace' ? ' is-active' : ''}`}
             onClick={() => setMobileSheet((prev) => (prev === 'pace' ? 'none' : 'pace'))}
           >
@@ -1030,6 +1034,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
           </button>
           <button
             type="button"
+            aria-pressed={mobileSheet === 'role'}
             className={`exp-mobile-dock-btn${mobileSheet === 'role' ? ' is-active' : ''}`}
             onClick={() => setMobileSheet((prev) => (prev === 'role' ? 'none' : 'role'))}
           >
@@ -1038,6 +1043,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
           </button>
           <button
             type="button"
+            aria-pressed={mobileSheet === 'node'}
             className={`exp-mobile-dock-btn${mobileSheet === 'node' ? ' is-active' : ''}${activeSkirmish || pendingAmbush ? ' is-alert' : ''}`}
             onClick={() => setMobileSheet((prev) => (prev === 'node' ? 'none' : 'node'))}
           >
@@ -1050,6 +1056,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
           </button>
           <button
             type="button"
+            aria-pressed={mobileSheet === 'story'}
             className={`exp-mobile-dock-btn${mobileSheet === 'story' ? ' is-active' : ''}`}
             onClick={() => setMobileSheet((prev) => (prev === 'story' ? 'none' : 'story'))}
           >

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ExplorationBeatState, ExplorationNode, ExplorationNodeKind } from '@shared/index';
 
 export interface ExplorationPartyMemberChip {
@@ -330,6 +330,57 @@ export function ExplorationMapSvg({
 
   const totalVoters = Math.max(1, partyCount);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const dragStateRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    startX: number;
+    startScrollLeft: number;
+    dragged: boolean;
+  }>({ active: false, pointerId: -1, startX: 0, startScrollLeft: 0, dragged: false });
+  const suppressClickUntilRef = useRef(0);
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch' || e.button !== 0) return;
+    const el = canvasWrapRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+    dragStateRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startScrollLeft: el.scrollLeft,
+      dragged: false,
+    };
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    const el = canvasWrapRef.current;
+    if (!drag.active || !el) return;
+    const dx = e.clientX - drag.startX;
+    if (!drag.dragged && Math.abs(dx) > 5) {
+      drag.dragged = true;
+      setIsDragging(true);
+      el.setPointerCapture?.(e.pointerId);
+    }
+    if (drag.dragged) {
+      el.scrollLeft = drag.startScrollLeft - dx;
+    }
+  };
+
+  const finishCanvasDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag.active) return;
+    const el = canvasWrapRef.current;
+    if (drag.dragged) {
+      suppressClickUntilRef.current = Date.now() + 150;
+      if (el?.hasPointerCapture?.(drag.pointerId)) {
+        el.releasePointerCapture(drag.pointerId);
+      }
+    }
+    dragStateRef.current = { active: false, pointerId: -1, startX: 0, startScrollLeft: 0, dragged: false };
+    setIsDragging(false);
+  };
 
   useEffect(() => {
     const el = canvasWrapRef.current;
@@ -355,6 +406,9 @@ export function ExplorationMapSvg({
             {exploration.originLabel} &rarr; {exploration.destinationLabel}
           </strong>
         </div>
+        <span className="exp-map-swipe-hint" aria-hidden="true">
+          &harr; Swipe trail
+        </span>
         {isDm && onToggleSecrets && (
           <button
             type="button"
@@ -368,7 +422,15 @@ export function ExplorationMapSvg({
         )}
       </div>
 
-      <div ref={canvasWrapRef} className="exp-map-canvas-wrap">
+      <div
+        ref={canvasWrapRef}
+        className={`exp-map-canvas-wrap${isDragging ? ' is-dragging' : ''}`}
+        onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleCanvasPointerMove}
+        onPointerUp={finishCanvasDrag}
+        onPointerCancel={finishCanvasDrag}
+        onPointerLeave={finishCanvasDrag}
+      >
         <svg
           className="exp-map-svg"
           viewBox="0 0 800 440"
@@ -639,7 +701,7 @@ export function ExplorationMapSvg({
                     tabIndex={canSelect ? 0 : -1}
                     aria-label={`${isVisible ? node.title : 'Unexplored Waypoint'}${isCurrent ? ' (Current Party Location)' : ''}${voteCount > 0 ? ` (${voteCount}/${totalVoters} votes)` : ''}`}
                     onClick={() => {
-                      if (busy) return;
+                      if (busy || Date.now() < suppressClickUntilRef.current) return;
                       onSelectNode(node.id);
                     }}
                     onKeyDown={(e) => {

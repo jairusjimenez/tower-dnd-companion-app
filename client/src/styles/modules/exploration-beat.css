@@ -1015,26 +1015,30 @@
   .exp-mobile-topbar,
   .exp-mobile-action-bar,
   .exp-mobile-dock,
-  .exp-mobile-sheet-backdrop {
+  .exp-mobile-sheet-backdrop,
+  .exp-map-swipe-hint {
     display: none !important;
   }
 }
 
 @media (max-width: 768px) {
-  .exp-shell.exp-mobile-shell {
+  #beat-detail-view.exp-mobile-shell {
     display: flex;
     flex-direction: column;
     height: 100dvh;
+    min-height: 100dvh;
     max-height: 100dvh;
+    padding-bottom: 0;
     overflow: hidden;
     background: radial-gradient(circle at 50% 28%, rgba(16, 40, 56, 0.36), #060b14);
   }
 
-  .exp-mobile-topbar {
+  #beat-detail-view.exp-mobile-shell .exp-mobile-topbar {
     flex: 0 0 auto;
     position: relative;
     z-index: 20;
-    padding: 6px 10px 8px;
+    padding: 6px 10px 9px;
+    gap: 0;
     background: rgba(9, 14, 24, 0.96);
     border-bottom: 1px solid rgba(56, 189, 248, 0.16);
     display: flex;
@@ -1049,9 +1053,15 @@
     min-height: 34px;
   }
 
-  .exp-mobile-back-btn {
+  #beat-detail-view.exp-mobile-shell .exp-mobile-back-btn {
+    min-height: 32px;
+    height: 32px;
+    width: 34px;
     min-width: 34px;
-    padding: 4px 10px;
+    padding: 0;
+    font-size: 1rem;
+    line-height: 1;
+    border-radius: 8px;
     flex-shrink: 0;
   }
 
@@ -1083,7 +1093,11 @@
   .exp-mobile-threat-pill {
     border: 1px solid rgba(148, 163, 184, 0.25);
     border-radius: 999px;
-    padding: 3px 8px;
+    height: 32px;
+    padding: 0 9px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     font-size: 0.72rem;
     font-weight: 800;
     background: rgba(15, 23, 42, 0.9);
@@ -1108,15 +1122,16 @@
   }
 
   .exp-mobile-weather-btn {
-    width: 30px;
-    height: 28px;
+    width: 32px;
+    height: 32px;
+    padding: 0;
     border-radius: 8px;
     border: 1px solid rgba(148, 163, 184, 0.24);
     background: rgba(15, 23, 42, 0.9);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 0.85rem;
+    font-size: 0.9rem;
     cursor: pointer;
   }
 
@@ -1175,6 +1190,12 @@
 
   .exp-mobile-map-stage .exp-map-head {
     flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+
+  .exp-mobile-map-stage .exp-map-route {
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
   .exp-mobile-map-stage .exp-map-route-kicker {
@@ -1183,6 +1204,21 @@
 
   .exp-mobile-map-stage .exp-map-route-label {
     font-size: 0.8rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .exp-map-swipe-hint {
+    flex-shrink: 0;
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: #94a3b8;
+    background: rgba(15, 23, 42, 0.8);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 999px;
+    padding: 2px 7px;
+    white-space: nowrap;
   }
 
   .exp-mobile-map-stage .exp-map-canvas-wrap {
@@ -1191,15 +1227,34 @@
     overflow-x: auto;
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
+    cursor: grab;
     display: flex;
     align-items: center;
   }
 
+  .exp-mobile-map-stage .exp-map-canvas-wrap::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  .exp-mobile-map-stage .exp-map-canvas-wrap.is-dragging {
+    cursor: grabbing;
+    user-select: none;
+  }
+
   .exp-mobile-map-stage .exp-map-svg {
-    min-width: 640px;
-    width: 640px;
+    flex: 0 0 auto;
     height: 100%;
+    width: auto;
+    min-width: 680px;
     max-height: 100%;
+    aspect-ratio: 800 / 440;
+    touch-action: pan-x;
   }
 
   .exp-mobile-map-stage .exp-map-legend {
@@ -1214,9 +1269,9 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 7px 10px;
-    background: rgba(12, 18, 30, 0.96);
-    border-top: 1px solid rgba(148, 163, 184, 0.16);
+    padding: 8px 10px;
+    background: rgba(12, 18, 30, 0.98);
+    border-top: 1px solid rgba(148, 163, 184, 0.18);
   }
 
   .exp-mobile-node-summary {
@@ -1229,7 +1284,7 @@
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 2px;
+    gap: 3px;
     color: inherit;
     cursor: pointer;
   }
@@ -1250,14 +1305,24 @@
     flex-shrink: 0;
   }
 
+  #beat-detail-view.exp-mobile-shell .exp-mobile-action-btns .btn {
+    min-height: 36px;
+    height: 36px;
+    padding: 0 12px;
+    font-size: 0.8rem;
+    line-height: 1;
+    border-radius: 9px;
+    white-space: nowrap;
+  }
+
   .exp-mobile-dock {
     flex: 0 0 auto;
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 5px;
-    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    gap: 6px;
+    padding: 7px 8px calc(8px + env(safe-area-inset-bottom, 0px));
     background: rgba(6, 10, 18, 0.98);
-    border-top: 1px solid rgba(56, 189, 248, 0.16);
+    border-top: 1px solid rgba(56, 189, 248, 0.18);
   }
 
   .exp-mobile-dock-btn {
@@ -1265,16 +1330,17 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2px;
-    min-height: 44px;
-    padding: 4px;
+    gap: 3px;
+    min-height: 48px;
+    padding: 5px 4px;
     border-radius: 10px;
-    border: 1px solid transparent;
-    background: rgba(15, 23, 42, 0.65);
-    color: #94a3b8;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    background: rgba(15, 23, 42, 0.9);
+    color: #cbd5e1;
     font-size: 0.72rem;
     font-weight: 700;
     cursor: pointer;
+    min-width: 0;
   }
 
   .exp-mobile-dock-icon {
@@ -1282,16 +1348,25 @@
     line-height: 1;
   }
 
+  .exp-mobile-dock-label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.15;
+  }
+
   .exp-mobile-dock-btn.is-active {
-    background: rgba(56, 189, 248, 0.16);
-    border-color: rgba(56, 189, 248, 0.45);
+    background: rgba(56, 189, 248, 0.18);
+    border-color: rgba(56, 189, 248, 0.55);
     color: #e0f2fe;
+    box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.18);
   }
 
   .exp-mobile-dock-btn.is-alert {
     border-color: rgba(248, 113, 113, 0.55);
     color: #fecaca;
-    background: rgba(127, 29, 29, 0.35);
+    background: rgba(127, 29, 29, 0.42);
   }
 
   .exp-mobile-sheet-backdrop {
@@ -1336,6 +1411,13 @@
     font-size: 0.95rem;
     color: #f8fafc;
     flex-shrink: 0;
+  }
+
+  #beat-detail-view.exp-mobile-shell .exp-mobile-sheet-head .btn {
+    min-height: 30px;
+    height: 30px;
+    padding: 0 10px;
+    font-size: 0.78rem;
   }
 
   .exp-mobile-sheet-body {
