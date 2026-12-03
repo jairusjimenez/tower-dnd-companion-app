@@ -968,9 +968,7 @@ function handleInspectLandmark(
     node.resolution = {
       outcome: 'success',
       headline: 'Landmark Discovered',
-      summary: rewardSummary
-        ? `${ch.name} deciphered ${node.title} — ${rewardSummary}.`
-        : `${ch.name} uncovered hidden secrets at ${node.title}.`,
+      summary: `${ch.name} deciphered ${node.title}.`,
       actorName: ch.name,
       stat: statKey,
       dc,
@@ -978,7 +976,7 @@ function handleInspectLandmark(
       rollDie: roll.rolls?.[0],
       rollFormula: roll.formula,
       rollBreakdown: roll.breakdown,
-      rewards,
+      rewards: rewards.map((r) => (/^\d+G$/.test(r) ? `+${r}` : r)),
     };
     logPlayerHistory(
       ctx.state,
@@ -1010,7 +1008,7 @@ function handleInspectLandmark(
     node.resolution = {
       outcome: 'failure',
       headline: 'Inspection Failed',
-      summary: `${ch.name} failed to decipher ${node.title} (${roll.total} vs DC ${dc}; +5 Threat).`,
+      summary: `${ch.name} failed to decipher ${node.title}.`,
       actorName: ch.name,
       stat: statKey,
       dc,
@@ -1096,7 +1094,7 @@ function handleResolveHazard(
     node.resolution = {
       outcome: 'failure',
       headline: 'Hazard Triggered',
-      summary: `${ch.name} stumbled at ${node.title} (${roll.total} vs DC ${dc}), taking ${damageTaken} dmg (+8 Threat).`,
+      summary: `${ch.name} stumbled crossing ${node.title}.`,
       actorName: ch.name,
       stat: statKey,
       dc,
@@ -1194,7 +1192,7 @@ function handleCampRest(
   node.resolution = {
     outcome: 'success',
     headline: 'Camp Rest Complete',
-    summary: `Adventurers rested at ${node.title}, restoring 50% HP & MP, clearing debuffs, and lowering Threat to ${exp.threat}%.`,
+    summary: `Adventurers rested at ${node.title} (Threat now ${exp.threat}%).`,
     rewards: ['+50% HP/MP', 'Debuffs Cleared', '-15 Threat'],
   };
   pushTravelLog(

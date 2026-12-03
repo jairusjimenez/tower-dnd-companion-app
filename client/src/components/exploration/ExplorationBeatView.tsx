@@ -60,6 +60,38 @@ const FALLBACK_NODE_FLAVOR: Record<string, string> = {
   unknown: 'Survey your surroundings and choose the next trail ahead.',
 };
 
+function formatResolutionReward(raw: string): { icon: string; label: string; tagClass: string } {
+  const text = String(raw || '').trim();
+  if (/^\+?\d+\s*G$/i.test(text)) {
+    return { icon: '🪙', label: text.startsWith('+') ? text : `+${text}`, tagClass: 'tag-gold' };
+  }
+  if (/XP/i.test(text)) {
+    return { icon: '✨', label: text, tagClass: 'tag-purple' };
+  }
+  if (/Favor/i.test(text)) {
+    return { icon: '🌟', label: text, tagClass: 'tag-gold' };
+  }
+  if (/-\d+\s*Threat/i.test(text)) {
+    return { icon: '🛡️', label: text, tagClass: 'tag-green' };
+  }
+  if (/\+?\d+\s*Threat/i.test(text)) {
+    return { icon: '⚠️', label: text, tagClass: 'tag-crimson' };
+  }
+  if (/-\d+\s*HP/i.test(text)) {
+    return { icon: '🩸', label: text, tagClass: 'tag-crimson' };
+  }
+  if (/HP|MP/i.test(text)) {
+    return { icon: '💚', label: text, tagClass: 'tag-green' };
+  }
+  if (/Debuffs/i.test(text)) {
+    return { icon: '🌿', label: text, tagClass: 'tag-cyan' };
+  }
+  if (/Revealed/i.test(text)) {
+    return { icon: '👁️', label: text, tagClass: 'tag-cyan' };
+  }
+  return { icon: '🎒', label: text, tagClass: 'tag-cyan' };
+}
+
 export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatViewProps) {
   const {
     session,
@@ -817,14 +849,25 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
                                 </span>
                               )}
                           </div>
-                          <p className="exp-resolution-summary">{resolvedNodeSummary.summary}</p>
+                          <p className="exp-resolution-summary">
+                            {resolvedNodeSummary.rewards && resolvedNodeSummary.rewards.length > 0
+                              ? resolvedNodeSummary.summary.replace(/\s+—\s+.*$/, '.')
+                              : resolvedNodeSummary.summary}
+                          </p>
                           {resolvedNodeSummary.rewards && resolvedNodeSummary.rewards.length > 0 && (
                             <div className="exp-resolution-rewards">
-                              {resolvedNodeSummary.rewards.map((rw, idx) => (
-                                <span key={`${rw}-${idx}`} className="tag tag-outline">
-                                  {rw}
-                                </span>
-                              ))}
+                              {resolvedNodeSummary.rewards.map((rw, idx) => {
+                                const chip = formatResolutionReward(rw);
+                                return (
+                                  <span
+                                    key={`${rw}-${idx}`}
+                                    className={`tag ${chip.tagClass} exp-reward-pill`}
+                                  >
+                                    <span aria-hidden="true">{chip.icon}</span>
+                                    <span>{chip.label}</span>
+                                  </span>
+                                );
+                              })}
                             </div>
                           )}
                         </div>
