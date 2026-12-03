@@ -1163,6 +1163,7 @@
   }
 
   .exp-mobile-map-stage {
+    position: relative;
     flex: 1 1 auto;
     min-height: 0;
     padding: 6px !important;
@@ -1170,6 +1171,74 @@
     flex-direction: column;
     gap: 6px;
     overflow: hidden;
+  }
+
+  .exp-mobile-arrival-banner {
+    position: absolute;
+    top: 14px;
+    left: 14px;
+    right: 14px;
+    z-index: 25;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(7, 13, 25, 0.94);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(8px);
+    animation: expFlavorIn 0.24s ease-out;
+  }
+
+  .exp-mobile-arrival-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    padding: 0;
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    cursor: pointer;
+    color: inherit;
+  }
+
+  .exp-mobile-arrival-kicker {
+    font-size: 0.68rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    color: #38bdf8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .exp-mobile-arrival-text {
+    font-size: 0.77rem;
+    line-height: 1.35;
+    color: #e2e8f0;
+    font-style: italic;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .exp-mobile-arrival-close {
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    border-radius: 6px;
+    background: rgba(15, 23, 42, 0.85);
+    color: #94a3b8;
+    font-size: 0.72rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
   }
 
   .exp-mobile-paused-banner {
@@ -1266,12 +1335,50 @@
   .exp-mobile-action-bar {
     flex: 0 0 auto;
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    flex-direction: column;
+    gap: 5px;
     padding: 8px 10px;
     background: rgba(12, 18, 30, 0.98);
     border-top: 1px solid rgba(148, 163, 184, 0.18);
+  }
+
+  .exp-mobile-action-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .exp-mobile-node-flavor {
+    width: 100%;
+    border: none;
+    text-align: left;
+    padding: 4px 8px;
+    border-radius: 7px;
+    background: rgba(15, 23, 42, 0.72);
+    border-left: 2px solid rgba(56, 189, 248, 0.55);
+    color: #cbd5e1;
+    font-size: 0.76rem;
+    line-height: 1.35;
+    font-style: italic;
+    cursor: pointer;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    animation: expFlavorIn 0.24s ease-out;
+  }
+
+  @keyframes expFlavorIn {
+    from {
+      opacity: 0;
+      transform: translateY(3px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
   }
 
   .exp-mobile-node-summary {

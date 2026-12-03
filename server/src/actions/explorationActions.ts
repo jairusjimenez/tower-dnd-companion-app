@@ -768,8 +768,23 @@ function executeNodeTravel(
         category: 'warning',
       });
     }
-  } else if (targetNode.kind === 'crossroads') {
-    targetNode.resolved = true;
+  } else {
+    if (targetNode.kind === 'crossroads') {
+      targetNode.resolved = true;
+    }
+    const arrivalDesc =
+      (targetNode.description && targetNode.description.trim()) ||
+      `Adventurers arrived at ${targetNode.title}.`;
+    pushSystemToast(ctx, {
+      title: targetNode.title.toUpperCase(),
+      message: arrivalDesc,
+      category:
+        targetNode.kind === 'destination' || targetNode.kind === 'chest'
+          ? 'loot'
+          : targetNode.kind === 'hazard'
+            ? 'warning'
+            : 'info',
+    });
   }
 
   commitState(ctx);

@@ -45,6 +45,19 @@ const NODE_KIND_BADGES: Record<string, { label: string; tagClass: string }> = {
   unknown: { label: 'UNEXPLORED', tagClass: 'tag-outline' },
 };
 
+const FALLBACK_NODE_FLAVOR: Record<string, string> = {
+  origin: 'Adventurers gather at the trailhead, checking packs and steel before setting out.',
+  crossroads: 'Worn trail markers split ahead, offering Adventurers a choice of routes through the wilds.',
+  landmark: 'Ancient stonework and faint Tower glyphs beckon for closer inspection.',
+  npc: 'A weary traveler pauses along the path, watching the party approach.',
+  camp: 'A sheltered hollow offers dry ground and embers to catch your breath.',
+  chest: 'Half-buried beneath moss and stone rests a weathered supply cache.',
+  hazard: 'Loose footing and treacherous terrain demand a careful crossing.',
+  ambush: 'Scuffed tracks and sudden silence betray hostiles lying in wait.',
+  destination: 'The trail opens onto the sanctuary gate ahead.',
+  unknown: 'Survey your surroundings and choose the next trail ahead.',
+};
+
 export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatViewProps) {
   const {
     session,
@@ -64,6 +77,13 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
     typeof window !== 'undefined' ? window.innerWidth <= 768 : false,
   );
   const lastAutoSheetKeyRef = useRef<string>('');
+  const prevNodeIdRef = useRef<string | null>(null);
+  const [arrivalBanner, setArrivalBanner] = useState<{
+    nodeId: string;
+    title: string;
+    text: string;
+    subtext?: string;
+  } | null>(null);
 
   const exp = beat.exploration || null;
   const isLive = state?.session?.status === 'active';
@@ -189,6 +209,37 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
       lastAutoSheetKeyRef.current = '';
     }
   }, [exp, isMobileViewport]);
+
+  useEffect(() => {
+    if (!exp?.currentNodeId) return;
+    if (prevNodeIdRef.current === null) {
+      prevNodeIdRef.current = exp.currentNodeId;
+      return;
+    }
+    if (prevNodeIdRef.current === exp.currentNodeId) return;
+    prevNodeIdRef.current = exp.currentNodeId;
+    const arrivedNode = (exp.nodes || []).find((n) => n.id === exp.currentNodeId);
+    if (!arrivedNode) return;
+    const flavorText =
+      (arrivedNode.description && arrivedNode.description.trim()) ||
+      FALLBACK_NODE_FLAVOR[arrivedNode.kind] ||
+      FALLBACK_NODE_FLAVOR.unknown;
+    const latestEntry = (exp.travelLog || []).find(
+      (entry) => !entry.text.toLowerCase().includes('voted to advance'),
+    );
+    setArrivalBanner({
+      nodeId: arrivedNode.id,
+      title: arrivedNode.title,
+      text: flavorText,
+      ...(latestEntry?.text && latestEntry.text.trim() !== flavorText
+        ? { subtext: latestEntry.text }
+        : {}),
+    });
+    const timer = window.setTimeout(() => {
+      setArrivalBanner((curr) => (curr?.nodeId === arrivedNode.id ? null : curr));
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [exp]);
 
   if (!exp) {
     return (
@@ -372,6 +423,13 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
   const activeRoleOpt = ROLE_OPTIONS.find((r) => r.id === myRole);
   const currentKindBadge =
     NODE_KIND_BADGES[currentNode?.kind || 'unknown'] || NODE_KIND_BADGES.unknown;
+  const currentNodeFlavor = activeSkirmish
+    ? activeSkirmish.log?.[0] || 'Hostiles block the trail! Choose your skirmish action.'
+    : pendingAmbush
+      ? pendingAmbush.threatReason
+      : (currentNode?.description && currentNode.description.trim()) ||
+        FALLBACK_NODE_FLAVOR[currentNode?.kind || 'unknown'] ||
+        FALLBACK_NODE_FLAVOR.unknown;
 
   const threatBox = (
     <div className="exp-telemetry-box exp-threat-box">
@@ -605,7 +663,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
                     </div>
 
                     <p className="exp-node-desc">
-                      {currentNode.description || 'Survey your surroundings and choose the next trail ahead.'}
+                      {currentNodeFlavor}
                     </p>
 
                     {isDm && currentNode.dmNote && (
@@ -1067,27 +1125,62 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
               <span>Active Party: {designatedParty.name}</span>
             </div>
           )}
+          {arrivalBanner && !activeSkirmish && !pendingAmbush && (
+            <div className="exp-mobile-arrival-banner" role="status" aria-live="polite">
+              <button
+                type="button"
+                className="exp-mobile-arrival-body"
+                onClick={() => {
+                  setArrivalBanner(null);
+                  setMobileSheet('node');
+                }}
+              >
+                <span className="exp-mobile-arrival-kicker">ARRIVED • {arrivalBanner.title}</span>
+                <span className="exp-mobile-arrival-text">{arrivalBanner.text}</span>
+              </button>
+              <button
+                type="button"
+                className="exp-mobile-arrival-close"
+                aria-label="Dismiss arrival narration"
+                onClick={() => setArrivalBanner(null)}
+              >
+                ✕
+              </button>
+            </div>
+          )}
           {mapNodeElement}
         </main>
 
         <div className="exp-mobile-action-bar">
-          <button
-            type="button"
-            className="exp-mobile-node-summary"
-            onClick={() => setMobileSheet('node')}
-          >
-            <span className={`tag ${activeSkirmish || pendingAmbush ? 'tag-crimson' : currentKindBadge.tagClass}`}>
-              {activeSkirmish ? 'SKIRMISH' : pendingAmbush ? 'AMBUSH' : currentKindBadge.label}
-            </span>
-            <strong className="exp-mobile-node-title">
-              {activeSkirmish
-                ? activeSkirmish.title
-                : pendingAmbush
-                  ? pendingAmbush.title
-                  : currentNode?.title || 'Trailhead'}
-            </strong>
-          </button>
-          <div className="exp-mobile-action-btns">{renderMobileActionButtons()}</div>
+          <div className="exp-mobile-action-top">
+            <button
+              type="button"
+              className="exp-mobile-node-summary"
+              onClick={() => setMobileSheet('node')}
+            >
+              <span className={`tag ${activeSkirmish || pendingAmbush ? 'tag-crimson' : currentKindBadge.tagClass}`}>
+                {activeSkirmish ? 'SKIRMISH' : pendingAmbush ? 'AMBUSH' : currentKindBadge.label}
+              </span>
+              <strong className="exp-mobile-node-title">
+                {activeSkirmish
+                  ? activeSkirmish.title
+                  : pendingAmbush
+                    ? pendingAmbush.title
+                    : currentNode?.title || 'Trailhead'}
+              </strong>
+            </button>
+            <div className="exp-mobile-action-btns">{renderMobileActionButtons()}</div>
+          </div>
+          {currentNodeFlavor && (
+            <button
+              key={exp.currentNodeId}
+              type="button"
+              className="exp-mobile-node-flavor"
+              onClick={() => setMobileSheet('node')}
+            >
+              {currentNodeFlavor}
+            </button>
+          )}
         </div>
 
         <nav className="exp-mobile-dock" aria-label="Exploration Controls">
