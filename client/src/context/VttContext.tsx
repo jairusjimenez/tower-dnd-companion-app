@@ -97,7 +97,7 @@ interface VttContextValue {
   pushLocalToast: (toast: Partial<ToastMessage> & { message: string }) => void;
   latestStatus: { title: string; message: string; category: string; timestamp: string } | null;
   refreshState: () => Promise<void>;
-  enterSession: (newSession: SessionIdentity, opts?: { showOnboarding?: boolean }) => Promise<void>;
+  enterSession: (newSession: SessionIdentity, opts?: { showOnboarding?: boolean; preserveBeat?: boolean }) => Promise<void>;
   updateSessionIdentity: (nextSession: SessionIdentity) => void;
   logout: () => Promise<void>;
   sendAction: <T = Record<string, unknown>>(
@@ -340,11 +340,13 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const enterSession = useCallback(
-    async (newSession: SessionIdentity, opts?: { showOnboarding?: boolean }) => {
+    async (newSession: SessionIdentity, opts?: { showOnboarding?: boolean; preserveBeat?: boolean }) => {
       seenDefeatIdsRef.current.clear();
       seededDefeatsRef.current = false;
       setSession(newSession);
-      setActiveBeatDetailId(null);
+      if (!opts?.preserveBeat) {
+        setActiveBeatDetailId(null);
+      }
       setLastAutoOpenedBeatId(null);
       setActiveBeatMapId(null);
       setShowOnboarding(Boolean(newSession.role === 'player' && opts?.showOnboarding));
@@ -528,7 +530,7 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
       try {
         const me = await apiFetch<{ ok: boolean; session: SessionIdentity }>('/api/auth/me');
         if (active && me.session) {
-          await enterSession(me.session);
+          await enterSession(me.session, { preserveBeat: true });
         }
       } catch {
         // Not signed in

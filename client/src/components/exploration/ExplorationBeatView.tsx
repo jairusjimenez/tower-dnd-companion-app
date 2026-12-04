@@ -783,9 +783,13 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
                   <div>
                     <div className="exp-tag-row">
                       <span className="tag tag-crimson">HIGH-THREAT AMBUSH</span>
-                      <span className="tag tag-gold">
-                        {(pendingAmbush.enemies || []).length} Hostile Group{(pendingAmbush.enemies || []).length === 1 ? '' : 's'}
-                      </span>
+                      {isDm || (pendingAmbush.enemies || []).length > 0 ? (
+                        <span className="tag tag-gold">
+                          {(pendingAmbush.enemies || []).length} Hostile Group{(pendingAmbush.enemies || []).length === 1 ? '' : 's'}
+                        </span>
+                      ) : (
+                        <span className="tag tag-gold">⚠️ Danger Ahead</span>
+                      )}
                     </div>
                     <h3 className="exp-context-title">{pendingAmbush.title}</h3>
                   </div>
