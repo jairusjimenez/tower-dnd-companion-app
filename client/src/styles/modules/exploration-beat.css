@@ -1786,3 +1786,106 @@
   line-height: 1.35;
   color: #94a3b8;
 }
+
+/* ============================================================================
+   P1 Player Vitals Strip, Quick Character Sheet Drawer & DM Node Editor
+   ============================================================================ */
+.exp-player-vitals-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: rgba(10, 17, 30, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+}
+
+.exp-vitals-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.exp-char-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(2, 6, 14, 0.72);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.exp-char-drawer {
+  width: min(460px, 100%);
+  max-height: 86dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.exp-char-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.exp-char-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.exp-char-stat-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 6px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.exp-char-stat-cell strong {
+  font-size: 1.02rem;
+  color: #e0f2fe;
+}
+
+.exp-dm-node-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.exp-dm-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(10, 16, 28, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.exp-dm-edit-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.74rem;
+  color: #94a3b8;
+  font-weight: 700;
+}
+
+.exp-dm-edit-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px;
+  gap: 8px;
+}

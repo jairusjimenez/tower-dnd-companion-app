@@ -1090,6 +1090,16 @@ export function DmStoryTab({
 
   const handleUnifiedCreateBeat = async (ev: React.FormEvent) => {
     ev.preventDefault();
+    if (!title.trim()) {
+      pushLocalToast({
+        title: 'BEAT TITLE REQUIRED',
+        message: 'Enter a Beat Title before creating this beat.',
+        category: 'warning',
+      });
+      const titleInput = document.querySelector<HTMLInputElement>('#dm-add-beat-form input[type="text"]');
+      titleInput?.focus();
+      return;
+    }
     const encounters = beatType === 'combat' ? [...stagedMonsters] : [];
     if (beatType === 'combat' && monName.trim()) {
       encounters.push(...buildMonsterBatch());

@@ -5,6 +5,7 @@ import {
   PASSIVE_SKILL_POOL,
   UNIT_EFFECT_META,
   buildCharacterVarScope,
+  computeActiveEffectModifiers,
   computeEffectiveSpellMpCost,
   computePassiveModifiers,
   computeStatModifier,
@@ -469,6 +470,20 @@ function resolveActorCharacter(
   return { ch };
 }
 
+function getActiveConditionCheckMod(ch: Character): { mod: number; notes: string[] } {
+  const effMods = computeActiveEffectModifiers(ch.activeEffects);
+  let mod = effMods.hitDelta;
+  const notes: string[] = [];
+  if (effMods.hitDelta !== 0) {
+    notes.push(`Conditions ${effMods.hitDelta > 0 ? `+${effMods.hitDelta}` : effMods.hitDelta}`);
+  }
+  if (effMods.stunned) {
+    mod -= 2;
+    notes.push('Stun -2');
+  }
+  return { mod, notes };
+}
+
 function rollExplorationNodeCheck(
   state: GameState,
   beat: StoryBeat,
@@ -483,11 +498,22 @@ function rollExplorationNodeCheck(
   const navBonus = getLivingRoleHolders(state, exp, 'navigator').length > 0 ? 2 : 0;
   const paceBonus = exp.pace === 'cautious' ? 2 : exp.pace === 'forced' ? -2 : 0;
   const weatherBonus = Math.trunc(Number(exp.weather?.checkMod || 0));
+  const condCheck = getActiveConditionCheckMod(ch);
   const dc = Number(node.checkDc || 11 + floor);
-  const roll = rollDiceServer({ count: 1, sides: 20, modifier: statMod + navBonus + paceBonus + weatherBonus });
+  const roll = rollDiceServer({
+    count: 1,
+    sides: 20,
+    modifier: statMod + navBonus + paceBonus + weatherBonus + condCheck.mod,
+  });
+  const tags: string[] = [];
   if (weatherBonus !== 0) {
-    const weatherTag = weatherBonus > 0 ? `+${weatherBonus}` : `${weatherBonus}`;
-    roll.breakdown = `${roll.breakdown} (Weather ${weatherTag})`;
+    tags.push(`Weather ${weatherBonus > 0 ? `+${weatherBonus}` : `${weatherBonus}`}`);
+  }
+  if (condCheck.notes.length > 0) {
+    tags.push(...condCheck.notes);
+  }
+  if (tags.length > 0) {
+    roll.breakdown = `${roll.breakdown} (${tags.join(', ')})`;
   }
   return { floor, statKey, dc, roll, passed: roll.total >= dc };
 }
@@ -2666,7 +2692,22 @@ function handleResolveRoadEvent(
     const navBonus = getLivingRoleHolders(ctx.state, exp, 'navigator').length > 0 ? 2 : 0;
     const paceBonus = exp.pace === 'cautious' ? 2 : exp.pace === 'forced' ? -2 : 0;
     const weatherBonus = Math.trunc(Number(exp.weather?.checkMod || 0));
-    roll = rollDiceServer({ count: 1, sides: 20, modifier: statMod + navBonus + paceBonus + weatherBonus });
+    const condCheck = getActiveConditionCheckMod(ch);
+    roll = rollDiceServer({
+      count: 1,
+      sides: 20,
+      modifier: statMod + navBonus + paceBonus + weatherBonus + condCheck.mod,
+    });
+    const tags: string[] = [];
+    if (weatherBonus !== 0) {
+      tags.push(`Weather ${weatherBonus > 0 ? `+${weatherBonus}` : `${weatherBonus}`}`);
+    }
+    if (condCheck.notes.length > 0) {
+      tags.push(...condCheck.notes);
+    }
+    if (tags.length > 0) {
+      roll.breakdown = `${roll.breakdown} (${tags.join(', ')})`;
+    }
     passed = roll.total >= dc;
   }
 

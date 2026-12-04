@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  computeStatModifier,
+  formatActiveUnitEffect,
   type Character,
   type ExplorationNode,
   type ExplorationPace,
@@ -106,6 +108,12 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
   const [showSecrets, setShowSecrets] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dmActorCharId, setDmActorCharId] = useState('');
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [editingNode, setEditingNode] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDc, setEditDc] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [editDmNote, setEditDmNote] = useState('');
   const [mobileSheet, setMobileSheet] = useState<'none' | 'pace' | 'role' | 'node' | 'story'>('none');
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth <= 768 : false,
@@ -266,6 +274,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
 
   useEffect(() => {
     if (!exp?.currentNodeId) return;
+    setEditingNode(false);
     setActiveCheckRoll((curr) => (curr && curr.nodeId !== exp.currentNodeId ? null : curr));
     if (prevNodeIdRef.current === null) {
       prevNodeIdRef.current = exp.currentNodeId;
@@ -295,6 +304,17 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
     }, 6000);
     return () => window.clearTimeout(timer);
   }, [exp]);
+
+  useEffect(() => {
+    if (isDm || beat.status !== 'resolved' || state?.session?.status !== 'active') return;
+    const newerActive = (state?.storyBeats || [])
+      .slice()
+      .reverse()
+      .find((b) => b.presented && b.status === 'active' && b.id !== beat.id);
+    if (newerActive) {
+      setActiveBeatDetailId(newerActive.id);
+    }
+  }, [beat.id, beat.status, isDm, setActiveBeatDetailId, state?.session?.status, state?.storyBeats]);
 
   if (!exp) {
     return (
@@ -1017,7 +1037,122 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
                         </div>
                         <h3 className="exp-context-title">{currentNode.title}</h3>
                       </div>
+                      {isDm && (
+                        <div className="exp-dm-node-tools">
+                          <button
+                            type="button"
+                            id="btn-exp-dm-edit-node"
+                            className={`btn btn-xs ${editingNode ? 'btn-cyan' : 'btn-outline'}`}
+                            disabled={busy}
+                            onClick={() => {
+                              if (!editingNode) {
+                                setEditTitle(currentNode.title || '');
+                                setEditDc(
+                                  currentNode.checkDc !== undefined ? String(currentNode.checkDc) : '',
+                                );
+                                setEditDesc(currentNode.description || '');
+                                setEditDmNote(currentNode.dmNote || '');
+                              }
+                              setEditingNode((v) => !v);
+                            }}
+                          >
+                            ✏️ {editingNode ? 'Close Edit' : 'Edit Node'}
+                          </button>
+                          {!hasLockout && !isResolvedJourney && !activeRoadEvent && (
+                            <button
+                              type="button"
+                              id="btn-exp-dm-trigger-event"
+                              className="btn btn-xs btn-gold"
+                              disabled={busy}
+                              onClick={() => void runExplorationSubAction('trigger_road_event')}
+                            >
+                              ✨ Road Event
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
+
+                    {isDm && editingNode && (
+                      <form
+                        className="exp-dm-edit-form"
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          const trimmedDc = editDc.trim();
+                          const res = await runExplorationSubAction('update_node', {
+                            nodeId: currentNode.id,
+                            title: editTitle.trim() || currentNode.title,
+                            description: editDesc,
+                            dmNote: editDmNote.trim() || null,
+                            ...(trimmedDc && Number.isFinite(Number(trimmedDc))
+                              ? { checkDc: Math.max(1, Math.min(40, Math.trunc(Number(trimmedDc)))) }
+                              : {}),
+                          });
+                          if (res?.ok) {
+                            setEditingNode(false);
+                          }
+                        }}
+                      >
+                        <div className="exp-dm-edit-grid">
+                          <label>
+                            <span>Waypoint Title</span>
+                            <input
+                              type="text"
+                              value={editTitle}
+                              maxLength={64}
+                              onChange={(e) => setEditTitle(e.target.value)}
+                              disabled={busy}
+                            />
+                          </label>
+                          <label>
+                            <span>Check DC</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={40}
+                              placeholder="Auto"
+                              value={editDc}
+                              onChange={(e) => setEditDc(e.target.value)}
+                              disabled={busy}
+                            />
+                          </label>
+                        </div>
+                        <label>
+                          <span>Description</span>
+                          <textarea
+                            rows={2}
+                            maxLength={420}
+                            value={editDesc}
+                            onChange={(e) => setEditDesc(e.target.value)}
+                            disabled={busy}
+                          />
+                        </label>
+                        <label>
+                          <span>DM Waypoint Note (Secret)</span>
+                          <input
+                            type="text"
+                            maxLength={500}
+                            placeholder="Optional hidden DM note..."
+                            value={editDmNote}
+                            onChange={(e) => setEditDmNote(e.target.value)}
+                            disabled={busy}
+                          />
+                        </label>
+                        <div className="btn-row">
+                          <button type="submit" className="btn btn-xs btn-cyan" disabled={busy}>
+                            ✓ Save Waypoint
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-outline"
+                            disabled={busy}
+                            onClick={() => setEditingNode(false)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    )}
 
                     <p className="exp-node-desc">
                       {(currentNode.description && currentNode.description.trim()) ||
@@ -1290,6 +1425,102 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
     </div>
   );
 
+  const playerVitalsStrip =
+    !isDm && me ? (
+      <div className="exp-player-vitals-bar">
+        <div className="exp-vitals-pills">
+          <span className="tag tag-crimson">
+            ❤️ {me.hp}/{me.maxHp}
+          </span>
+          <span className="tag tag-cyan">
+            💧 {me.mp}/{me.maxMp}
+          </span>
+          <span className="tag tag-gold">🪙 {me.currency?.gold || 0}G</span>
+          {(me.activeEffects || []).length > 0 && (
+            <span className="tag tag-purple">
+              ✨ {(me.activeEffects || []).length} Effect{(me.activeEffects || []).length === 1 ? '' : 's'}
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          id="btn-exp-player-sheet"
+          className="btn btn-xs btn-outline"
+          onClick={() => setSheetOpen(true)}
+        >
+          🪪 Sheet &amp; Modifiers
+        </button>
+      </div>
+    ) : null;
+
+  const playerSheetDrawer =
+    sheetOpen && !isDm && me ? (
+      <div
+        className="exp-char-sheet-backdrop"
+        onClick={() => setSheetOpen(false)}
+      >
+        <section
+          id="exp-player-sheet-drawer"
+          className="exp-char-drawer panel card-glow-cyan"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Character Sheet"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="exp-mobile-sheet-head">
+            <div>
+              <strong>{me.name}</strong>{' '}
+              <span className="muted small">
+                Lv {me.level} {me.className || 'Adventurer'}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-xs btn-outline"
+              onClick={() => setSheetOpen(false)}
+            >
+              ✕ Close
+            </button>
+          </div>
+          <div className="exp-char-drawer-body">
+            <div className="exp-tag-row">
+              <span className="tag tag-crimson">❤️ HP {me.hp}/{me.maxHp}</span>
+              <span className="tag tag-cyan">💧 MP {me.mp}/{me.maxMp}</span>
+              <span className="tag tag-outline">🛡️ AC {me.ac}</span>
+              <span className="tag tag-outline">DR {me.dr || 0}</span>
+              <span className="tag tag-gold">🪙 {me.currency?.gold || 0}G</span>
+              <span className="tag tag-purple">✨ {me.xp || 0}/{me.xpToNext || me.level * 100} XP</span>
+            </div>
+            <div className="exp-char-stat-grid">
+              {(['STR', 'AGI', 'VIT', 'INT', 'PER', 'LUCK'] as const).map((statKey) => {
+                const score = Number(me.stats?.[statKey] ?? 10);
+                const mod = computeStatModifier(score, state?.mechanics, me);
+                return (
+                  <div key={statKey} className="exp-char-stat-cell">
+                    <span className="exp-sub-label">{statKey}</span>
+                    <strong>{mod >= 0 ? `+${mod}` : mod}</strong>
+                    <span className="muted small">{score}</span>
+                  </div>
+                );
+              })}
+            </div>
+            {(me.activeEffects || []).length > 0 && (
+              <div className="exp-tag-row">
+                {(me.activeEffects || []).map((eff) => (
+                  <span
+                    key={eff.id}
+                    className={`tag ${eff.category === 'buff' ? 'tag-green' : 'tag-crimson'}`}
+                  >
+                    {formatActiveUnitEffect(eff)}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+    ) : null;
+
   const mapNodeElement = (
     <ExplorationMapSvg
       exploration={exp}
@@ -1547,6 +1778,18 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
               </h3>
             </div>
             <div className="exp-mobile-topbar-right">
+              {!isDm && me && (
+                <button
+                  type="button"
+                  id="btn-exp-mobile-sheet"
+                  className="exp-mobile-weather-btn"
+                  onClick={() => setSheetOpen(true)}
+                  title={`HP ${me.hp}/${me.maxHp} • Open Character Sheet`}
+                  aria-label="Open Character Sheet"
+                >
+                  🪪
+                </button>
+              )}
               <button
                 type="button"
                 className={`exp-mobile-threat-pill ${threatTone}`}
@@ -1804,6 +2047,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
             </section>
           </div>
         )}
+        {playerSheetDrawer}
       </section>
     );
   }
@@ -1869,6 +2113,8 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
           <span className="exp-status-msg">{statusPillMessage}</span>
         </div>
 
+        {playerVitalsStrip}
+
         {!isDm && !isLive && (
           <div className="alert-banner warning exp-banner">
             <div>
@@ -1912,6 +2158,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
           <div className="exp-context-col">{contextCard}</div>
         </div>
       </main>
+      {playerSheetDrawer}
     </section>
   );
 }

@@ -415,7 +415,12 @@ export function StoryBeatFinishedModal() {
             type="button"
             id="btn-beat-finish-continue"
             className="btn btn-gold"
-            onClick={dismiss}
+            onClick={() => {
+              dismiss();
+              if (beat.beatType === 'exploration') {
+                setActiveBeatDetailId(null);
+              }
+            }}
           >
             {isCombatVictory ? 'Stay on Map' : 'Continue'}
           </button>
