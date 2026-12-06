@@ -252,6 +252,7 @@ export function filterStateForRole(
         };
         return isDm ? mapped : { ...mapped, dmSecret: null };
       }),
+    plannedSessions: isDm ? srcState.plannedSessions || [] : [],
     systemMessages: filteredMessages,
     combatLog: srcState.combatLog || [],
     playerHistory: srcState.playerHistory || [],

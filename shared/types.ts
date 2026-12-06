@@ -1026,10 +1026,32 @@ export interface ExplorationBeatState {
   travelLog: ExplorationLogEntry[];
 }
 
+export interface SessionOutlineItem {
+  id: string;
+  title: string;
+  beatType: 'narration' | 'combat' | 'exploration';
+  floor: number;
+  summary: string;
+  sourceNotes: string;
+  generatedBeatId?: string | null;
+}
+
+export interface CampaignSession {
+  id: string;
+  title: string;
+  floor: number;
+  rawNotes: string;
+  outline: SessionOutlineItem[];
+  status: 'draft' | 'active' | 'completed';
+  createdAt: string;
+  startedAt?: string | null;
+}
+
 export interface StoryBeat {
   id: string;
   order: number;
   floor: number;
+  sessionId?: string | null;
   beatType?: 'narration' | 'combat' | 'exploration';
   returnToBeatId?: string | null;
   exploration?: ExplorationBeatState | null;
@@ -1272,6 +1294,7 @@ export interface SessionState {
   startedAt: string;
   parties?: PartyGroup[];
   activePartyId?: string | null;
+  activePlannedSessionId?: string | null;
 }
 
 export interface PlayerAccountRecord {
@@ -1406,6 +1429,7 @@ export interface GameState {
   };
   notes: GameNotes;
   storyBeats: StoryBeat[];
+  plannedSessions?: CampaignSession[];
   systemMessages: ToastMessage[];
   combatLog: CombatLogEntry[];
   playerHistory: PlayerHistoryEntry[];
@@ -1650,6 +1674,7 @@ export interface FilteredGameState {
   combat: GameState['combat'];
   notes: GameNotes;
   storyBeats: StoryBeat[];
+  plannedSessions?: CampaignSession[];
   systemMessages: ToastMessage[];
   combatLog: CombatLogEntry[];
   playerHistory: PlayerHistoryEntry[];
