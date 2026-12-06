@@ -999,10 +999,16 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       }
     }
 
+    const rawSessionId =
+      typeof payload.sessionId === 'string' && payload.sessionId.trim() ? payload.sessionId.trim() : null;
+    const rawOutlineItemId =
+      typeof payload.outlineItemId === 'string' && payload.outlineItemId.trim() ? payload.outlineItemId.trim() : null;
+
     const beat: StoryBeat = {
       id: `beat-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
       order: ctx.state.storyBeats.length + 1,
       floor: beatFloor,
+      ...(rawSessionId ? { sessionId: rawSessionId } : {}),
       beatType,
       ...(typeof payload.returnToBeatId === 'string' && payload.returnToBeatId.trim()
         ? { returnToBeatId: payload.returnToBeatId.trim() }
@@ -1022,6 +1028,13 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       prompts,
     };
     ctx.state.storyBeats.push(beat);
+    if (rawSessionId && rawOutlineItemId && Array.isArray(ctx.state.plannedSessions)) {
+      const targetSess = ctx.state.plannedSessions.find((s) => s.id === rawSessionId);
+      const targetItem = targetSess?.outline.find((it) => it.id === rawOutlineItemId);
+      if (targetItem) {
+        targetItem.generatedBeatId = beat.id;
+      }
+    }
     for (const tok of arena.tokens) {
       if (tok.type !== 'npc') continue;
       for (const rosterNpc of ctx.state.npcRoster || []) {
@@ -2643,6 +2656,13 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
     });
   } else if (sub === 'delete_beat') {
     ctx.state.storyBeats = ctx.state.storyBeats.filter((b) => b.id !== beat.id);
+    for (const sess of ctx.state.plannedSessions || []) {
+      for (const item of sess.outline || []) {
+        if (item.generatedBeatId === beat.id) {
+          item.generatedBeatId = null;
+        }
+      }
+    }
   }
 
   commitState(ctx);

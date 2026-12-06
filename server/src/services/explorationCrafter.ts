@@ -147,6 +147,82 @@ function getWeatherForBiome(biome: string): WeatherTemplate {
   };
 }
 
+interface ExtractedNoteStop {
+  title: string;
+  kind: ExplorationNodeKind;
+  rawLine: string;
+  dmNotes: string[];
+}
+
+function toTitleCaseIfAllCaps(text: string): string {
+  const letters = text.replace(/[^A-Za-z]/g, '');
+  if (letters.length >= 4 && letters === letters.toUpperCase()) {
+    return text
+      .toLowerCase()
+      .replace(/(^|[\s\-–—/(\[])([a-z])/g, (_m, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`);
+  }
+  return text;
+}
+
+function inferStopKind(line: string): ExplorationNodeKind {
+  const lower = line.toLowerCase();
+  if (/\b(goblin|ambush|bandit|raid|monster|defeat|boss|fight|slay|raider|pig king)\b/.test(lower)) {
+    return 'ambush';
+  }
+  if (/\b(caravan|merchant|king|save|rescue|npc|blacksmith|healer|mercenary|talk|meet|scout)\b/.test(lower)) {
+    return 'npc';
+  }
+  if (/\b(chest|treasure|cache|loot|supply)\b/.test(lower)) {
+    return 'chest';
+  }
+  if (/\b(trap|hazard|curse|poison|collapse|haunted|cliff|bog)\b/.test(lower)) {
+    return 'hazard';
+  }
+  if (/\b(camp|rest|shelter|inn|sanctuary)\b/.test(lower)) {
+    return 'camp';
+  }
+  return 'landmark';
+}
+
+function extractStopsFromMultilineNotes(prompt: string): ExtractedNoteStop[] {
+  const lines = String(prompt || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n');
+  if (lines.length < 2) return [];
+
+  const stopRe = /^(?:(\s*)(?:(?:\d+(?:st|nd|rd|th)?\s+encounter\s*[:\-–—]?|\d+[.)]|[\-\*•])\s+)(.+))$/i;
+  const stops: Array<ExtractedNoteStop & { indent: number }> = [];
+
+  for (const rawLine of lines) {
+    if (!rawLine.trim()) continue;
+    const indent = rawLine.replace(/\t/g, '  ').match(/^(\s*)/)?.[1]?.length ?? 0;
+    const match = rawLine.match(stopRe);
+    if (match) {
+      const cleanedTitle = sanitizeAdventurersText(toTitleCaseIfAllCaps(match[2].trim())).slice(0, 56);
+      if (cleanedTitle) {
+        stops.push({
+          title: cleanedTitle,
+          kind: inferStopKind(match[2]),
+          rawLine: match[2].trim(),
+          dmNotes: [],
+          indent,
+        });
+      }
+      continue;
+    }
+
+    // Attach indented sub-lines (e.g. "WARRIOR JOB UNLOCKED", "BLACKSMITH UNLOCKED") to the previous stop
+    const prev = stops[stops.length - 1];
+    if (prev && indent > prev.indent) {
+      const noteText = sanitizeAdventurersText(rawLine.trim());
+      if (noteText) prev.dmNotes.push(noteText);
+    }
+  }
+
+  return stops.map(({ indent: _indent, ...rest }) => rest);
+}
+
 function inferEndpointLabels(
   prompt: string,
   floor: number,
@@ -156,11 +232,14 @@ function inferEndpointLabels(
 ): { originLabel: string; destinationLabel: string } {
   const fromMatch = prompt.match(/\bfrom\s+([A-Z][A-Za-z0-9'\s-]{2,28}?)\s+to\s+([A-Z][A-Za-z0-9'\s-]{2,28})/i);
   const shortTheme = themeLabel.split('(')[0].trim();
+  const isAreaExplore = !fromMatch && /\b(surrounding area|settlement|explore the|outskirts|encounters unlocked)\b/i.test(prompt);
+  const defaultOrigin = isAreaExplore ? `${floor}F Settlement Outskirts` : `${floor}F ${shortTheme} Trailhead`;
+  const defaultDest = isAreaExplore ? `${floor}F Frontier Overlook` : `${floor}F Sanctuary Gate`;
   const originLabel = sanitizeAdventurersText(
-    String(explicitOrigin || fromMatch?.[1] || `${floor}F ${shortTheme} Trailhead`).trim().slice(0, 48),
+    String(explicitOrigin || fromMatch?.[1] || defaultOrigin).trim().slice(0, 48),
   );
   const destinationLabel = sanitizeAdventurersText(
-    String(explicitDest || fromMatch?.[2] || `${floor}F Sanctuary Gate`).trim().slice(0, 48),
+    String(explicitDest || fromMatch?.[2] || defaultDest).trim().slice(0, 48),
   );
   return { originLabel, destinationLabel };
 }
@@ -558,10 +637,23 @@ export async function manifestExplorationBeat(opts: {
   usedAi: boolean;
 }> {
   const floor = Math.max(1, Math.min(100, Math.trunc(Number(opts.floor) || 1)));
-  const cleanPrompt = String(opts.prompt || '').trim().slice(0, 320);
+  const cleanPrompt = String(opts.prompt || '').trim().slice(0, 4000);
+  const shortPromptSummary = cleanPrompt
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 2)
+    .join(' — ')
+    .slice(0, 180);
+  const extractedStops = extractStopsFromMultilineNotes(cleanPrompt);
   const biome = String(opts.biome || 'forest').trim() || 'forest';
   const themeLabel = getFloorThemeLabel(biome);
-  const nodeCount = Math.max(5, Math.min(10, Math.trunc(Number(opts.nodeCount) || 7)));
+  const autoCount =
+    extractedStops.length >= 2 ? Math.max(5, Math.min(10, extractedStops.length + 2)) : 7;
+  const nodeCount = Math.max(
+    5,
+    Math.min(10, Math.trunc(Number(opts.nodeCount ?? autoCount) || autoCount)),
+  );
 
   const { originLabel, destinationLabel } = inferEndpointLabels(
     cleanPrompt,
@@ -615,7 +707,8 @@ export async function manifestExplorationBeat(opts: {
           resolved: false,
         };
       } else {
-        const kind = intermediateKinds[intermediateIdx] || 'landmark';
+        const stop = extractedStops[intermediateIdx];
+        const kind = stop ? stop.kind : intermediateKinds[intermediateIdx] || 'landmark';
         node = buildIntermediateNode({
           id: `node-${intermediateIdx + 1}`,
           x: coord.x,
@@ -623,11 +716,22 @@ export async function manifestExplorationBeat(opts: {
           kind,
           floor,
           themeLabel,
-          prompt: cleanPrompt,
+          prompt: stop ? `${stop.rawLine} ${stop.dmNotes.join(' ')}` : cleanPrompt,
           bestiary: opts.bestiary || [],
           npcs: opts.npcs || [],
           idx: intermediateIdx,
         });
+        if (stop) {
+          node.title = stop.title;
+          node.description = sanitizeAdventurersText(
+            `Waypoint: ${stop.title}. Adventurers investigate the area along the ${themeLabel.split('(')[0].trim().toLowerCase()} path.`,
+          );
+          if (stop.dmNotes.length > 0) {
+            node.dmNote = sanitizeAdventurersText(
+              `Unlocks / DM Notes: ${stop.dmNotes.join(' • ')}${node.dmNote ? ` (${node.dmNote})` : ''}`,
+            ).slice(0, 320);
+          }
+        }
         intermediateIdx += 1;
       }
       nodes.push(node);
@@ -658,9 +762,9 @@ export async function manifestExplorationBeat(opts: {
   };
 
   let title = sanitizeAdventurersText(`${floor}F • ${originLabel} to ${destinationLabel}`).slice(0, 80);
-  let narration = cleanPrompt
+  let narration = shortPromptSummary
     ? sanitizeAdventurersText(
-        `Adventurers set out from ${originLabel} toward ${destinationLabel} through ${themeLabel}: ${cleanPrompt}.`,
+        `Adventurers set out from ${originLabel} toward ${destinationLabel} through ${themeLabel}: ${shortPromptSummary}.`,
       ).slice(0, 420)
     : sanitizeAdventurersText(
         `Adventurers depart ${originLabel} toward ${destinationLabel} under ${weather.label} across ${themeLabel}.`,

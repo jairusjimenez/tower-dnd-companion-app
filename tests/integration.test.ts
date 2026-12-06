@@ -6066,7 +6066,175 @@ async function runTests(): Promise<void> {
       'skirmish',
     );
 
-    console.log('ALL 42 PRODUCTION TEST SUITES PASSED!');
+    // =========================================================================
+    // SUITE 43: Session Generator, Planned Sessions & Multi-Line Beat Manifest
+    // =========================================================================
+    console.log('43. Testing Session Generator, Planned Sessions & Multi-Line Exploration Manifest...');
+
+    // 43.1 Player must be blocked (403) from session_plan_action and see empty plannedSessions
+    const playerPlanBlock = await heroPlayer.action('session_plan_action', {
+      subAction: 'skim_session_outline',
+      rawNotes: 'CHAPTER 1\nExplore the forest',
+      skipAi: true,
+    });
+    assert.strictEqual(playerPlanBlock.status, 403, 'Player calling session_plan_action must receive 403');
+
+    // 43.2 Empty notes -> 400; single plain paragraph -> >= 1 outline item
+    const emptySkimRes = await dm.action('session_plan_action', {
+      subAction: 'skim_session_outline',
+      rawNotes: '   \n  ',
+      skipAi: true,
+    });
+    assert.strictEqual(emptySkimRes.status, 400, 'Whitespace-only rawNotes must return 400');
+
+    const singleParaSkim = await dm.action('session_plan_action', {
+      subAction: 'skim_session_outline',
+      rawNotes: 'The Adventurers arrive at a misty village looking for a lost relic.',
+      floor: 1,
+      skipAi: true,
+    });
+    assert.strictEqual(singleParaSkim.status, 200, 'Single-paragraph skim must succeed');
+    assert.ok(
+      Array.isArray(singleParaSkim.data.session?.outline) && singleParaSkim.data.session.outline.length >= 1,
+      'Single-paragraph skim must produce at least 1 outline item',
+    );
+
+    // 43.3 Full Chapter 1 Google Doc outline skim
+    const chapter1Notes = `CHAPTER 1 – THE START OF THE BEGINNING
+\tYou need to create a settlement.
+\tYou need to gather materials.
+\tOPTION 1
+\t\tGATHER MATERIALS
+\t\t\tCREATE A CIRCULAR WALL
+\tOPTION 2
+\t\tEXPLORE THE SURROUNDING AREA
+\t\t\tEncounters Unlocked
+\t\t\t1st encounter: GOBLINS with treasure chest
+\t\t\t\t\tWARRIOR JOB UNLOCKED
+\t\t\t2nd encounter: SAVE THE CARAVAN
+\t\t\t\t\tMERCHANT UNLOCKED
+\t\t\t3rd encounter: EXPLORE THE RUINS
+\t\t\t\t\tHEALER JOB UNLOCKED
+\t\t\t4th encounter: EXPLORE THE ABANDONED MINE
+\t\t\t\t\tBLACKSMITH UNLOCKED
+\t\t\t\t\tANVIL UNLOCKED
+\tOPTION 3
+\t\tGO TO THE NEXT REGION
+\t\tRADIAKINS
+\t\t\tKING OF ANIMALS - KING WHISKERS
+\tAFTER SETTLEMENT CREATION
+\t\tMAIN STORY CONTINUES - THE DARK JOURNEY
+\t\t\tWILL MEET A BLOODIED MERCENARY`;
+
+    const ch1Skim = await dm.action('session_plan_action', {
+      subAction: 'skim_session_outline',
+      rawNotes: chapter1Notes,
+      floor: 1,
+      skipAi: true,
+    });
+    assert.strictEqual(ch1Skim.status, 200, 'Chapter 1 skim must succeed');
+    const ch1Session = ch1Skim.data.session;
+    assert.ok(ch1Session.title.toLowerCase().includes('chapter 1'), `Expected Chapter 1 title, got "${ch1Session.title}"`);
+    assert.ok(ch1Session.outline.length >= 3, `Expected >= 3 outline items, got ${ch1Session.outline.length}`);
+
+    const exploreOutlineItem = ch1Session.outline.find(
+      (it: any) => it.beatType === 'exploration' && /goblins/i.test(it.sourceNotes || ''),
+    );
+    assert.ok(exploreOutlineItem, 'Chapter 1 outline must include an exploration item with the 4 encounters in sourceNotes');
+
+    // Player state must mask plannedSessions to []
+    const playerMaskedState = await heroPlayer.get('/api/state');
+    assert.strictEqual(
+      (playerMaskedState.data.plannedSessions || []).length,
+      0,
+      'Player state must mask plannedSessions to []',
+    );
+
+    // 43.4 Multi-line Exploration manifest preserves bullet stops and unlock dmNotes
+    const multiManifest = await dm.action('story_action', {
+      subAction: 'manifest_beat_draft',
+      beatType: 'exploration',
+      preset: 'exploration',
+      floor: 1,
+      prompt: exploreOutlineItem.sourceNotes,
+      skipAi: true,
+    });
+    assert.strictEqual(multiManifest.status, 200, 'Multi-line exploration manifest must succeed');
+    const manifestNodes: any[] = multiManifest.data.draft?.exploration?.nodes || [];
+    const nodeTitlesJoined = manifestNodes.map((n) => String(n.title || '')).join(' | ').toLowerCase();
+    assert.ok(nodeTitlesJoined.includes('goblins'), `Expected Goblins waypoint in "${nodeTitlesJoined}"`);
+    assert.ok(nodeTitlesJoined.includes('caravan'), `Expected Caravan waypoint in "${nodeTitlesJoined}"`);
+    assert.ok(nodeTitlesJoined.includes('ruins'), `Expected Ruins waypoint in "${nodeTitlesJoined}"`);
+    assert.ok(nodeTitlesJoined.includes('abandoned mine'), `Expected Abandoned Mine waypoint in "${nodeTitlesJoined}"`);
+    const mineNode = manifestNodes.find((n) => /abandoned mine/i.test(String(n.title || '')));
+    assert.ok(
+      /blacksmith/i.test(String(mineNode?.dmNote || '')) && /anvil/i.test(String(mineNode?.dmNote || '')),
+      `Expected Blacksmith + Anvil unlock notes in mine node dmNote, got "${mineNode?.dmNote}"`,
+    );
+
+    // 43.5 add_beat with sessionId + outlineItemId links both; start_planned_session sets activePlannedSessionId
+    const linkedBeatRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      title: '1F • Explore Surrounding Area',
+      beatType: 'exploration',
+      floor: 1,
+      narration: multiManifest.data.draft.narration,
+      exploration: multiManifest.data.draft.exploration,
+      sessionId: ch1Session.id,
+      outlineItemId: exploreOutlineItem.id,
+    });
+    assert.strictEqual(linkedBeatRes.status, 200, 'add_beat with sessionId + outlineItemId must succeed');
+    const linkedBeat = linkedBeatRes.data.beat;
+    assert.strictEqual(linkedBeat.sessionId, ch1Session.id, 'Beat must persist sessionId');
+
+    const startPlanRes = await dm.action('session_plan_action', {
+      subAction: 'start_planned_session',
+      sessionId: ch1Session.id,
+    });
+    assert.strictEqual(startPlanRes.status, 200, 'start_planned_session must succeed');
+    const dmAfterStart = await dm.get('/api/state');
+    assert.strictEqual(dmAfterStart.data.session.activePlannedSessionId, ch1Session.id);
+    assert.strictEqual(dmAfterStart.data.session.status, 'active');
+    const refreshedCh1 = dmAfterStart.data.plannedSessions.find((s: any) => s.id === ch1Session.id);
+    const refreshedItem = refreshedCh1.outline.find((it: any) => it.id === exploreOutlineItem.id);
+    assert.strictEqual(refreshedItem.generatedBeatId, linkedBeat.id, 'Outline item must link to generatedBeatId');
+
+    // 43.6 Deleting a beat unlinks outlineItem.generatedBeatId; deleting active session clears activePlannedSessionId & unlinks beats
+    const delLinkedBeatRes = await dm.action('story_action', {
+      subAction: 'delete_beat',
+      beatId: linkedBeat.id,
+    });
+    assert.strictEqual(delLinkedBeatRes.status, 200);
+    const dmAfterBeatDel = await dm.get('/api/state');
+    const unlinkedItem = dmAfterBeatDel.data.plannedSessions
+      .find((s: any) => s.id === ch1Session.id)
+      .outline.find((it: any) => it.id === exploreOutlineItem.id);
+    assert.strictEqual(unlinkedItem.generatedBeatId, null, 'Deleting beat must clear outlineItem.generatedBeatId');
+
+    // Add a second beat attached to ch1Session, then delete ch1Session and verify beat survives unlinked
+    const survivorBeatRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      title: '1F • Survivor Session Beat',
+      beatType: 'narration',
+      floor: 1,
+      narration: 'Survives session deletion.',
+      sessionId: ch1Session.id,
+    });
+    assert.strictEqual(survivorBeatRes.status, 200);
+    const survivorBeatId = survivorBeatRes.data.beat.id;
+
+    const delSessRes = await dm.action('session_plan_action', {
+      subAction: 'delete_planned_session',
+      sessionId: ch1Session.id,
+    });
+    assert.strictEqual(delSessRes.status, 200);
+    const dmAfterSessDel = await dm.get('/api/state');
+    assert.strictEqual(dmAfterSessDel.data.session.activePlannedSessionId, null, 'Deleting active session must clear activePlannedSessionId');
+    const survivingBeat = dmAfterSessDel.data.storyBeats.find((b: any) => b.id === survivorBeatId);
+    assert.ok(survivingBeat, 'Deleting a planned session must not delete its story beats');
+    assert.strictEqual(survivingBeat.sessionId, null, 'Deleting a planned session must unlink beat.sessionId');
+
+    console.log('ALL 43 PRODUCTION TEST SUITES PASSED!');
     } finally {
       await t4App.close();
       fs.rmSync(t4TempDir, { recursive: true, force: true });

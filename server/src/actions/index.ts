@@ -37,6 +37,7 @@ import {
   updateNotesAction,
 } from './sessionActions';
 import { storyAction } from './storyActions';
+import { sessionPlanAction } from './sessionPlanActions';
 import { explorationAction } from './explorationActions';
 import { chronicleAction } from './chronicleActions';
 import { settlementAction } from './settlementActions';
@@ -79,6 +80,7 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
   move_token: moveTokenAction,
   update_map: updateMapAction,
   story_action: storyAction,
+  session_plan_action: sessionPlanAction,
   exploration_action: explorationAction,
   unit_effect_action: unitEffectAction,
   allocate_stat: allocateStatAction,

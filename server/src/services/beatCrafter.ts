@@ -871,7 +871,14 @@ export async function manifestBeatFromPrompt(opts: {
 }): Promise<ManifestedBeatDraft> {
   const floor = Math.max(1, Math.min(100, Math.trunc(Number(opts.floor) || 1)));
   const gridSize = Math.max(10, Math.min(50, Math.trunc(Number(opts.gridSize) || 20)));
-  const cleanPrompt = String(opts.prompt || '').trim().slice(0, 320);
+  const cleanPrompt = String(opts.prompt || '').trim().slice(0, 4000);
+  const shortPrompt = cleanPrompt
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 2)
+    .join(' — ')
+    .slice(0, 220);
   const p = cleanPrompt.toLowerCase();
   const themeId = String(opts.themeId || 'forest').trim() || 'forest';
   const themeLabel = getFloorThemeLabel(themeId);
@@ -1122,13 +1129,13 @@ export async function manifestBeatFromPrompt(opts: {
     ];
   }
 
-  let title = buildTitleFromPrompt(cleanPrompt, floor, preset, baseThemed.title, parsedGroups);
-  let narration = cleanPrompt
+  let title = buildTitleFromPrompt(shortPrompt, floor, preset, baseThemed.title, parsedGroups);
+  let narration = shortPrompt
     ? sanitizeAdventurersText(
         beatType === 'combat'
-          ? `Adventurers enter ${themeLabel}: ${cleanPrompt}. Weapons drawn, the chamber shifts into an active encounter.`
-          : `Adventurers pause in ${themeLabel}: ${cleanPrompt}.`,
-      )
+          ? `Adventurers enter ${themeLabel}: ${shortPrompt}. Weapons drawn, the chamber shifts into an active encounter.`
+          : `Adventurers pause in ${themeLabel}: ${shortPrompt}.`,
+      ).slice(0, 420)
     : sanitizeAdventurersText(baseThemed.narration);
   let dmSecret = sanitizeAdventurersText(baseThemed.dmSecret);
   let usedAi = false;
