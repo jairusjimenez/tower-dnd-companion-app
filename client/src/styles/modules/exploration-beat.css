@@ -1889,3 +1889,120 @@
   grid-template-columns: minmax(0, 1fr) 92px;
   gap: 8px;
 }
+
+
+/* ═══════════════════════════════════════════════════════════════
+ * Session Generator & Tap-a-Node Waypoint Editor
+ * ═══════════════════════════════════════════════════════════════ */
+.dm-sessions-wrap .dm-session-card.selected {
+  border-color: rgba(56, 189, 248, 0.7);
+  background: rgba(14, 116, 144, 0.12);
+}
+
+.dm-sessions-wrap .dm-session-card.active-session {
+  border-color: rgba(52, 211, 153, 0.75);
+}
+
+.dm-session-raw-preview {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(7, 11, 22, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #cbd5e1;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.dm-outline-item.built {
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+.dm-outline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dm-outline-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 280px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.dm-outline-type-select {
+  width: auto !important;
+  min-width: 126px;
+  font-size: 0.78rem !important;
+  padding: 5px 8px !important;
+}
+
+.dm-outline-title-input {
+  flex: 1 1 160px;
+  min-width: 140px;
+  font-size: 0.85rem !important;
+  padding: 5px 9px !important;
+}
+
+.dm-session-review-box {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  background: rgba(8, 16, 32, 0.88);
+}
+
+.dm-tap-node-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dm-node-pill-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+}
+
+.dm-node-pill-strip .chip-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.dm-selected-node-card {
+  padding: 10px 12px !important;
+  border-color: rgba(56, 189, 248, 0.65) !important;
+  background: rgba(14, 116, 144, 0.14) !important;
+}
+
+.dm-active-session-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  background: linear-gradient(135deg, rgba(6, 78, 59, 0.28), rgba(15, 23, 42, 0.72));
+}
+
+@media (max-width: 768px) {
+  .dm-outline-main {
+    flex-basis: 100%;
+  }
+  .dm-outline-title-input {
+    min-width: 0;
+    flex-basis: 100%;
+  }
+}

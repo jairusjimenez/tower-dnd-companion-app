@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CHEST_TIERS,
   FLOOR_THEMES,
@@ -392,14 +392,27 @@ interface ManifestedDraftResponse {
 export function DmStoryTab({
   initialCreateFloor = null,
   onConsumeInitialCreateFloor,
+  onOpenSessionsTab,
 }: {
   initialCreateFloor?: number | null;
   onConsumeInitialCreateFloor?: () => void;
+  onOpenSessionsTab?: () => void;
 } = {}) {
   const { state, sendAction, pushLocalToast, setActiveBeatDetailId, setActiveBeatMapId, setActivePromptModal, setUnsavedDraft } = useVtt();
 
   const [lootTarget, setLootTarget] = useState('all');
   const [storyViewTab, setStoryViewTab] = useState<'beats' | 'create'>('beats');
+  const [showAllBeats, setShowAllBeats] = useState(false);
+
+  const activePlannedSessionId = state?.session?.activePlannedSessionId || null;
+  const activePlannedSession = useMemo(
+    () => (state?.plannedSessions || []).find((s) => s.id === activePlannedSessionId) || null,
+    [state?.plannedSessions, activePlannedSessionId],
+  );
+
+  useEffect(() => {
+    setShowAllBeats(false);
+  }, [activePlannedSessionId]);
 
   // Unified + Create Composer state
   const [activePreset, setActivePreset] = useState<BeatPresetId>('ambush');
@@ -1197,6 +1210,7 @@ export function DmStoryTab({
       narration: narration.trim(),
       dmSecret: dmSecret.trim(),
       presentNow,
+      ...(activePlannedSession ? { sessionId: activePlannedSession.id } : {}),
       encounters,
       npcs,
       treasures,
@@ -1287,6 +1301,17 @@ export function DmStoryTab({
             { id: 'loot', label: `Loot (${stagedTreasures.length})` },
           ];
 
+  const visibleStoryBeats =
+    activePlannedSession && !showAllBeats
+      ? (state.storyBeats || []).filter((b) => b.sessionId === activePlannedSession.id)
+      : state.storyBeats || [];
+
+  const selectedDraftExpNode =
+    draftExploration?.nodes.find((n) => n.id === selectedExpNodeId) ||
+    draftExploration?.nodes.find((n) => n.kind !== 'origin' && n.kind !== 'destination') ||
+    draftExploration?.nodes[0] ||
+    null;
+
   return (
     <div className="dm-story-shell">
       <div className="rpg-spell-tabs" role="tablist" aria-label="DM Beats Views">
@@ -1297,7 +1322,7 @@ export function DmStoryTab({
           className={`rpg-spell-tab-btn readonly-allow ${storyViewTab === 'beats' ? 'active' : ''}`}
           onClick={() => setStoryViewTab('beats')}
         >
-          Beats ({(state.storyBeats || []).length})
+          Beats ({visibleStoryBeats.length})
         </button>
         <button
           type="button"
@@ -1313,7 +1338,7 @@ export function DmStoryTab({
       {storyViewTab === 'beats' && (
         <div className="panel card-glow-gold">
           <div className="panel-header">
-            <h3>Story Beats</h3>
+            <h3>{activePlannedSession && !showAllBeats ? activePlannedSession.title : 'Story Beats'}</h3>
             <div className="row-inline" style={{ maxWidth: '240px' }}>
               <select id="dm-story-loot-target" title="Treasure Recipient" value={lootTarget} onChange={(e) => setLootTarget(e.target.value)}>
                 <option value="all">Loot: All Adventurers</option>
@@ -1324,9 +1349,39 @@ export function DmStoryTab({
             </div>
           </div>
 
+          {activePlannedSession && (
+            <div className="dm-active-session-banner" id="dm-active-session-banner">
+              <div>
+                <div className="btn-row" style={{ gap: '6px', flexWrap: 'wrap' }}>
+                  <span className="tag tag-green">● ACTIVE SESSION</span>
+                  <strong>{activePlannedSession.title}</strong>
+                  <span className="tag tag-outline">
+                    {showAllBeats
+                      ? `Showing all ${(state.storyBeats || []).length} beats`
+                      : `${visibleStoryBeats.length} session beat${visibleStoryBeats.length === 1 ? '' : 's'}`}
+                  </span>
+                </div>
+              </div>
+              <div className="btn-row" style={{ gap: '6px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  onClick={() => setShowAllBeats((v) => !v)}
+                >
+                  {showAllBeats ? 'Session Beats Only' : 'Show All Beats'}
+                </button>
+                {onOpenSessionsTab && (
+                  <button type="button" className="btn btn-xs btn-cyan" onClick={onOpenSessionsTab}>
+                    Sessions
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <div id="dm-story-list" className="list-stack">
-            {(state.storyBeats || []).length > 0 ? (
-              state.storyBeats.map((b) => {
+            {visibleStoryBeats.length > 0 ? (
+              visibleStoryBeats.map((b) => {
                 const monSummary = (b.encounters || []).map((e) => `${e.name} (${e.maxHp} HP)`).join(', ');
                 const trSummary = (b.treasures || []).map((t) => `${t.name}${t.gold ? ` + ${t.gold}G` : ''}`).join(', ');
                 const unspawnedCount = (() => {
@@ -1901,18 +1956,27 @@ export function DmStoryTab({
             )}
 
             <div className="dm-manifest-bar">
-              <input
-                type="text"
-                placeholder={activePresetMeta.placeholder}
-                value={scenePrompt}
-                onChange={(e) => setScenePrompt(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void handleManifestBeat();
-                  }
-                }}
-              />
+              {beatType === 'exploration' || activePreset === 'exploration' ? (
+                <textarea
+                  rows={3}
+                  placeholder="Paste exploration notes or bullet stops (e.g. 1st encounter: Goblins with chest, 2nd: Save Caravan...)"
+                  value={scenePrompt}
+                  onChange={(e) => setScenePrompt(e.target.value)}
+                />
+              ) : (
+                <input
+                  type="text"
+                  placeholder={activePresetMeta.placeholder}
+                  value={scenePrompt}
+                  onChange={(e) => setScenePrompt(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleManifestBeat();
+                    }
+                  }}
+                />
+              )}
               <button
                 type="button"
                 id="btn-auto-generate-beat"
@@ -2048,121 +2112,133 @@ export function DmStoryTab({
                   onSelectNode={(nodeId) => setSelectedExpNodeId(nodeId)}
                 />
 
-                <div className="list-stack" id="dm-exp-node-list">
-                  {draftExploration.nodes.map((node, idx) => {
-                    const isSelected = selectedExpNodeId === node.id;
-                    return (
-                      <div
+                <div className="dm-tap-node-wrap" id="dm-exp-node-list">
+                  <div className="small muted">Tap any waypoint on the map or pill below to edit it:</div>
+                  <div className="dm-node-pill-strip" role="tablist" aria-label="Trail Waypoints">
+                    {draftExploration.nodes.map((node, idx) => (
+                      <button
                         key={node.id}
-                        className="item-card"
-                        style={{
-                          padding: '8px 10px',
-                          borderColor: isSelected ? 'rgba(56, 189, 248, 0.75)' : undefined,
-                          background: isSelected ? 'rgba(14, 116, 144, 0.14)' : undefined,
-                        }}
+                        type="button"
+                        className={`chip-btn ${selectedDraftExpNode?.id === node.id ? 'active' : ''}`}
+                        onClick={() => setSelectedExpNodeId(node.id)}
                       >
-                        <div className="item-card-top" style={{ marginBottom: '6px' }}>
-                          <strong className="small">
-                            <span className="tag tag-cyan">#{idx + 1}</span> {node.title || node.id}
-                          </strong>
-                          <span className="tag tag-outline">{node.kind.toUpperCase()}</span>
-                        </div>
-                        <div className="grid-2">
-                          <label>
-                            <span className="small muted">Node Title</span>
-                            <input
-                              type="text"
-                              value={node.title}
-                              onChange={(e) => updateDraftExplorationNode(node.id, { title: e.target.value })}
-                            />
-                          </label>
-                          <label>
-                            <span className="small muted">Node Kind</span>
-                            <select
-                              value={node.kind}
-                              onChange={(e) =>
-                                updateDraftExplorationNode(node.id, {
-                                  kind: e.target.value as ExplorationNodeKind,
-                                })
-                              }
-                            >
-                              {EXPLORATION_NODE_KINDS.map((k) => (
-                                <option key={k.value} value={k.value}>
-                                  {k.label}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        </div>
-                        <div className="grid-2 mt-xs">
-                          <label>
-                            <span className="small muted">Check DC (opt.)</span>
-                            <input
-                              type="number"
-                              min={5}
-                              max={35}
-                              placeholder="Auto"
-                              value={node.checkDc ?? ''}
-                              onChange={(e) => {
-                                const raw = e.target.value.trim();
-                                if (raw === '') {
-                                  updateDraftExplorationNode(node.id, { checkDc: undefined });
-                                  return;
-                                }
-                                const parsed = Math.trunc(Number(raw));
-                                if (Number.isFinite(parsed)) {
-                                  updateDraftExplorationNode(node.id, { checkDc: parsed });
-                                }
-                              }}
-                              onBlur={(e) => {
-                                const raw = e.target.value.trim();
-                                if (raw === '') return;
-                                const parsed = Math.trunc(Number(raw));
-                                const clamped = Number.isFinite(parsed) ? Math.max(5, Math.min(35, parsed)) : 12;
-                                if (clamped !== node.checkDc) {
-                                  updateDraftExplorationNode(node.id, { checkDc: clamped });
-                                }
-                              }}
-                            />
-                          </label>
-                          <label>
-                            <span className="small muted">Ambush Tier Override</span>
-                            <select
-                              value={node.ambushTierOverride || 'auto'}
-                              onChange={(e) =>
-                                updateDraftExplorationNode(node.id, {
-                                  ambushTierOverride: e.target.value as 'auto' | 'skirmish' | 'combat_beat',
-                                })
-                              }
-                            >
-                              <option value="auto">Auto (Threat-Scaled)</option>
-                              <option value="skirmish">Quick Skirmish</option>
-                              <option value="combat_beat">Full Combat Beat</option>
-                            </select>
-                          </label>
-                        </div>
-                        <label className="mt-xs">
-                          <span className="small muted">Node Description</span>
-                          <textarea
-                            rows={2}
-                            value={node.description}
-                            onChange={(e) => updateDraftExplorationNode(node.id, { description: e.target.value })}
-                          />
-                        </label>
-                        <label className="mt-xs">
-                          <span className="small muted">DM Waypoint Note (Secret)</span>
+                        #{idx + 1} {node.title || node.id}
+                      </button>
+                    ))}
+                  </div>
+
+                  {selectedDraftExpNode && (
+                    <div className="item-card dm-selected-node-card" id="dm-exp-selected-node-editor">
+                      <div className="item-card-top" style={{ marginBottom: '6px' }}>
+                        <strong className="small">
+                          <span className="tag tag-cyan">
+                            #{draftExploration.nodes.findIndex((n) => n.id === selectedDraftExpNode.id) + 1}
+                          </span>{' '}
+                          {selectedDraftExpNode.title || selectedDraftExpNode.id}
+                        </strong>
+                        <span className="tag tag-outline">{selectedDraftExpNode.kind.toUpperCase()}</span>
+                      </div>
+                      <div className="grid-2">
+                        <label>
+                          <span className="small muted">Node Title</span>
                           <input
                             type="text"
-                            placeholder="Hidden DM note for this waypoint..."
-                            value={node.dmNote || ''}
+                            value={selectedDraftExpNode.title}
                             onChange={(e) =>
-                              updateDraftExplorationNode(node.id, { dmNote: e.target.value || null })
+                              updateDraftExplorationNode(selectedDraftExpNode.id, { title: e.target.value })
                             }
                           />
                         </label>
+                        <label>
+                          <span className="small muted">Node Kind</span>
+                          <select
+                            value={selectedDraftExpNode.kind}
+                            onChange={(e) =>
+                              updateDraftExplorationNode(selectedDraftExpNode.id, {
+                                kind: e.target.value as ExplorationNodeKind,
+                              })
+                            }
+                          >
+                            {EXPLORATION_NODE_KINDS.map((k) => (
+                              <option key={k.value} value={k.value}>
+                                {k.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
                       </div>
-                    );
-                  })}
+                      <div className="grid-2 mt-xs">
+                        <label>
+                          <span className="small muted">Check DC (opt.)</span>
+                          <input
+                            type="number"
+                            min={5}
+                            max={35}
+                            placeholder="Auto"
+                            value={selectedDraftExpNode.checkDc ?? ''}
+                            onChange={(e) => {
+                              const raw = e.target.value.trim();
+                              if (raw === '') {
+                                updateDraftExplorationNode(selectedDraftExpNode.id, { checkDc: undefined });
+                                return;
+                              }
+                              const parsed = Math.trunc(Number(raw));
+                              if (Number.isFinite(parsed)) {
+                                updateDraftExplorationNode(selectedDraftExpNode.id, { checkDc: parsed });
+                              }
+                            }}
+                            onBlur={(e) => {
+                              const raw = e.target.value.trim();
+                              if (raw === '') return;
+                              const parsed = Math.trunc(Number(raw));
+                              const clamped = Number.isFinite(parsed) ? Math.max(5, Math.min(35, parsed)) : 12;
+                              if (clamped !== selectedDraftExpNode.checkDc) {
+                                updateDraftExplorationNode(selectedDraftExpNode.id, { checkDc: clamped });
+                              }
+                            }}
+                          />
+                        </label>
+                        <label>
+                          <span className="small muted">Ambush Tier Override</span>
+                          <select
+                            value={selectedDraftExpNode.ambushTierOverride || 'auto'}
+                            onChange={(e) =>
+                              updateDraftExplorationNode(selectedDraftExpNode.id, {
+                                ambushTierOverride: e.target.value as 'auto' | 'skirmish' | 'combat_beat',
+                              })
+                            }
+                          >
+                            <option value="auto">Auto (Threat-Scaled)</option>
+                            <option value="skirmish">Quick Skirmish</option>
+                            <option value="combat_beat">Full Combat Beat</option>
+                          </select>
+                        </label>
+                      </div>
+                      <label className="mt-xs">
+                        <span className="small muted">Node Description</span>
+                        <textarea
+                          rows={2}
+                          value={selectedDraftExpNode.description}
+                          onChange={(e) =>
+                            updateDraftExplorationNode(selectedDraftExpNode.id, { description: e.target.value })
+                          }
+                        />
+                      </label>
+                      <label className="mt-xs">
+                        <span className="small muted">DM Waypoint Note (Secret)</span>
+                        <input
+                          type="text"
+                          placeholder="Hidden DM note for this waypoint..."
+                          value={selectedDraftExpNode.dmNote || ''}
+                          onChange={(e) =>
+                            updateDraftExplorationNode(selectedDraftExpNode.id, {
+                              dmNote: e.target.value || null,
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
