@@ -291,6 +291,54 @@ export function StoryBeatFinishedModal() {
                   </div>
                 ))}
               </div>
+            ) : beat.beatType === 'exploration' && beat.exploration ? (
+              (() => {
+                const exp = beat.exploration;
+                const visitedCount = (exp.nodes || []).filter((n) => n.visited).length;
+                const totalNodes = (exp.nodes || []).length;
+                const highlights = (exp.travelLog || [])
+                  .filter((e) => !e.text.toLowerCase().includes('voted to advance'))
+                  .slice(0, 6);
+                return (
+                  <div className="beat-finish-choices">
+                    <div className="beat-finish-q" style={{ justifyContent: 'space-between' }}>
+                      <strong>
+                        🧭 {exp.originLabel} &rarr; {exp.destinationLabel}
+                      </strong>
+                      <span className="tag tag-cyan small">{exp.weather?.label || 'Clear Skies'}</span>
+                    </div>
+                    <div className="beat-finish-victory-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+                      <div className="beat-finish-victory-tile">
+                        <span className="beat-finish-victory-k">Waypoints Explored</span>
+                        <strong className="beat-finish-victory-v is-cyan">
+                          {visitedCount}/{totalNodes}
+                        </strong>
+                      </div>
+                      <div className="beat-finish-victory-tile">
+                        <span className="beat-finish-victory-k">Final Threat</span>
+                        <strong className="beat-finish-victory-v is-gold">
+                          {Math.round(Number(exp.threat || 0))}%
+                        </strong>
+                      </div>
+                      <div className="beat-finish-victory-tile">
+                        <span className="beat-finish-victory-k">Trail Events</span>
+                        <strong className="beat-finish-victory-v is-purple">
+                          {highlights.length}
+                        </strong>
+                      </div>
+                    </div>
+                    {highlights.length > 0 && (
+                      <div className="beat-finish-ans-list">
+                        {highlights.map((entry) => (
+                          <div key={entry.id} className="beat-finish-ans">
+                            {entry.text}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()
             ) : (
               <div className="small muted">Chapter completed.</div>
             )}

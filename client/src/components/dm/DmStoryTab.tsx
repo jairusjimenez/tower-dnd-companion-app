@@ -116,6 +116,15 @@ const EXPLORATION_NODE_KINDS: Array<{ value: ExplorationNodeKind; label: string 
   { value: 'crossroads', label: 'Crossroads' },
 ];
 
+const EXPLORATION_WEATHER_PRESETS: Array<ExplorationBeatState['weather']> = [
+  { id: 'overcast_calm', label: 'Overcast Calm', ambushMod: 0, checkMod: 0, effectSummary: 'Balanced visibility and footing.' },
+  { id: 'sunlit_tailwind', label: 'Sunlit Tailwind', ambushMod: 0, checkMod: 2, effectSummary: 'Clear sightlines (+2 Checks).' },
+  { id: 'silver_canopy_mist', label: 'Silver Canopy Mist', ambushMod: 5, checkMod: -1, effectSummary: 'Drifting fog (+5% Ambush, -1 Checks).' },
+  { id: 'driving_rainstorm', label: 'Driving Rainstorm', ambushMod: 8, checkMod: -2, effectSummary: 'Slick trails (+8% Ambush, -2 Checks).' },
+  { id: 'ashen_squall', label: 'Ashen Squall', ambushMod: 10, checkMod: -1, effectSummary: 'Stinging ash (+10% Ambush, -1 Checks).' },
+  { id: 'blood_moon_haze', label: 'Blood Moon Haze', ambushMod: 15, checkMod: -2, effectSummary: 'Restless predators (+15% Ambush, -2 Checks).' },
+];
+
 const DEFAULT_STAGE_COORDS: Record<number, Array<Array<{ x: number; y: number }>>> = {
   5: [[{ x: 12, y: 50 }], [{ x: 36, y: 50 }], [{ x: 62, y: 26 }, { x: 62, y: 74 }], [{ x: 88, y: 50 }]],
   6: [[{ x: 12, y: 50 }], [{ x: 32, y: 50 }], [{ x: 52, y: 24 }, { x: 52, y: 76 }], [{ x: 72, y: 50 }], [{ x: 88, y: 50 }]],
@@ -2008,7 +2017,26 @@ export function DmStoryTab({
                   </strong>
                   <div className="btn-row">
                     <span className="tag tag-cyan">{getFloorThemeLabel(draftExploration.biome)}</span>
-                    <span className="tag tag-outline">{draftExploration.weather.label}</span>
+                    <select
+                      aria-label="Override Trail Weather"
+                      value={draftExploration.weather.id || 'overcast_calm'}
+                      onChange={(e) => {
+                        const preset =
+                          EXPLORATION_WEATHER_PRESETS.find((w) => w.id === e.target.value) ||
+                          EXPLORATION_WEATHER_PRESETS[0];
+                        setDraftExploration((prev) => (prev ? { ...prev, weather: preset } : prev));
+                      }}
+                      style={{ fontSize: '0.78rem', padding: '4px 8px', minHeight: '30px' }}
+                    >
+                      {!EXPLORATION_WEATHER_PRESETS.some((w) => w.id === draftExploration.weather.id) && (
+                        <option value={draftExploration.weather.id}>{draftExploration.weather.label}</option>
+                      )}
+                      {EXPLORATION_WEATHER_PRESETS.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          🌤️ {w.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
@@ -2119,6 +2147,17 @@ export function DmStoryTab({
                             rows={2}
                             value={node.description}
                             onChange={(e) => updateDraftExplorationNode(node.id, { description: e.target.value })}
+                          />
+                        </label>
+                        <label className="mt-xs">
+                          <span className="small muted">DM Waypoint Note (Secret)</span>
+                          <input
+                            type="text"
+                            placeholder="Hidden DM note for this waypoint..."
+                            value={node.dmNote || ''}
+                            onChange={(e) =>
+                              updateDraftExplorationNode(node.id, { dmNote: e.target.value || null })
+                            }
                           />
                         </label>
                       </div>

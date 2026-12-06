@@ -638,29 +638,37 @@ export function ExplorationMapSvg({
                       strokeLinecap="round"
                       className={touchesCurrent && !bothVisited ? 'exp-trail-marching' : undefined}
                     />
-                    {edge.label && bothVisible && (
-                      <g transform={`translate(${midX}, ${midY})`} pointerEvents="none">
-                        <rect
-                          x="-44"
-                          y="-9"
-                          width="88"
-                          height="17"
-                          rx="8"
-                          fill="rgba(5, 10, 20, 0.9)"
-                          stroke="rgba(251, 191, 36, 0.3)"
-                          strokeWidth="0.85"
-                        />
-                        <text
-                          textAnchor="middle"
-                          y="3"
-                          fill="#e2e8f0"
-                          fontSize="9"
-                          fontWeight="600"
-                        >
-                          {truncateLabel(edge.label, 14)}
-                        </text>
-                      </g>
-                    )}
+                    {edge.label && bothVisible && (() => {
+                      let labelY = midY;
+                      for (const nc of nodeCoords.values()) {
+                        if (Math.abs(midX - nc.x) < 78 && labelY > nc.y - 36 && labelY < nc.y + 56) {
+                          labelY = labelY <= nc.y ? Math.max(24, nc.y - 42) : Math.min(416, nc.y + 62);
+                        }
+                      }
+                      return (
+                        <g transform={`translate(${midX}, ${labelY})`} pointerEvents="none">
+                          <rect
+                            x="-44"
+                            y="-9"
+                            width="88"
+                            height="17"
+                            rx="8"
+                            fill="rgba(5, 10, 20, 0.9)"
+                            stroke="rgba(251, 191, 36, 0.3)"
+                            strokeWidth="0.85"
+                          />
+                          <text
+                            textAnchor="middle"
+                            y="3"
+                            fill="#e2e8f0"
+                            fontSize="9"
+                            fontWeight="600"
+                          >
+                            {truncateLabel(edge.label, 14)}
+                          </text>
+                        </g>
+                      );
+                    })()}
                   </g>
                 );
               })}

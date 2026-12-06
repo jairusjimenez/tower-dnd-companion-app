@@ -1357,28 +1357,50 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
                           {isDm ? 'ADVANCE PARTY TO' : 'VOTE NEXT WAYPOINT'}
                         </div>
                         <div className="exp-next-btn-row">
-                          {adjacentNodes.map((adj) => {
-                            const visible = Boolean(adj.revealed || (isDm && showSecrets));
-                            const label = visible ? adj.title : 'Unexplored Waypoint';
-                            const votes = Object.values(exp.moveVotes || {}).filter((id) => id === adj.id).length;
-                            const isMyVote = myVoteNodeId === adj.id;
-                            return (
-                              <button
-                                key={adj.id}
-                                type="button"
-                                className={`btn btn-sm ${isMyVote ? 'btn-gold' : 'btn-outline'}`}
-                                disabled={busy}
-                                onClick={() => handleSelectNode(adj.id)}
-                              >
-                                <span>&rarr; {label}</span>
-                                {votes > 0 && (
-                                  <span className="tag tag-cyan" style={{ padding: '1px 6px' }}>
-                                    {votes}/{Math.max(1, livingParty.length)}
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
+                          {(() => {
+                            const curX = Number(currentNode?.x ?? 0);
+                            const hiddenForward = adjacentNodes
+                              .filter(
+                                (a) => !(a.revealed || (isDm && showSecrets)) && Number(a.x ?? 0) >= curX - 5,
+                              )
+                              .sort((a, b) => Number(a.y ?? 0) - Number(b.y ?? 0));
+                            return adjacentNodes.map((adj) => {
+                              const visible = Boolean(adj.revealed || (isDm && showSecrets));
+                              let label = visible ? adj.title : 'Unexplored Waypoint';
+                              if (!visible) {
+                                if (Number(adj.x ?? 0) < curX - 5) {
+                                  label = 'Unexplored (Back)';
+                                } else if (hiddenForward.length > 1) {
+                                  const posIdx = hiddenForward.findIndex((h) => h.id === adj.id);
+                                  const dir =
+                                    posIdx === 0
+                                      ? 'North Path'
+                                      : posIdx === hiddenForward.length - 1
+                                        ? 'South Path'
+                                        : 'Center Path';
+                                  label = `Unexplored (${dir})`;
+                                }
+                              }
+                              const votes = Object.values(exp.moveVotes || {}).filter((id) => id === adj.id).length;
+                              const isMyVote = myVoteNodeId === adj.id;
+                              return (
+                                <button
+                                  key={adj.id}
+                                  type="button"
+                                  className={`btn btn-sm ${isMyVote ? 'btn-gold' : 'btn-outline'}`}
+                                  disabled={busy}
+                                  onClick={() => handleSelectNode(adj.id)}
+                                >
+                                  <span>&rarr; {label}</span>
+                                  {votes > 0 && (
+                                    <span className="tag tag-cyan" style={{ padding: '1px 6px' }}>
+                                      {votes}/{Math.max(1, livingParty.length)}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            });
+                          })()}
                         </div>
                       </div>
                     )}
