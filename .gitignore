@@ -8,3 +8,4 @@ data/.session-secret
 *.pem
 app script keys.txt
 .superpowers/
+.worktrees/
