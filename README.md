@@ -1,4 +1,4 @@
-# The Tower — DnD Companion App (`v1.1`)
+# The Tower — DnD Companion App (`v1.2`)
 
 A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** virtual tabletop and companion app built with **Full-Stack TypeScript, React 18 (Vite), and Fastify**, synchronized live across Dungeon Masters and Adventurers via **Server-Sent Events (SSE)**.
 
@@ -40,7 +40,7 @@ A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** vi
 
 ---
 
-## What's Implemented (`Version 1.1`)
+## What's Implemented (`Version 1.2`)
 
 ### 1. Security, Signed Cookie Sessions & RBAC Onboarding
 - **Two-Step Authentication (`The Tower — DnD Companion App`)**: Clean glassmorphic **Username or Email -> Password** login flow with **no mock accounts or demo quick-login shortcuts**.
@@ -172,6 +172,12 @@ A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** vi
 - **Camp Merchant & Unified Floor 1 Settlement Sync (`MerchantShopPanel`)**:
   - Rescuing the Caravan recruits the **Merchant NPC** and unlocks the **Camp Shop** (`buy_from_merchant` / `sell_to_merchant` with normalized consumable stacking and exact sell-payout buttons); clearing the Abandoned Mine recruits the **Blacksmith** and activates **Anvil / Forge Lv 1** in the exact same Floor 1 Settlement.
 
+### 17. Region Arcs, Beat Completion Unlocks, Builder Pacts & Founding Spawn City (`Version 1.2`)
+- **Region City Auto-Linking & Boss Seeding (`beatUnlocks.ts`, `cityCrafter.ts`, `beatCrafter.ts`)**: Pasting story notes referencing a new region (e.g., *Radiakins — Region of Animals* ruled by *King Whiskers*) automatically creates or links a Biome City with case-insensitive ruler extraction, seeds named bosses (e.g., *Pig King Boardarius*), and adds a **🏰 Visit [City]** shortcut right on the beat HUD.
+- **Idempotent Beat Completion Unlocks**: Completing a combat boss, prompt conclusion, exploration, or settlement build beat automatically grants structured `completionUnlocks` — party-wide **Jobs** (such as **Mage**, channeling the 6 Tower elements via *Spirits of Nature* lore), **Settlement Builder Pacts**, **Recruitable NPCs**, and **City Quest completions**. Unlocked rewards appear in `StoryBeatFinishedModal` with 1-tap **Open Job Picker** and **Visit Settlement** buttons, and are DM-editable in `BeatEditDrawer` and `DmStoryTab`.
+- **Allied Builder Pacts & Stacked Construction Discounts (`shared/settlements.ts`)**: Allied factions (such as *King Whiskers' Beaver Builders*) delegate workers to the party's Floor 1 Home Settlement (`-30%` Gold, `-1` Beat, recruited Builder NPC), with multiple stacked pacts capped at `50%` Gold discount, `2` Beats reduction, and a `>= 1` Beat minimum.
+- **Founding City Progression & Spawn City Seeding (`PlayerSettlementTab`, `DmSettlementTab`)**: Settlements progress through **`Camp` → `Outpost` → `Village` → `Founding City`** while recording party `founderNames`. DMs can promote a settlement to the active **Spawn City** (`isSpawnCity`, exclusive to one settlement) so newly created Adventurers automatically spawn there with founding origin notes.
+
 ---
 
 ## Tech Stack & Project Structure
@@ -199,7 +205,7 @@ dnd-vtt/
 │   ├── auth/                   # scrypt passwords & HMAC-SHA256 HttpOnly cookie sessions
 │   ├── routes/                 # /health, /api/auth/*, /api/state, /api/events, /api/action
 │   ├── actions/                # Zod-validated handlers (session, combat, character, item, map, story)
-│   ├── services/               # dice, art, deities, aiDm, narrator, crafters (beat/city/monster/npc/spell/treasure), terrainEffects
+│   ├── services/               # dice, art, deities, aiDm, narrator, beatUnlocks, crafters (beat/city/monster/npc/spell/treasure), terrainEffects
 │   ├── realtime/               # Role- & character-filtered SSE broadcaster
 │   └── store/                  # initialState, filterState/per-player masking, JsonStateRepository
 ├── client/                     # React + Vite frontend
@@ -215,7 +221,7 @@ dnd-vtt/
 │       ├── components/         # auth/, onboarding/, player/, dm/, arena/ (PlayerCombatHud, DmCombatHud), modals/, common/
 │       └── styles/             # base.css, login.css, layout.css, game.css, modules/ (dm-mobile.css, combat-modals.css, ...)
 ├── tests/
-│   └── integration.test.ts     # 45 unit, persistence, RBAC, Biome Cities, Forges, Chests, Settlement Build & Exploration Hub suites
+│   └── integration.test.ts     # 46 unit, persistence, RBAC, Biome Cities, Forges, Chests, Settlement Build, Exploration Hub & Region Arc suites
 ├── package.json / tsconfig.base.json / tsconfig.server.json
 ├── Dockerfile                  # Multi-stage Node 20 Alpine production build
 ├── render.yaml                 # Render Web Service blueprint
@@ -268,7 +274,7 @@ npm run dev:client
 npm run typecheck
 npm test
 ```
-(`npm test` runs `tsx tests/integration.test.ts` across all 45 suites: shared rules/determinism, `JsonStateRepository` atomic persistence & backup recovery, HttpOnly cookie RBAC & security headers, per-player Observe masking, tactical terrain & elemental combos, Biome Cities & politics, DM Forges, 6 Special Dungeon Chests, Tower Laws & Constellations, Session Chronicle MVP Studio, Combat Integrity, Session Generator, Settlement Build Beat, and Exploration Hub / Job Awakening / Camp Merchant.)
+(`npm test` runs `tsx tests/integration.test.ts` across all 46 suites: shared rules/determinism, `JsonStateRepository` atomic persistence & backup recovery, HttpOnly cookie RBAC & security headers, per-player Observe masking, tactical terrain & elemental combos, Biome Cities & politics, DM Forges, 6 Special Dungeon Chests, Tower Laws & Constellations, Session Chronicle MVP Studio, Combat Integrity, Session Generator, Settlement Build Beat, Exploration Hub / Job Awakening / Camp Merchant, and Region Arc / Beat Completion Unlocks / Builder Pacts / Founding Spawn City.)
 
 ---
 
