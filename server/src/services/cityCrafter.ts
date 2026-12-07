@@ -55,21 +55,34 @@ export interface CityManifestDraft {
 const RULER_NAME_STOPWORDS = new Set([
   'a', 'an', 'the', 'who', 'that', 'which', 'of', 'in', 'on', 'at', 'to', 'for', 'from', 'with',
   'and', 'or', 'but', 'is', 'was', 'are', 'were', 'rules', 'ruled', 'leads', 'led', 'fought',
-  'built', 'founded', 'city', 'kingdom', 'empire', 'clan', 'tribe',
+  'built', 'founded', 'city', 'kingdom', 'empire', 'clan', 'tribe', 'animals', 'beaver', 'race',
+  'can', 'help', 'region',
 ]);
+
+function normalizeRulerWord(w: string): string {
+  const letters = w.replace(/[^a-zA-Z]/g, '');
+  if (letters.length > 0 && letters === letters.toUpperCase()) {
+    return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+  }
+  return w;
+}
 
 function extractPromptRuler(rawPrompt: string): { title: string; name: string } | null {
   if (!rawPrompt) return null;
   const rx =
-    /\b(High Warden|Grand Vizier|Iron Boar|King|Queen|Emperor|Empress|Warlord|Overlord|Archduke|Archduchess|Sultan|Sultana|Chief|Chieftain|Shogun|Archon|Prince|Princess|Duke|Duchess|Baron|Baroness|Lord|Lady|Mayor|Elder)\s+([A-Z][a-zA-Z'’-]+(?:\s+[A-Z][a-zA-Z'’-]+)?)/g;
+    /\b(High Warden|Grand Vizier|Iron Boar|King|Queen|Emperor|Empress|Warlord|Overlord|Archduke|Archduchess|Sultan|Sultana|Chief|Chieftain|Shogun|Archon|Prince|Princess|Duke|Duchess|Baron|Baroness|Lord|Lady|Mayor|Elder)\s+([A-Za-z][a-zA-Z'’-]+(?:\s+[A-Za-z][a-zA-Z'’-]+)?)/gi;
   let match: RegExpExecArray | null;
   while ((match = rx.exec(rawPrompt)) !== null) {
-    const rawTitle = match[1].trim();
+    const rawTitle = match[1]
+      .trim()
+      .split(/\s+/)
+      .map(normalizeRulerWord)
+      .join(' ');
     const rawWords = match[2].trim().split(/\s+/);
     const cleanedWords: string[] = [];
     for (const w of rawWords) {
       if (RULER_NAME_STOPWORDS.has(w.toLowerCase())) break;
-      cleanedWords.push(w);
+      cleanedWords.push(normalizeRulerWord(w));
     }
     if (cleanedWords.length > 0) {
       return {

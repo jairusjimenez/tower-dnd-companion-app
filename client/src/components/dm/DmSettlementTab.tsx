@@ -1,10 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BUILDING_BLUEPRINTS,
   CITY_DISTRICT_KIND_META,
   FLOOR_THEMES,
   ROYAL_DECREE_PRESETS,
+  SETTLEMENT_TIER_META,
   computeCityPriceMultiplier,
+  computeSettlementConstructionModifiers,
+  computeSettlementTier,
   type CityDisposition,
   type CityDistrict,
   type CityDistrictKind,
@@ -70,11 +73,29 @@ function getRelationTagClass(status: CityRelationStatus): string {
 }
 
 export function DmSettlementTab() {
-  const { state, sendAction, pushLocalToast, setActiveBeatDetailId } = useVtt();
+  const {
+    state,
+    sendAction,
+    pushLocalToast,
+    setActiveBeatDetailId,
+    requestedSettlementId,
+    setRequestedSettlementId,
+  } = useVtt();
   const settlements = state?.settlements || [];
 
   const [selectedId, setSelectedId] = useState(settlements[0]?.id || 'settlement-primary');
   const [subTab, setSubTab] = useState<SettlementTabId>('overview');
+
+  useEffect(() => {
+    if (!requestedSettlementId) return;
+    if (settlements.some((s) => s.id === requestedSettlementId)) {
+      setSelectedId(requestedSettlementId);
+      setSelectedDistrictId('all');
+      setIdentityEditingId(null);
+      setSubTab('overview');
+      setRequestedSettlementId(null);
+    }
+  }, [requestedSettlementId, settlements, setRequestedSettlementId]);
 
   // Overview / Identity edit state
   const [overviewDistrictId, setOverviewDistrictId] = useState<string>('');
@@ -345,9 +366,29 @@ export function DmSettlementTab() {
             </select>
 
             <div className="dm-city-pills-row">
-              <span className={`tag ${isCity ? 'tag-gold' : 'tag-cyan'}`}>
-                {isCity ? 'CITY' : 'CAMP'}
-              </span>
+              {isCity ? (
+                <span className="tag tag-gold">CITY</span>
+              ) : (() => {
+                const tier = computeSettlementTier(active);
+                const meta = SETTLEMENT_TIER_META[tier];
+                return (
+                  <>
+                    <span id="dm-settlement-tier-badge" className={`tag ${tier === 'founding_city' ? 'tag-gold' : 'tag-cyan'}`}>
+                      {meta.icon} {meta.label.toUpperCase()}
+                    </span>
+                    {active.isSpawnCity && (
+                      <span id="dm-spawn-city-badge" className="tag tag-purple">
+                        🌟 NEWBIE SPAWN CITY
+                      </span>
+                    )}
+                    {active.founderNames && active.founderNames.length > 0 && (
+                      <span className="tag tag-outline">
+                        Founders: {active.founderNames.join(', ')}
+                      </span>
+                    )}
+                  </>
+                );
+              })()}
               {isCity && (
                 <>
                   <span className="tag tag-cyan">{active.floor || 1}F</span>
@@ -396,6 +437,38 @@ export function DmSettlementTab() {
               >
                 {active.shrineUnlocked ? 'Deity Shrine: UNLOCKED' : 'Deity Shrine: LOCKED'}
               </button>
+              {!isCity && computeSettlementTier(active) !== 'founding_city' && (
+                <button
+                  type="button"
+                  id="btn-dm-promote-founding"
+                  className="btn btn-sm btn-gold"
+                  onClick={() =>
+                    sendAction('settlement_action', {
+                      subAction: 'dm_promote_founding_city',
+                      settlementId: active.id,
+                      promoteToFoundingCity: true,
+                    })
+                  }
+                >
+                  👑 Promote to Founding City
+                </button>
+              )}
+              {!isCity && (
+                <button
+                  type="button"
+                  id="btn-dm-toggle-spawn-city"
+                  className={`btn btn-sm ${active.isSpawnCity ? 'btn-purple' : 'btn-outline'}`}
+                  onClick={() =>
+                    sendAction('settlement_action', {
+                      subAction: 'dm_promote_founding_city',
+                      settlementId: active.id,
+                      isSpawnCity: !active.isSpawnCity,
+                    })
+                  }
+                >
+                  {active.isSpawnCity ? '🌟 Newbie Spawn City: ON' : '🌟 Set as Spawn City'}
+                </button>
+              )}
               {active.id !== 'settlement-primary' && settlements.length > 1 && (
                 <button
                   type="button"
@@ -418,6 +491,27 @@ export function DmSettlementTab() {
             </div>
           </div>
         )}
+
+        {active && !isCity && (active.builderPacts || []).length > 0 && (() => {
+          const mods = computeSettlementConstructionModifiers(active);
+          return (
+            <div
+              id="dm-builder-pacts-bar"
+              className="rpg-city-decree-bar"
+              style={{ marginTop: '8px', display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}
+            >
+              <strong>🦫 Active Builder Pacts:</strong>
+              {(active.builderPacts || []).map((p) => (
+                <span key={p.id} className="tag tag-green">
+                  {p.allyName} ({p.allyRegion}: -{p.goldDiscountPct}% Gold{p.beatReduction > 0 ? `, -${p.beatReduction} Beat` : ''})
+                </span>
+              ))}
+              <span className="small muted">
+                Effective: -{mods.totalGoldDiscountPct}% Gold • -{mods.totalBeatReduction} Beat
+              </span>
+            </div>
+          );
+        })()}
       </section>
 
       {/* 4-TAB NAVIGATION */}

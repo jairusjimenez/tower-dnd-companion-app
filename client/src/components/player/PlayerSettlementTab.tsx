@@ -2,7 +2,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   BUILDING_BLUEPRINTS,
   CITY_DISTRICT_KIND_META,
+  SETTLEMENT_TIER_META,
   computeCityPriceMultiplier,
+  computeSettlementConstructionModifiers,
+  computeSettlementTier,
   isPartyInCombat,
   isSettlementPlotVisible,
   type Character,
@@ -30,7 +33,7 @@ import { MerchantShopPanel } from '../common/MerchantShopPanel';
 const BUILDING_ORDER: SettlementBuildingType[] = ['wall', 'forge', 'alchemy_lab', 'arcane_study', 'inn', 'shrine'];
 
 export function PlayerSettlementTab({ ch }: { ch: Character }) {
-  const { state, sendAction, pushLocalToast } = useVtt();
+  const { state, sendAction, pushLocalToast, requestedSettlementId, setRequestedSettlementId } = useVtt();
   const settlements = state?.settlements || [];
   const [selectedId, setSelectedId] = useState<string>(settlements[0]?.id || 'settlement-primary');
   const [subTab, setSubTab] = useState<'workshops' | 'residents' | 'quests' | 'politics'>('workshops');
@@ -38,6 +41,18 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
   const [activeResident, setActiveResident] = useState<SettlementResident | null>(null);
   const [activeRoyalty, setActiveRoyalty] = useState<CityRoyalty | null>(null);
   const [enchantSlot, setEnchantSlot] = useState<EquipmentSlot>('mainHand');
+
+  useEffect(() => {
+    if (!requestedSettlementId) return;
+    if (settlements.some((s) => s.id === requestedSettlementId)) {
+      setSelectedId(requestedSettlementId);
+      setActiveWorkshop(null);
+      setActiveResident(null);
+      setActiveRoyalty(null);
+      setSubTab('workshops');
+      setRequestedSettlementId(null);
+    }
+  }, [requestedSettlementId, settlements, setRequestedSettlementId]);
 
   const settlement = settlements.find((s) => s.id === selectedId) || settlements[0];
   const isLocked = state ? isPartyInCombat(state) : false;
@@ -86,6 +101,14 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
   }
 
   const isCity = settlement.kind === 'city';
+  const settlementTier = computeSettlementTier(settlement);
+  const tierMeta = SETTLEMENT_TIER_META[settlementTier];
+  const builderPacts = settlement.builderPacts || [];
+  const buildMods = computeSettlementConstructionModifiers(settlement);
+  const founderLabel =
+    settlement.founderNames && settlement.founderNames.length > 0
+      ? settlement.founderNames.join(', ')
+      : settlement.ownerPartyName;
   const districts = settlement.districts || [];
   const myToken = settlement.playerPositions?.[ch.id];
   const activeDistrict = isCity
@@ -164,7 +187,17 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
                     <span className="tag tag-green">{(settlement.biome || 'forest').toUpperCase()}</span>
                   </>
                 ) : (
-                  isVisitor && <span className="tag tag-cyan">VISITING</span>
+                  <>
+                    <span id="player-settlement-tier-badge" className={`tag ${settlementTier === 'founding_city' ? 'tag-gold' : 'tag-cyan'}`}>
+                      {tierMeta.icon} {tierMeta.label}
+                    </span>
+                    {settlement.isSpawnCity && (
+                      <span id="player-spawn-city-badge" className="tag tag-purple">
+                        🌟 Newbie Spawn City
+                      </span>
+                    )}
+                    {isVisitor && <span className="tag tag-cyan">VISITING</span>}
+                  </>
                 )}
                 <span className="tag tag-gold">{buildings.filter((b) => b.level >= 1).length} Active</span>
                 <span className="tag tag-green">{livePlayers.length} Online</span>
@@ -172,7 +205,7 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
               <div className="muted small" style={{ marginTop: '2px' }}>
                 {isCity
                   ? `${settlement.cultureTag || settlement.ownerPartyName} • ${districts.length} Districts • ${royalties.length} Royalties`
-                  : `Founded by ${settlement.ownerPartyName} • ${residents.length} Resident${residents.length === 1 ? '' : 's'}`}
+                  : `Founded by ${founderLabel} • ${residents.length} Resident${residents.length === 1 ? '' : 's'}`}
               </div>
             </div>
           </div>
@@ -216,6 +249,26 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
         {isCity && economy?.activeDecree && (
           <div className="rpg-city-decree-bar">
             <strong>📜 {economy.activeDecree.title}:</strong> {economy.activeDecree.effectText}
+          </div>
+        )}
+
+        {!isCity && builderPacts.length > 0 && (
+          <div
+            id="player-builder-pacts-bar"
+            className="rpg-city-decree-bar"
+            style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}
+          >
+            <strong>🦫 Allied Builders:</strong>
+            {builderPacts.map((p) => (
+              <span key={p.id} className="tag tag-green">
+                {p.allyName} ({p.allyRegion}: -{p.goldDiscountPct}% Gold{p.beatReduction > 0 ? `, -${p.beatReduction} Beat` : ''})
+              </span>
+            ))}
+            {builderPacts.length > 1 && (
+              <span className="small muted">
+                Total active: -{buildMods.totalGoldDiscountPct}% Gold, -{buildMods.totalBeatReduction} Beat
+              </span>
+            )}
           </div>
         )}
 

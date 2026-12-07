@@ -6725,7 +6725,283 @@ CREATE A RELIGION SPOT - DEITY OF CHOICE`;
     assert.ok(finalSett.residents.some((r: any) => r.role === 'blacksmith'), 'Settlement must have Blacksmith resident');
     assert.ok(finalSett.buildings.some((b: any) => b.type === 'forge' && b.level >= 1), 'Settlement must have Lv1 Forge/Anvil');
 
-    console.log('ALL 45 PRODUCTION TEST SUITES PASSED!');
+    // =========================================================================
+    // TEST 46: Region Arc (Radiakins / King Whiskers / Boardarius), Beat Completion
+    //          Unlocks (Mage + Allied Builder Pact), Discounts & Founding Spawn City
+    // =========================================================================
+    console.log('Running Test 46: Region Arc, Beat Unlocks, Builder Pacts & Founding Spawn City...');
+
+    const subChapter3Notes = `3rd Sub Chapter
+GO TO THE NEXT REGION: “RADIAKINS”, REGION OF ANIMALS
+KING OF ANIMALS - KING WHISKERS - BEAVER RACE
+CAN HELP WITH THE CONSTRUCTION OF SETTLEMENT
+
+HELP DEFEAT THE PIG KING - BOARDARIUS
+MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
+
+    // 46.1 Manifest 3rd Sub Chapter outline -> Region Arrival (narration) + Boss Defeat (combat)
+    const sc3Res = await dm.action('session_plan_action', {
+      subAction: 'skim_session_outline',
+      floor: 2,
+      rawNotes: subChapter3Notes,
+      skipAi: true,
+    });
+    assert.strictEqual(sc3Res.status, 200, `skim_session_outline failed: ${JSON.stringify(sc3Res.data)}`);
+    const sc3Session = sc3Res.data.session;
+    assert.ok(sc3Session && /3rd Sub Chapter/i.test(sc3Session.title), `Expected 3rd Sub Chapter title, got ${sc3Session?.title}`);
+    assert.strictEqual(sc3Session.outline.length, 2, `Expected 2 beats, got ${sc3Session.outline.length}`);
+    assert.strictEqual(sc3Session.outline[0].beatType, 'narration', 'Beat 1 (Region Arrival) should be narration');
+    assert.strictEqual(sc3Session.outline[1].beatType, 'combat', 'Beat 2 (Boardarius Boss) should be combat');
+
+    // 46.2 Create Region Arrival beat -> auto-links Radiakins Biome City; second creation reuses same city (no duplicates)
+    const arrivalAddRes1 = await dm.action('story_action', {
+      subAction: 'add_beat',
+      title: sc3Session.outline[0].title,
+      beatType: 'narration',
+      floor: 2,
+      narration: sc3Session.outline[0].sourceNotes,
+      sessionId: sc3Session.id,
+      outlineItemId: sc3Session.outline[0].id,
+      presentNow: true,
+    });
+    assert.strictEqual(arrivalAddRes1.status, 200);
+    const arrivalBeat1 = arrivalAddRes1.data.beat;
+    assert.ok(arrivalBeat1.linkedSettlementId, 'Region Arrival beat must auto-link Radiakins city');
+
+    const afterArrival1State = await dm.get('/api/state');
+    const radiakinsCity = afterArrival1State.data.settlements.find((s: any) => s.id === arrivalBeat1.linkedSettlementId);
+    assert.ok(radiakinsCity, 'Radiakins city must exist in settlements');
+    assert.strictEqual(radiakinsCity.kind, 'city');
+    assert.match(radiakinsCity.name, /Radiakins/i);
+    assert.ok(
+      (radiakinsCity.royalties || []).some((r: any) => /Whiskers/i.test(`${r.title} ${r.name}`)),
+      'Radiakins must feature King Whiskers royalty',
+    );
+    const cityCountBeforeDup = afterArrival1State.data.settlements.filter((s: any) => s.kind === 'city').length;
+
+    const arrivalAddRes2 = await dm.action('story_action', {
+      subAction: 'add_beat',
+      title: 'Return to Radiakins',
+      beatType: 'narration',
+      floor: 2,
+      narration: sc3Session.outline[0].sourceNotes,
+      presentNow: false,
+    });
+    assert.strictEqual(arrivalAddRes2.status, 200);
+    assert.strictEqual(
+      arrivalAddRes2.data.beat.linkedSettlementId,
+      radiakinsCity.id,
+      'Re-creating a Radiakins arrival beat must reuse existing Radiakins city ID',
+    );
+    const afterArrival2State = await dm.get('/api/state');
+    assert.strictEqual(
+      afterArrival2State.data.settlements.filter((s: any) => s.kind === 'city').length,
+      cityCountBeforeDup,
+      'No duplicate Radiakins city may be created',
+    );
+
+    // 46.3 Manifest & Create Floor 2 Boss Beat (Pig King Boardarius) -> Boss encounter + Mage + Beaver Builders unlock
+    const bossDraftRes = await dm.action('story_action', {
+      subAction: 'manifest_beat_draft',
+      prompt: sc3Session.outline[1].sourceNotes,
+      sessionId: sc3Session.id,
+      beatType: 'combat',
+      floor: 2,
+      skipAi: true,
+    });
+    assert.strictEqual(bossDraftRes.status, 200);
+    const bossDraft = bossDraftRes.data.draft;
+    assert.ok(
+      bossDraft.encounters.some((e: any) => /Pig King Boardarius/i.test(e.name)),
+      `Expected Pig King Boardarius boss encounter, got ${JSON.stringify(bossDraft.encounters)}`,
+    );
+    assert.ok(
+      (bossDraft.completionUnlocks || []).some((u: any) => u.kind === 'job' && u.jobId === 'mage'),
+      'Boss draft must include Mage job unlock',
+    );
+    assert.ok(
+      (bossDraft.completionUnlocks || []).some((u: any) => u.kind === 'builder_pact'),
+      'Boss draft must include Allied Builder Pact unlock',
+    );
+
+    const bossBeatRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      title: bossDraft.title,
+      beatType: 'combat',
+      floor: 2,
+      narration: bossDraft.narration,
+      encounters: bossDraft.encounters,
+      completionUnlocks: bossDraft.completionUnlocks,
+      sessionId: sc3Session.id,
+      outlineItemId: sc3Session.outline[1].id,
+      presentNow: true,
+    });
+    assert.strictEqual(bossBeatRes.status, 200);
+    const bossBeatId = bossBeatRes.data.beat.id;
+
+    // 46.4 Resolve Floor 2 Boss Beat -> Mage unlocked + Beaver Builders attached to Floor 1 Home Settlement (idempotent)
+    const resolveBoss1 = await dm.action('story_action', {
+      subAction: 'update_beat',
+      beatId: bossBeatId,
+      status: 'resolved',
+    });
+    assert.strictEqual(resolveBoss1.status, 200);
+    assert.strictEqual(resolveBoss1.data.beat.completionUnlocksGranted, true);
+
+    // Re-resolving must NOT duplicate unlocked jobs, builder pacts, or Beaver Builder resident
+    const resolveBoss2 = await dm.action('story_action', {
+      subAction: 'update_beat',
+      beatId: bossBeatId,
+      status: 'resolved',
+    });
+    assert.strictEqual(resolveBoss2.status, 200);
+
+    const afterBossState = await dm.get('/api/state');
+    const unlockedMages = (afterBossState.data.unlockedJobs || []).filter((j: any) => j.id === 'mage');
+    assert.strictEqual(unlockedMages.length, 1, 'Mage job must be unlocked exactly once');
+    assert.match(unlockedMages[0].description, /Spirits of Nature/i, 'Mage job must include Spirits of Nature flavor');
+
+    const floor1Home = afterBossState.data.settlements.find((s: any) => s.id === 'settlement-primary');
+    assert.ok(floor1Home, 'Floor 1 Home Settlement must exist');
+    assert.strictEqual(
+      (floor1Home.builderPacts || []).length,
+      1,
+      'Floor 2 Boss builder_pact must attach to unified Floor 1 Home Settlement exactly once',
+    );
+    assert.strictEqual(floor1Home.builderPacts[0].goldDiscountPct, 30);
+    assert.strictEqual(floor1Home.builderPacts[0].beatReduction, 1);
+    const beaverResidents = (floor1Home.residents || []).filter((r: any) => /Beaver|Timberpaw/i.test(r.name));
+    assert.strictEqual(beaverResidents.length, 1, 'Beaver Builder resident must be added exactly once');
+
+    // 46.5 Builder Pact Construction Discount (-30% Gold, -1 Beat) + Stacked Pact 50% Cap & Min 1 Beat
+    await dm.action('update_character', {
+      characterId: heroChar.id,
+      updates: { currency: { gold: 1000, manaStones: 20 } },
+    });
+
+    // Alchemy Lab Lv 1: base 50G, 1 beat -> 35G, 1 beat (min 1)
+    const fundAlchLv1 = await heroPlayer.action('settlement_action', {
+      subAction: 'start_or_fund_building',
+      settlementId: floor1Home.id,
+      buildingType: 'alchemy_lab',
+      gold: 35,
+      manaStones: 1,
+    });
+    assert.strictEqual(fundAlchLv1.status, 200);
+    assert.strictEqual(fundAlchLv1.data.building.requiredGold, 35, '30% discount on 50G -> 35G');
+    assert.strictEqual(fundAlchLv1.data.building.beatsRequired, 1, 'beatsRequired must stay >= 1');
+    assert.strictEqual(fundAlchLv1.data.building.status, 'under_construction');
+
+    // Finish Lv 1 and start Lv 2 upgrade: base 140G, 2 beats -> 98G, 1 beat
+    await dm.action('settlement_action', {
+      subAction: 'dm_advance_building',
+      settlementId: floor1Home.id,
+      buildingType: 'alchemy_lab',
+      completeNow: true,
+    });
+    const fundAlchLv2 = await heroPlayer.action('settlement_action', {
+      subAction: 'start_or_fund_building',
+      settlementId: floor1Home.id,
+      buildingType: 'alchemy_lab',
+      gold: 98,
+      manaStones: 3,
+    });
+    assert.strictEqual(fundAlchLv2.status, 200);
+    assert.strictEqual(fundAlchLv2.data.building.requiredGold, 98, '30% discount on 140G -> 98G');
+    assert.strictEqual(fundAlchLv2.data.building.beatsRequired, 1, '-1 beat reduction on 2 beats -> 1 beat');
+
+    // Add a second 30% Builder Pact via another beat to verify 50% cap & >= 1 beat floor
+    const pact2BeatRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      title: 'Otter Engineering Alliance',
+      beatType: 'narration',
+      floor: 2,
+      completionUnlocks: [
+        {
+          id: 'pact-otters-2',
+          kind: 'builder_pact',
+          allyName: 'Otter Engineers',
+          allyRegion: 'Rivermarch',
+          goldDiscountPct: 30,
+          beatReduction: 2,
+          label: 'Otter Engineers (-30% Gold, -2 Beats)',
+        },
+      ],
+      presentNow: true,
+    });
+    assert.strictEqual(pact2BeatRes.status, 200);
+    await dm.action('story_action', {
+      subAction: 'update_beat',
+      beatId: pact2BeatRes.data.beat.id,
+      status: 'resolved',
+    });
+
+    // Arcane Study Lv 1: base 70G, 1 beat -> capped 50% = 35G, 1 beat
+    const fundArcane = await heroPlayer.action('settlement_action', {
+      subAction: 'start_or_fund_building',
+      settlementId: floor1Home.id,
+      buildingType: 'arcane_study',
+      gold: 35,
+      manaStones: 2,
+    });
+    assert.strictEqual(fundArcane.status, 200);
+    assert.strictEqual(fundArcane.data.building.requiredGold, 35, 'Stacked 30%+30% pacts must cap at 50% (70G -> 35G)');
+    assert.strictEqual(fundArcane.data.building.beatsRequired, 1, 'Stacked beat reduction must keep beatsRequired >= 1');
+
+    // 46.6 Founding City Promotion, Single Active isSpawnCity Invariant & Newbie Spawn Seeding
+    const playerPromoteDenied = await heroPlayer.action('settlement_action', {
+      subAction: 'dm_promote_founding_city',
+      settlementId: floor1Home.id,
+      promoteToFoundingCity: true,
+      isSpawnCity: true,
+    });
+    assert.strictEqual(playerPromoteDenied.status, 403, 'Non-DM must receive 403 on dm_promote_founding_city');
+
+    // Temporarily mark Radiakins as spawn city, then promote Floor 1 Home Settlement -> Radiakins must clear
+    await dm.action('settlement_action', {
+      subAction: 'dm_promote_founding_city',
+      settlementId: radiakinsCity.id,
+      isSpawnCity: true,
+    });
+    const promoteHomeRes = await dm.action('settlement_action', {
+      subAction: 'dm_promote_founding_city',
+      settlementId: floor1Home.id,
+      promoteToFoundingCity: true,
+      isSpawnCity: true,
+    });
+    assert.strictEqual(promoteHomeRes.status, 200);
+    assert.strictEqual(promoteHomeRes.data.settlement.settlementTier, 'founding_city');
+    assert.strictEqual(promoteHomeRes.data.settlement.isSpawnCity, true);
+
+    const postPromoteState = await dm.get('/api/state');
+    const updatedRadiakins = postPromoteState.data.settlements.find((s: any) => s.id === radiakinsCity.id);
+    assert.strictEqual(updatedRadiakins.isSpawnCity, false, 'Promoting another Spawn City must clear previous isSpawnCity');
+
+    // Invite a brand-new Adventurer -> spawns at Founding City with Founders in origin notes + playerPositions
+    const newbieInviteRes = await dm.action('dm_manage_invites', {
+      subAction: 'add',
+      email: 'newbie.spawn@tower.gg',
+      characterId: '__new__',
+      characterName: 'Rookie Finn',
+      race: 'Human',
+      className: 'Novice',
+    });
+    assert.strictEqual(newbieInviteRes.status, 200);
+    const postNewbieState = await dm.get('/api/state');
+    const newbieCharId = postNewbieState.data.playerAccounts['newbie.spawn@tower.gg']?.characterId;
+    assert.ok(newbieCharId, 'Newbie Adventurer characterId must exist');
+    const newbieChar = postNewbieState.data.characters[newbieCharId];
+    const spawnCityFinal = postNewbieState.data.settlements.find((s: any) => s.id === floor1Home.id);
+    assert.ok(
+      newbieChar.notes.includes(spawnCityFinal.name),
+      `Newbie notes must mention Spawn City "${spawnCityFinal.name}", got: ${newbieChar.notes}`,
+    );
+    assert.ok(
+      spawnCityFinal.playerPositions?.[newbieCharId],
+      'Newbie Adventurer must be placed in Spawn City playerPositions',
+    );
+
+    console.log('ALL 46 PRODUCTION TEST SUITES PASSED!');
     } finally {
       await t4App.close();
       fs.rmSync(t4TempDir, { recursive: true, force: true });

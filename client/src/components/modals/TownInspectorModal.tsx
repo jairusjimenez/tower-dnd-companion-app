@@ -3,9 +3,11 @@ import { createPortal } from 'react-dom';
 import {
   BUILDING_BLUEPRINTS,
   CRAFTING_RECIPES,
+  applyConstructionModifiers,
   checkRecipeCityEligibility,
   computeCityPriceMultiplier,
   computeEffectiveGoldCost,
+  computeSettlementConstructionModifiers,
   getCanonicalCityBiome,
   type Character,
   type CityRoyalty,
@@ -400,10 +402,15 @@ export function TownInspectorModal({
   const enchantBaseGold = 30;
   const enchantPreviewGold = computeEffectiveGoldCost(enchantBaseGold, settlement);
 
-  const goldTarget = isFunding && b ? b.requiredGold : nextSpec?.requiredGold || 0;
+  const buildMods = computeSettlementConstructionModifiers(settlement);
+  const adjustedNextSpec = nextSpec ? applyConstructionModifiers(nextSpec, buildMods) : null;
+  const hasBuilderDiscount = buildMods.totalGoldDiscountPct > 0 || buildMods.totalBeatReduction > 0;
+
+  const goldTarget = isFunding && b ? b.requiredGold : adjustedNextSpec?.requiredGold ?? nextSpec?.requiredGold ?? 0;
   const goldCur = isFunding && b ? b.fundedGold : 0;
   const stoneTarget = isFunding && b ? b.requiredManaStones : nextSpec?.requiredManaStones || 0;
   const stoneCur = isFunding && b ? b.fundedManaStones : 0;
+  const beatsPreview = isFunding && b ? b.beatsRequired : adjustedNextSpec?.beatsRequired ?? nextSpec?.beatsRequired ?? 1;
   const goldPct = goldTarget > 0 ? Math.min(100, Math.round((goldCur / goldTarget) * 100)) : 100;
   const stonePct = stoneTarget > 0 ? Math.min(100, Math.round((stoneCur / stoneTarget) * 100)) : 100;
 
@@ -511,9 +518,17 @@ export function TownInspectorModal({
                       {isFunding ? `Funding Lv ${b?.targetLevel}` : curLevel === 0 ? 'Build Lv 1' : `Upgrade to Lv ${nextSpec.level}`}
                     </strong>
                     <span className="small muted">
-                      {nextSpec.beatsRequired} Beat{nextSpec.beatsRequired > 1 ? 's' : ''} after funding
+                      {beatsPreview} Beat{beatsPreview > 1 ? 's' : ''} after funding
+                      {!isFunding && nextSpec.beatsRequired > beatsPreview ? ` (base ${nextSpec.beatsRequired})` : ''}
                     </span>
                   </div>
+
+                  {hasBuilderDiscount && (
+                    <div className="small" style={{ color: '#6ee7b7' }}>
+                      🦫 Allied Builder Pact active: -{buildMods.totalGoldDiscountPct}% Gold
+                      {buildMods.totalBeatReduction > 0 ? ` • -${buildMods.totalBeatReduction} Beat (min 1)` : ''}
+                    </div>
+                  )}
 
                   {goldTarget > 0 && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
@@ -523,6 +538,11 @@ export function TownInspectorModal({
                         </span>
                         <span>
                           {goldCur} / {goldTarget}G
+                          {!isFunding && nextSpec.requiredGold > goldTarget && (
+                            <span className="muted" style={{ marginLeft: '5px', textDecoration: 'line-through' }}>
+                              {nextSpec.requiredGold}G
+                            </span>
+                          )}
                         </span>
                       </div>
                       <div className="rpg-town-progress-track">
@@ -568,7 +588,7 @@ export function TownInspectorModal({
                       className="btn btn-xs btn-outline"
                       disabled={isLocked}
                       onClick={() => {
-                        const remG = b?.status === 'funding' ? b.requiredGold - b.fundedGold : nextSpec.requiredGold;
+                        const remG = b?.status === 'funding' ? b.requiredGold - b.fundedGold : goldTarget;
                         const remS = b?.status === 'funding' ? b.requiredManaStones - b.fundedManaStones : nextSpec.requiredManaStones;
                         onFundBuilding(activeWorkshop, Math.min(gold, Math.max(0, remG)), Math.min(stones, Math.max(0, remS)));
                       }}
