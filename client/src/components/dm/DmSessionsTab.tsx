@@ -75,12 +75,23 @@ export function DmSessionsTab({
   const [expandedNotesIds, setExpandedNotesIds] = useState<Record<string, boolean>>({});
   const [showRawNotes, setShowRawNotes] = useState(false);
 
-  // One-at-a-time beat generation review state
-  const [generatingItemId, setGeneratingItemId] = useState<string | null>(null);
-  const [reviewItemId, setReviewItemId] = useState<string | null>(null);
-  const [reviewDraft, setReviewDraft] = useState<ManifestedDraftPayload | null>(null);
+  // Per-item beat generation & review state (isolated so concurrent generates never clobber drafts)
+  const [generatingByItem, setGeneratingByItem] = useState<Record<string, boolean>>({});
+  const [draftsByItem, setDraftsByItem] = useState<Record<string, ManifestedDraftPayload>>({});
+  const [activeReviewItemId, setActiveReviewItemId] = useState<string | null>(null);
   const [reviewSelectedNodeId, setReviewSelectedNodeId] = useState<string | null>(null);
   const [savingBeat, setSavingBeat] = useState(false);
+
+  const reviewDraft = activeReviewItemId ? draftsByItem[activeReviewItemId] ?? null : null;
+
+  const updateActiveReviewDraft = (updater: (prev: ManifestedDraftPayload) => ManifestedDraftPayload) => {
+    if (!activeReviewItemId) return;
+    setDraftsByItem((prev) => {
+      const current = prev[activeReviewItemId];
+      if (!current) return prev;
+      return { ...prev, [activeReviewItemId]: updater(current) };
+    });
+  };
 
   const unlockedFloors = useMemo(
     () => (state?.map?.floors || []).filter((f) => Number(f.number) >= 1),
@@ -122,8 +133,8 @@ export function DmSessionsTab({
         setSelectedSessionId(res.session.id);
         setRawNotes('');
         setTitleHint('');
-        setReviewItemId(null);
-        setReviewDraft(null);
+        setActiveReviewItemId(null);
+        setDraftsByItem({});
         pushLocalToast({
           title: 'SESSION OUTLINE READY',
           message: `Skimmed "${res.session.title}" into ${res.session.outline.length} beat(s)${res.usedAi ? ' with AI' : ''}.`,
@@ -205,10 +216,15 @@ export function DmSessionsTab({
 
   const handleRemoveOutlineItem = async (sess: CampaignSession, itemId: string) => {
     const next = sess.outline.filter((it) => it.id !== itemId);
-    if (reviewItemId === itemId) {
-      setReviewItemId(null);
-      setReviewDraft(null);
+    if (activeReviewItemId === itemId) {
+      setActiveReviewItemId(null);
     }
+    setDraftsByItem((prev) => {
+      if (!prev[itemId]) return prev;
+      const nextMap = { ...prev };
+      delete nextMap[itemId];
+      return nextMap;
+    });
     await persistOutline(sess, next);
   };
 
@@ -226,7 +242,7 @@ export function DmSessionsTab({
   };
 
   const handleGenerateBeatForItem = async (sess: CampaignSession, item: SessionOutlineItem) => {
-    setGeneratingItemId(item.id);
+    setGeneratingByItem((prev) => ({ ...prev, [item.id]: true }));
     try {
       const floorObj = (state.map?.floors || []).find((f) => Number(f.number) === Number(item.floor || sess.floor));
       const themeId = floorObj?.theme || 'forest';
@@ -255,21 +271,25 @@ export function DmSessionsTab({
           ...res.draft,
           title: res.draft.title || `${item.floor || sess.floor}F • ${item.title}`,
         };
-        setReviewItemId(item.id);
-        setReviewDraft(draftWithTitle);
+        setDraftsByItem((prev) => ({ ...prev, [item.id]: draftWithTitle }));
+        setActiveReviewItemId(item.id);
         const firstEditable =
           draftWithTitle.exploration?.nodes.find((n) => n.kind !== 'origin' && n.kind !== 'destination') ||
           draftWithTitle.exploration?.nodes[0];
         setReviewSelectedNodeId(firstEditable?.id || null);
       }
     } finally {
-      setGeneratingItemId(null);
+      setGeneratingByItem((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
     }
   };
 
   const updateReviewExplorationNode = (nodeId: string, patch: Partial<ExplorationNode>) => {
-    setReviewDraft((prev) => {
-      if (!prev?.exploration) return prev;
+    updateActiveReviewDraft((prev) => {
+      if (!prev.exploration) return prev;
       return {
         ...prev,
         exploration: {
@@ -281,8 +301,9 @@ export function DmSessionsTab({
   };
 
   const handleSaveReviewBeat = async (sess: CampaignSession, item: SessionOutlineItem) => {
-    if (!reviewDraft || savingBeat) return;
-    if (!reviewDraft.title.trim()) {
+    const draftToSave = draftsByItem[item.id];
+    if (!draftToSave || savingBeat) return;
+    if (!draftToSave.title.trim()) {
       pushLocalToast({ title: 'TITLE REQUIRED', message: 'Enter a Beat Title before saving.', category: 'warning' });
       return;
     }
@@ -290,43 +311,49 @@ export function DmSessionsTab({
     try {
       const res = await sendAction<{ beat?: { id: string } }>('story_action', {
         subAction: 'add_beat',
-        title: reviewDraft.title.trim(),
-        beatType: reviewDraft.beatType,
-        floor: reviewDraft.floor || item.floor || sess.floor,
-        xpReward: reviewDraft.xpReward,
-        maxRounds: reviewDraft.maxRounds,
-        gridSize: reviewDraft.gridSize,
-        narration: reviewDraft.narration,
-        dmSecret: reviewDraft.dmSecret,
-        biome: reviewDraft.biome,
-        terrain: reviewDraft.terrain,
-        encounters: reviewDraft.encounters,
-        npcs: reviewDraft.npcs,
-        chests: reviewDraft.chests,
-        treasures: reviewDraft.treasures,
-        newRosterEntries: reviewDraft.newRosterEntries,
-        ...(reviewDraft.exploration ? { exploration: reviewDraft.exploration } : {}),
-        ...(reviewDraft.settlementBuild ? { settlementBuild: reviewDraft.settlementBuild } : {}),
-        ...(reviewDraft.explorationHub ? { explorationHub: reviewDraft.explorationHub } : {}),
-        ...(reviewDraft.completionUnlocks?.length ? { completionUnlocks: reviewDraft.completionUnlocks } : {}),
+        title: draftToSave.title.trim(),
+        beatType: draftToSave.beatType,
+        floor: draftToSave.floor || item.floor || sess.floor,
+        xpReward: draftToSave.xpReward,
+        maxRounds: draftToSave.maxRounds,
+        gridSize: draftToSave.gridSize,
+        narration: draftToSave.narration,
+        dmSecret: draftToSave.dmSecret,
+        biome: draftToSave.biome,
+        terrain: draftToSave.terrain,
+        encounters: draftToSave.encounters,
+        npcs: draftToSave.npcs,
+        chests: draftToSave.chests,
+        treasures: draftToSave.treasures,
+        newRosterEntries: draftToSave.newRosterEntries,
+        ...(draftToSave.exploration ? { exploration: draftToSave.exploration } : {}),
+        ...(draftToSave.settlementBuild ? { settlementBuild: draftToSave.settlementBuild } : {}),
+        ...(draftToSave.explorationHub ? { explorationHub: draftToSave.explorationHub } : {}),
+        ...(draftToSave.completionUnlocks?.length ? { completionUnlocks: draftToSave.completionUnlocks } : {}),
         ...(item.sourceNotes ? { sourcePrompt: item.sourceNotes } : {}),
-        ...(reviewDraft.promptQuestion
+        ...(draftToSave.promptQuestion
           ? {
-              promptQuestion: reviewDraft.promptQuestion,
-              promptOptions: reviewDraft.promptOptions,
-              promptBranches: reviewDraft.promptBranches,
+              promptQuestion: draftToSave.promptQuestion,
+              promptOptions: draftToSave.promptOptions,
+              promptBranches: draftToSave.promptBranches,
             }
           : {}),
         sessionId: sess.id,
         outlineItemId: item.id,
       });
       if (res?.beat) {
-        setReviewItemId(null);
-        setReviewDraft(null);
-        setReviewSelectedNodeId(null);
+        setDraftsByItem((prev) => {
+          const next = { ...prev };
+          delete next[item.id];
+          return next;
+        });
+        if (activeReviewItemId === item.id) {
+          setActiveReviewItemId(null);
+          setReviewSelectedNodeId(null);
+        }
         pushLocalToast({
           title: 'BEAT SAVED TO SESSION',
-          message: `"${reviewDraft.title.trim()}" added to ${sess.title}.`,
+          message: `"${draftToSave.title.trim()}" added to ${sess.title}.`,
           category: 'loot',
         });
       }
@@ -486,8 +513,7 @@ export function DmSessionsTab({
                         className={`btn btn-xs ${isSelected ? 'btn-purple' : 'btn-outline'}`}
                         onClick={() => {
                           setSelectedSessionId(sess.id);
-                          setReviewItemId(null);
-                          setReviewDraft(null);
+                          setActiveReviewItemId(null);
                         }}
                       >
                         {isSelected ? 'Viewing Outline' : 'View Outline'}
@@ -557,8 +583,9 @@ export function DmSessionsTab({
             <div className="list-stack" id="dm-session-outline-list">
               {selectedSession.outline.map((item, idx) => {
                 const isBuilt = Boolean(item.generatedBeatId);
-                const isGenerating = generatingItemId === item.id;
-                const isReviewing = reviewItemId === item.id && Boolean(reviewDraft);
+                const isGenerating = Boolean(generatingByItem[item.id]);
+                const hasUnsavedDraft = Boolean(draftsByItem[item.id]);
+                const isReviewing = activeReviewItemId === item.id && Boolean(reviewDraft);
                 const notesExpanded = Boolean(expandedNotesIds[item.id]);
 
                 return (
@@ -633,6 +660,22 @@ export function DmSessionsTab({
                         >
                           {notesExpanded ? 'Hide Notes' : 'Notes'}
                         </button>
+                        {hasUnsavedDraft && !isReviewing && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-gold"
+                            onClick={() => {
+                              setActiveReviewItemId(item.id);
+                              const firstEditable =
+                                draftsByItem[item.id]?.exploration?.nodes.find(
+                                  (n) => n.kind !== 'origin' && n.kind !== 'destination',
+                                ) || draftsByItem[item.id]?.exploration?.nodes[0];
+                              setReviewSelectedNodeId(firstEditable?.id || null);
+                            }}
+                          >
+                            Review Draft
+                          </button>
+                        )}
                         {isBuilt && item.generatedBeatId ? (
                           <>
                             <button
@@ -704,7 +747,7 @@ export function DmSessionsTab({
                               type="text"
                               value={reviewDraft.title}
                               onChange={(e) =>
-                                setReviewDraft((prev) => (prev ? { ...prev, title: e.target.value } : prev))
+                                updateActiveReviewDraft((prev) => ({ ...prev, title: e.target.value }))
                               }
                             />
                           </label>
@@ -714,7 +757,7 @@ export function DmSessionsTab({
                               rows={2}
                               value={reviewDraft.narration}
                               onChange={(e) =>
-                                setReviewDraft((prev) => (prev ? { ...prev, narration: e.target.value } : prev))
+                                updateActiveReviewDraft((prev) => ({ ...prev, narration: e.target.value }))
                               }
                             />
                           </label>
@@ -893,8 +936,12 @@ export function DmSessionsTab({
                               type="button"
                               className="btn btn-sm btn-outline"
                               onClick={() => {
-                                setReviewItemId(null);
-                                setReviewDraft(null);
+                                setDraftsByItem((prev) => {
+                                  const next = { ...prev };
+                                  delete next[item.id];
+                                  return next;
+                                });
+                                setActiveReviewItemId(null);
                               }}
                             >
                               Cancel

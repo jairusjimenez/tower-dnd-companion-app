@@ -18,6 +18,8 @@ import {
 import {
   advanceSettlementConstructionOnBeatResolved,
   applyGoldBonus,
+  awardBeatCompletionXpOnce,
+  clearPartyCombatEffects,
   createInventoryItem,
   grantXpToCharacter,
   logPlayerHistory,
@@ -44,12 +46,13 @@ export function checkAndTriggerBeatVictory(ctx: ActionRequestContext, beat: Stor
 
   const log = beat.defeatedLog || [];
   beat.status = 'resolved';
+  const beatXp = awardBeatCompletionXpOnce(ctx, beat);
   beat.victorySummary = {
     timestamp: new Date().toISOString(),
     roundsTaken: Math.max(1, Number(ctx.state.combat?.round || 1)),
     monstersDefeated: log.length,
     defeatedMonsterNames: log.map((d) => d.monsterName),
-    totalXpGained: log.reduce((acc, d) => acc + Number(d.xpGained || 0), 0),
+    totalXpGained: log.reduce((acc, d) => acc + Number(d.xpGained || 0), 0) + beatXp,
     totalGoldGained: log.reduce((acc, d) => acc + Number(d.goldGained || 0), 0),
     totalManaStonesGained: log.reduce((acc, d) => acc + Number(d.manaStonesGained || 0), 0),
     itemsLooted: log.flatMap((d) => d.items || []),
@@ -57,6 +60,7 @@ export function checkAndTriggerBeatVictory(ctx: ActionRequestContext, beat: Stor
   ctx.state.combat.active = false;
   ctx.state.pendingReactions = [];
   ctx.state.lastResolvedClash = null;
+  clearPartyCombatEffects(ctx);
   pushSystemToast(ctx, {
     title: 'VICTORY!',
     message: `All ${log.length} monster${log.length === 1 ? '' : 's'} defeated in "${beat.title}"!`,

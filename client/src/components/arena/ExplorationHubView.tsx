@@ -30,7 +30,7 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
       ),
     [state?.characters],
   );
-  const actingCharId = !isDm ? session?.characterId || '' : partyChars[0]?.id || '';
+  const actingCharId = !isDm ? session?.characterId || '' : '';
   const myVoteZoneId = actingCharId ? hub?.votes?.[actingCharId] : undefined;
 
   const votesByZone = useMemo(() => {
@@ -60,7 +60,12 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
   const runHubAction = async (key: string, payload: Record<string, unknown>, okMsg?: string) => {
     setBusyKey(key);
     try {
-      const res = await sendAction<{ ok?: boolean; linkedBeat?: { id?: string } }>('exploration_hub_action', {
+      const res = await sendAction<{
+        ok?: boolean;
+        linkedBeat?: { id?: string };
+        nextBeatId?: string | null;
+        nextBeatTitle?: string | null;
+      }>('exploration_hub_action', {
         beatId: beat.id,
         ...payload,
       });
@@ -73,7 +78,19 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
     }
   };
 
+  const allStoryBeats = state?.storyBeats || [];
+  const hubBeatIdx = allStoryBeats.findIndex((b) => b.id === beat.id);
+  const nextUpcomingBeat =
+    allStoryBeats.slice(hubBeatIdx + 1).find((b) => b.status === 'upcoming' && !b.returnToBeatId) ||
+    allStoryBeats.find((b) => b.id !== beat.id && b.status === 'upcoming' && !b.returnToBeatId) ||
+    null;
+
   const progressPct = zones.length > 0 ? Math.round((clearedCount / zones.length) * 100) : 0;
+  const openZones = zones.filter((z) => z.status !== 'cleared');
+  const maxVotes = Math.max(0, ...openZones.map((z) => (votesByZone[z.id] || []).length));
+  const leadingZoneIds =
+    maxVotes > 0 ? openZones.filter((z) => (votesByZone[z.id] || []).length === maxVotes).map((z) => z.id) : [];
+  const isTie = leadingZoneIds.length > 1;
 
   return (
     <div className="eh-shell">
@@ -173,7 +190,14 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
 
               {!isCleared && voters.length > 0 && (
                 <div className="eh-votes-row">
-                  🗳️ {voters.length} vote{voters.length === 1 ? '' : 's'}: {voters.join(', ')}
+                  <span>
+                    🗳️ {voters.length} vote{voters.length === 1 ? '' : 's'}: {voters.join(', ')}
+                  </span>
+                  {voters.length === maxVotes && maxVotes > 0 && (
+                    <span className={`eh-pill ${isTie ? 'eh-pill-muted' : 'eh-pill-gold'}`} style={{ marginLeft: 6 }}>
+                      {isTie ? '⚖️ Tied' : '★ Leading'}
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -267,13 +291,16 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
               type="button"
               className={allCleared ? 'btn-gold btn-sm' : 'btn-outline btn-sm'}
               disabled={busyKey === 'complete-hub' || hub.chapterUnlocked}
-              onClick={() =>
-                runHubAction(
+              onClick={async () => {
+                const res = await runHubAction(
                   'complete-hub',
                   { action: 'complete_hub', force: !allCleared },
                   'Next Chapter unlocked!',
-                )
-              }
+                );
+                if (res?.ok && res.nextBeatId) {
+                  setActiveBeatDetailId(res.nextBeatId);
+                }
+              }}
             >
               {hub.chapterUnlocked
                 ? 'Chapter Unlocked ✓'
@@ -281,6 +308,16 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
                   ? hub.chapterGateLabel || 'Continue to Next Chapter'
                   : 'DM Override: Unlock Chapter'}
             </button>
+            {hub.chapterUnlocked && nextUpcomingBeat && (
+              <button
+                type="button"
+                id="btn-hub-open-next-beat"
+                className="btn-gold btn-sm"
+                onClick={() => setActiveBeatDetailId(nextUpcomingBeat.id)}
+              >
+                ▶ Open Next Beat: {nextUpcomingBeat.title}
+              </button>
+            )}
           </div>
         </div>
       ) : (

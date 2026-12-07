@@ -148,6 +148,9 @@ export function AttackRollModal() {
                 attackArea: attackRollRequest.attackArea ?? sp.attackArea ?? 'single',
                 attackAreaModifier: attackRollRequest.attackAreaModifier ?? sp.attackAreaModifier ?? 0,
                 ...(attackRollRequest.isSelfSpell ? {} : { targetMonsterId: attackRollRequest.monTok.id }),
+                ...(attackRollRequest.isSelfSpell && attackRollRequest.targetCharacterId
+                  ? { targetCharacterId: attackRollRequest.targetCharacterId }
+                  : {}),
                 ...(sp.healFormula ? { healFormula: sp.healFormula } : {}),
                 ...(sp.effectSpec ? { effectSpec: sp.effectSpec } : {}),
               },
@@ -362,7 +365,13 @@ export function AttackRollModal() {
       <div className="modal-card card-glow-crimson" style={{ maxWidth: '540px', width: 'calc(100% - 24px)' }}>
         <div className="panel-header">
           <h3 id="p-attack-modal-title">
-            {spell ? (isSelfSpell ? `Casting ${spell.name}` : `Casting ${spell.name} → ${monTok.name}`) : `Attacking ${monTok.name}`}
+            {spell
+              ? isSelfSpell
+                ? attackRollRequest.targetCharacterName && attackRollRequest.targetCharacterId !== me.id
+                  ? `Casting ${spell.name} → ${attackRollRequest.targetCharacterName}`
+                  : `Casting ${spell.name}`
+                : `Casting ${spell.name} → ${monTok.name}`
+              : `Attacking ${monTok.name}`}
           </h3>
           <button
             type="button"

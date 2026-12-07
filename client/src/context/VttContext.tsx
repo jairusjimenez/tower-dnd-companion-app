@@ -81,6 +81,8 @@ export interface AttackRollRequest {
   isSkill?: boolean;
   spell?: import('@shared/index').Spell | null;
   isSelfSpell?: boolean;
+  targetCharacterId?: string | null;
+  targetCharacterName?: string | null;
   healFormula?: string;
   effectSpec?: import('@shared/index').UnitEffectSpec | null;
   onComplete: (outcome: AttackRollOutcome | null) => void;
@@ -619,6 +621,16 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
     const found = (state.storyBeats || []).find((b) => b.id === activeBeatDetailId);
     const valid = Boolean(found && (session.role === 'dm' || found.presented));
     if (!valid) {
+      if (found?.returnToBeatId) {
+        const parentBeat = (state.storyBeats || []).find(
+          (b) => b.id === found.returnToBeatId && b.presented && b.status === 'active',
+        );
+        if (parentBeat) {
+          setLastAutoOpenedBeatId(parentBeat.id);
+          setActiveBeatDetailId(parentBeat.id);
+          return;
+        }
+      }
       setActiveBeatDetailId(null);
     }
   }, [state, session, activeBeatDetailId, setActiveBeatDetailId, setLastAutoOpenedBeatId]);

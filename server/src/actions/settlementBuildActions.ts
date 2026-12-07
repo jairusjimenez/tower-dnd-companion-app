@@ -19,6 +19,8 @@ import {
 } from '../../../shared/index';
 import { craftSettlementBuildState } from '../services/settlementBuildCrafter';
 import {
+  awardBeatCompletionXpOnce,
+  clearPartyCombatEffects,
   commitState,
   findOrCreatePartyFloorSettlement,
   grantXpToCharacter,
@@ -325,6 +327,7 @@ export function settlementBuildAction(ctx: ActionRequestContext, payload: Record
     sb.activeSkirmishBeatId = null;
     if (ctx.state.combat?.active) {
       ctx.state.combat.active = false;
+      clearPartyCombatEffects(ctx);
     }
     for (const b of ctx.state.storyBeats || []) {
       b.presented = b.id === beat.id;
@@ -589,6 +592,7 @@ export function settlementBuildAction(ctx: ActionRequestContext, payload: Record
     }
 
     // Threat & Quick Clash evaluation
+    sb.pendingSkirmishAlert = null;
     sb.threatLevel = Math.min(100, Number(sb.threatLevel || 0) + 30 + ambushCount * 15);
     let raidTriggered = false;
     const ambushTriggered = ambushCount > 0;
@@ -819,6 +823,7 @@ export function settlementBuildAction(ctx: ActionRequestContext, payload: Record
     sb.completedAt = new Date().toISOString();
     beat.status = 'resolved';
     grantBeatCompletionUnlocks(ctx, beat);
+    awardBeatCompletionXpOnce(ctx, beat);
 
     const builtNames = (sb.projects || [])
       .filter((p) => p.status === 'completed')

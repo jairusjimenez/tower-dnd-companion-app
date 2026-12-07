@@ -82,12 +82,13 @@ export function CombatClashModal() {
     }
   }, [state]);
 
-  const pendingReaction: PendingReaction | undefined = (state?.pendingReactions || []).find(
-    (r) => isDm || !myCharId || r.targetCharacterId === myCharId,
-  );
+  const pendingReaction: PendingReaction | undefined = !isDm
+    ? (state?.pendingReactions || []).find((r) => !myCharId || r.targetCharacterId === myCharId)
+    : undefined;
   const resolvedClash: PendingReaction | null | undefined =
+    !isDm &&
     state?.lastResolvedClash &&
-    (isDm || !myCharId || state.lastResolvedClash.targetCharacterId === myCharId)
+    (!myCharId || state.lastResolvedClash.targetCharacterId === myCharId)
       ? state.lastResolvedClash
       : null;
 

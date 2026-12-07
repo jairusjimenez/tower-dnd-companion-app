@@ -72,7 +72,7 @@ export function StoryBeatFinishedModal() {
       });
     }
   }
-  if (beat.xpReward > 0 && (!isCombatVictory || (victory?.totalXpGained ?? 0) === 0)) {
+  if (beat.xpReward > 0) {
     lootEntries.push({ label: `Beat Completion: +${beat.xpReward} XP`, tone: 'cyan' });
   }
   for (const pr of prompts) {
@@ -124,7 +124,8 @@ export function StoryBeatFinishedModal() {
   return (
     <div id="story-beat-finished-modal" className="modal-backdrop open beat-finish-backdrop">
       <div className={`modal-card beat-finish-card${isCombatVictory ? ' is-victory' : ''}`}>
-        {/* Hero Crest Graphic */}
+        <div className="beat-finish-body">
+          {/* Hero Crest Graphic */}
         <div className="beat-finish-hero">
           <div className="beat-finish-crest" aria-hidden="true">
             {isCombatVictory ? (
@@ -530,6 +531,7 @@ export function StoryBeatFinishedModal() {
             </div>
           </div>
         )}
+        </div>
 
         {/* Footer Actions */}
         <div className="beat-finish-footer">

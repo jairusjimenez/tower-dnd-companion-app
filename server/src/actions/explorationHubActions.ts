@@ -558,8 +558,20 @@ export function explorationHubAction(
       actor: 'Party',
       summary: `Completed "${hubBeat.title}" (${hub.zones.length}/${hub.zones.length} areas cleared) and unlocked the next chapter.`,
     });
+    const allBeats = ctx.state.storyBeats || [];
+    const hubIdx = allBeats.findIndex((b) => b.id === hubBeat.id);
+    const nextBeat =
+      allBeats.slice(hubIdx + 1).find((b) => b.status === 'upcoming' && !b.returnToBeatId) ||
+      allBeats.find((b) => b.id !== hubBeat.id && b.status === 'upcoming' && !b.returnToBeatId) ||
+      null;
     commitState(ctx);
-    return { ok: true, beat: hubBeat, explorationHub: hub };
+    return {
+      ok: true,
+      beat: hubBeat,
+      explorationHub: hub,
+      nextBeatId: nextBeat?.id || null,
+      nextBeatTitle: nextBeat?.title || null,
+    };
   }
 
   return { status: 400, error: `Unknown exploration_hub_action: ${action}` };

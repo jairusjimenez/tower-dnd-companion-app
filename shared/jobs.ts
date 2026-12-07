@@ -1,4 +1,22 @@
-import type { JobDefinition, MerchantShopItem } from './types';
+import type { JobDefinition, MerchantShopItem, StoryBeat } from './types';
+
+/**
+ * Returns true when a combat beat carries a Spirits of Nature blessing
+ * (e.g., Sub-Chapter 3 boss encounter unlocking Mage with Spirits of Nature).
+ */
+export function hasSpiritsOfNatureBlessing(
+  beat: Pick<StoryBeat, 'beatType' | 'title' | 'narration' | 'completionUnlocks'> | null | undefined,
+): boolean {
+  if (!beat || beat.beatType !== 'combat') return false;
+  if (/spirits of nature/i.test(beat.title || '') || /spirits of nature/i.test(beat.narration || '')) {
+    return true;
+  }
+  return (beat.completionUnlocks || []).some(
+    (u) =>
+      (u.kind === 'job' && /spirits of nature/i.test(u.flavorText || '')) ||
+      /spirits of nature/i.test(u.label || ''),
+  );
+}
 
 export const STARTER_JOB_CATALOG: JobDefinition[] = [
   {

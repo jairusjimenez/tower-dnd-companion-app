@@ -227,6 +227,10 @@ export function StoryPromptModal() {
                           borderColor: isSelected ? '#fbbf24' : 'rgba(148, 163, 184, 0.35)',
                         }}
                         onClick={() => {
+                          if (isSelected && !submitting) {
+                            void handleSubmitAnswer(opt);
+                            return;
+                          }
                           setSelectedOption(opt);
                           setCustomAnswer('');
                         }}
@@ -235,8 +239,13 @@ export function StoryPromptModal() {
                           Option {idx + 1}
                         </span>
                         <span className="prompt-opt-text">{opt}</span>
-                        {(statKey || matchedBr?.endsInCombat) && (
+                        {(isSelected || statKey || matchedBr?.endsInCombat) && (
                           <span className="prompt-opt-tags">
+                            {isSelected && (
+                              <span className="tag tag-gold prompt-opt-badge">
+                                Selected — Tap again to submit
+                              </span>
+                            )}
                             {statKey && (
                               <span className={`tag prompt-stat-tag is-${statKey.toLowerCase()}`}>
                                 {statKey} Check{matchedBr?.statCheckDc ? ` • DC ${matchedBr.statCheckDc}` : ''}
@@ -251,6 +260,18 @@ export function StoryPromptModal() {
                     );
                   })}
                 </div>
+              )}
+
+              {hasOptions && (
+                <button
+                  type="button"
+                  className="btn btn-gold btn-lg"
+                  style={{ width: '100%', fontWeight: 800, marginBottom: '12px' }}
+                  disabled={submitting || (!selectedOption && !customAnswer.trim())}
+                  onClick={() => handleSubmitAnswer(customAnswer.trim() || selectedOption)}
+                >
+                  {submitting ? 'Submitting Answer...' : 'Submit Answer'}
+                </button>
               )}
 
               <label className="stack" style={{ gap: '4px' }}>
@@ -268,15 +289,17 @@ export function StoryPromptModal() {
                 />
               </label>
 
-              <button
-                type="button"
-                className="btn btn-gold btn-lg mt-sm"
-                style={{ width: '100%', fontWeight: 800 }}
-                disabled={submitting || (!selectedOption && !customAnswer.trim())}
-                onClick={() => handleSubmitAnswer(customAnswer.trim() || selectedOption)}
-              >
-                {submitting ? 'Submitting Answer...' : 'Submit Answer'}
-              </button>
+              {!hasOptions && (
+                <button
+                  type="button"
+                  className="btn btn-gold btn-lg mt-sm"
+                  style={{ width: '100%', fontWeight: 800 }}
+                  disabled={submitting || (!selectedOption && !customAnswer.trim())}
+                  onClick={() => handleSubmitAnswer(customAnswer.trim() || selectedOption)}
+                >
+                  {submitting ? 'Submitting Answer...' : 'Submit Answer'}
+                </button>
+              )}
             </div>
           )}
 

@@ -448,6 +448,7 @@ export function resolveReactionAction(ctx: ActionRequestContext, payload: Record
   ctx.state.pendingReactions.splice(idx, 1);
   ctx.state.combatLog.unshift({
     id: `cblog-${Date.now()}`,
+    beatId: reactionDropBeat?.id,
     timestamp: new Date().toISOString(),
     attacker: ch.name,
     target: reaction.monsterName,
@@ -609,6 +610,9 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
   let fxBeatId: string | null = null;
   let fxFromPos: { x: number; y: number } | null = null;
   let fxToPos: { x: number; y: number } | null = null;
+  const logBeatId =
+    (typeof payload.beatId === 'string' && payload.beatId ? payload.beatId : undefined) ||
+    (ctx.state.storyBeats || []).find((b) => b.presented)?.id;
   const isSpellAttack = Boolean(payload.isSpell);
 
   if (payload.beatId) {
@@ -817,6 +821,7 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
         logPlayerHistory(ctx.state, attackerChar.id, 'combat', `FRIENDLY FIRE (NAT 1)! Stray shot struck ${ffAlly.name} for ${ffDamage} ${damageType} damage!`);
         const ffEntry = {
           id: `cblog-${Date.now()}-${crypto.randomInt(10, 99)}`,
+          beatId: fxBeatId || logBeatId,
           timestamp: new Date().toISOString(),
           attacker: attackerName,
           target: ffAlly.name,
@@ -885,6 +890,7 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
       logPlayerHistory(ctx.state, attackerChar.id, 'combat', `Missed ${monster.name} (${attackRoll.breakdown})`);
       const missEntry = {
         id: `cblog-${Date.now()}-${crypto.randomInt(10, 99)}`,
+        beatId: fxBeatId || logBeatId,
         timestamp: new Date().toISOString(),
         attacker: attackerName,
         target: monster.name,
@@ -1368,6 +1374,7 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
 
   const logEntry = {
     id: `cblog-${Date.now()}-${crypto.randomInt(10, 99)}`,
+    beatId: fxBeatId || logBeatId,
     timestamp: new Date().toISOString(),
     attacker: attackerName,
     target: monster.name,

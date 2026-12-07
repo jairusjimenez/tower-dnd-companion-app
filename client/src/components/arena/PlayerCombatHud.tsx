@@ -6,6 +6,7 @@ import {
   formatActiveUnitEffect,
   formatMonsterAttackArea,
   formatUnitEffectSpec,
+  hasSpiritsOfNatureBlessing,
   normalizeSpellElement,
   scaleSpellForLevel,
   spaceDistanceBetweenPoints,
@@ -135,7 +136,11 @@ export function PlayerCombatHud({
   const [sheet, setSheet] = useState<ActiveSheet>('none');
   const [infoTab, setInfoTab] = useState<InfoTab>('monsters');
   const [selectedSpell, setSelectedSpell] = useState<Spell | null>(null);
-  const [pendingSpellConfirm, setPendingSpellConfirm] = useState<{ spell: Spell; targetMonTok: MapToken | null } | null>(null);
+  const [pendingSpellConfirm, setPendingSpellConfirm] = useState<{
+    spell: Spell;
+    targetMonTok: MapToken | null;
+    targetAllyTok?: MapToken | null;
+  } | null>(null);
   const mapScrollRef = useRef<HTMLDivElement | null>(null);
   const [fitCellPx, setFitCellPx] = useState<number | null>(null);
   const [zoom, setZoom] = useState<number>(DEFAULT_PLAYER_ZOOM);
@@ -376,8 +381,33 @@ export function PlayerCombatHud({
         Boolean(selectedSpell.healFormula) ||
         selectedSpell.effectSpec?.target === 'self' ||
         selectedSpell.effectSpec?.target === 'all_allies';
-      if (hitMonTok) {
-        const range = Math.max(1, Number(selectedSpell.rangeSpaces || 3));
+      const canTargetAlly = Boolean(selectedSpell.healFormula) || selectedSpell.effectSpec?.target === 'all_allies';
+      const isPureHealSpell =
+        Boolean(selectedSpell.healFormula) &&
+        (!selectedSpell.damageDice || selectedSpell.damageDice.trim() === '0') &&
+        (!selectedSpell.effectSpec ||
+          selectedSpell.effectSpec.target === 'self' ||
+          selectedSpell.effectSpec.target === 'all_allies');
+      const range = Math.max(1, Number(selectedSpell.rangeSpaces || 3));
+      const hitAllyTok = canTargetAlly
+        ? (arena.tokens || []).find((t) => t.type === 'player' && t.x === x && t.y === y)
+        : undefined;
+      if (hitAllyTok) {
+        if (myTok && hitAllyTok.id !== myTok.id) {
+          const dist = spaceDistanceBetweenPoints(myTok.x, myTok.y, x, y);
+          if (dist > range) {
+            showTransientStatus(
+              'OUT OF RANGE',
+              `${selectedSpell.name} reaches ${range} Spaces (target is ${dist} Spaces away).`,
+              'tag-gold',
+            );
+            return;
+          }
+        }
+        setPendingSpellConfirm({ spell: selectedSpell, targetMonTok: null, targetAllyTok: hitAllyTok });
+        return;
+      }
+      if (!isPureHealSpell && hitMonTok) {
         const dist = myTok ? spaceDistanceBetweenPoints(myTok.x, myTok.y, x, y) : 1;
         if (dist > range) {
           showTransientStatus(
@@ -396,7 +426,9 @@ export function PlayerCombatHud({
       }
       showTransientStatus(
         'SELECT TARGET',
-        `Tap a monster in ${selectedSpell.name}'s range${canSelfCast ? ' (or your own token)' : ''}.`,
+        isPureHealSpell
+          ? `Tap an ally or yourself within ${range} Spaces to cast ${selectedSpell.name}.`
+          : `Tap a monster in ${selectedSpell.name}'s range${canTargetAlly ? ' (or an ally / your own token)' : canSelfCast ? ' (or your own token)' : ''}.`,
         'tag-cyan',
       );
       return;
@@ -543,6 +575,22 @@ export function PlayerCombatHud({
           <div className="alert-banner warning pcombat-compact-banner">
             <strong>PAUSED</strong>
             <span>{state.session?.pausedMessage || 'Waiting for DM...'}</span>
+          </div>
+        )}
+
+        {hasSpiritsOfNatureBlessing(beat) && beat.status !== 'resolved' && beat.status !== 'failed' && (
+          <div
+            id="beat-spirits-blessing-banner"
+            className="pcombat-compact-banner"
+            style={{
+              background: 'rgba(16, 185, 129, 0.14)',
+              border: '1px solid rgba(52, 211, 153, 0.45)',
+              color: '#a7f3d0',
+            }}
+          >
+            <span>
+              🌿 <strong>Spirits of Nature Aid You</strong> — Elemental spirits bolster the Adventurers (+2 Empower, 10 Temp HP) and attune Mage mana for this battle.
+            </span>
           </div>
         )}
 
@@ -1055,15 +1103,18 @@ export function PlayerCombatHud({
 
                     {infoTab === 'feed' && (
                       <div className="list-stack">
-                        {(state.combatLog || []).length > 0 ? (
-                          (state.combatLog || []).slice(0, 15).map((entry) => (
-                            <div key={entry.id} className="item-card small">
-                              {entry.summary}
-                            </div>
-                          ))
-                        ) : (
-                          <div className="item-card small muted">No combat events yet.</div>
-                        )}
+                        {(() => {
+                          const beatCombatLog = (state.combatLog || []).filter((entry) => !entry.beatId || entry.beatId === beat.id);
+                          return beatCombatLog.length > 0 ? (
+                            beatCombatLog.slice(0, 15).map((entry) => (
+                              <div key={entry.id} className="item-card small">
+                                {entry.summary}
+                              </div>
+                            ))
+                          ) : (
+                            <div className="item-card small muted">No combat events yet.</div>
+                          );
+                        })()}
                       </div>
                     )}
 
@@ -1273,7 +1324,13 @@ export function PlayerCombatHud({
               <div className="item-card">
                 <div className="item-card-top">
                   <span>Target</span>
-                  <strong>{pendingSpellConfirm.targetMonTok ? pendingSpellConfirm.targetMonTok.name : `${me.name} (Self)`}</strong>
+                  <strong>
+                    {pendingSpellConfirm.targetMonTok
+                      ? pendingSpellConfirm.targetMonTok.name
+                      : pendingSpellConfirm.targetAllyTok && pendingSpellConfirm.targetAllyTok.id !== me.id
+                        ? `${pendingSpellConfirm.targetAllyTok.name} (Ally)`
+                        : `${me.name} (Self)`}
+                  </strong>
                 </div>
                 <div className="btn-row mt-xs" style={{ flexWrap: 'wrap', gap: '4px' }}>
                   <span className={`tag tag-el-${normalizeSpellElement(pendingSpellConfirm.spell.element || pendingSpellConfirm.spell.damageType).toLowerCase()}`}>
@@ -1330,11 +1387,11 @@ export function PlayerCombatHud({
                   id="btn-confirm-spell-cast"
                   className="btn btn-sm btn-purple"
                   onClick={async () => {
-                    const { spell, targetMonTok } = pendingSpellConfirm;
+                    const { spell, targetMonTok, targetAllyTok } = pendingSpellConfirm;
                     setPendingSpellConfirm(null);
                     setSelectedSpell(null);
                     setBeatActionMode('move');
-                    const fallbackTok = targetMonTok || myTok;
+                    const fallbackTok = targetMonTok || targetAllyTok || myTok;
                     if (!fallbackTok) return;
                     await requestAttackRoll({
                       monTok: fallbackTok,
@@ -1345,6 +1402,11 @@ export function PlayerCombatHud({
                       attackAreaModifier: spell.attackAreaModifier ?? playerAreaModOverride ?? 0,
                       spell,
                       isSelfSpell: !targetMonTok,
+                      ...(targetAllyTok
+                        ? { targetCharacterId: targetAllyTok.id, targetCharacterName: targetAllyTok.name }
+                        : !targetMonTok
+                          ? { targetCharacterId: me.id }
+                          : {}),
                     });
                   }}
                 >

@@ -3,6 +3,7 @@ import {
   BUILDING_BLUEPRINTS,
   CITY_DISTRICT_KIND_META,
   SETTLEMENT_TIER_META,
+  applyConstructionModifiers,
   computeCityPriceMultiplier,
   computeSettlementConstructionModifiers,
   computeSettlementTier,
@@ -131,6 +132,9 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
     : livePlayers;
 
   const visibleTypes = BUILDING_ORDER.filter((t) => isSettlementPlotVisible(settlement, t, activeDistrictId));
+  const availableExpansionTypes = !isCity && buildings.length > 0
+    ? BUILDING_ORDER.filter((t) => !visibleTypes.includes(t) && (t !== 'shrine' || Boolean(settlement.shrineUnlocked)))
+    : [];
   const districtResidents = isCity && activeDistrictId
     ? residents.filter((r) => (r.districtId || districts[0]?.id) === activeDistrictId)
     : residents;
@@ -528,6 +532,55 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
               })}
             </div>
           )}
+
+          {availableExpansionTypes.length > 0 && (
+            <div id="player-expansion-plots" style={{ marginTop: '12px' }}>
+              <div className="small muted" style={{ fontWeight: 700, marginBottom: '6px' }}>
+                Available Expansion Plots (Fund Lv 1)
+              </div>
+              <div className="rpg-town-grid">
+                {availableExpansionTypes.map((bType) => {
+                  const bp = BUILDING_BLUEPRINTS[bType];
+                  const theme = getBuildingTheme(bType);
+                  const lv1 = applyConstructionModifiers(bp.levels[0], buildMods);
+                  const lv1Stones = bp.levels[0].requiredManaStones;
+                  const resident = getResident(bp.roleRequired);
+                  return (
+                    <button
+                      key={`exp-${bType}`}
+                      type="button"
+                      className="rpg-town-card readonly-allow"
+                      style={
+                        {
+                          '--town-color': theme.color,
+                          '--town-glow': theme.glow,
+                        } as React.CSSProperties
+                      }
+                      onClick={() => {
+                        setActiveResident(null);
+                        setActiveRoyalty(null);
+                        setActiveWorkshop(bType);
+                      }}
+                    >
+                      <div className="rpg-attr-top" style={{ width: '100%' }}>
+                        <span className="tag tag-outline">Site Ready • Build Lv 1</span>
+                        <span className={`tag ${resident ? 'tag-green' : 'tag-outline'}`}>
+                          {resident ? resident.name : `Needs ${bp.roleLabel}`}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '5px', padding: '4px 0' }}>
+                        <BuildingSigilSvg type={bType} size={34} />
+                        <strong style={{ fontSize: '0.86rem', color: '#f8fafc' }}>{bp.name}</strong>
+                        <div className="rpg-passive-tile-sub">
+                          {lv1.requiredGold}G • {lv1Stones} Stone{lv1Stones === 1 ? '' : 's'} • {lv1.beatsRequired} Beat{lv1.beatsRequired === 1 ? '' : 's'}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
       )}
 
@@ -919,13 +972,19 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
             });
           }
         }}
-        onPrayAtShrine={async () => {
+        onPrayAtShrine={async (mode = 'offering') => {
           const res = await sendAction<{ ok?: boolean }>('settlement_action', {
             subAction: 'pray_at_shrine',
             settlementId: settlement.id,
+            characterId: ch.id,
+            mode,
           });
           if (res?.ok) {
-            pushLocalToast({ title: 'FAVOR INCREASED!', message: 'Offered 1 Mana Stone at the Shrine.', category: 'loot' });
+            pushLocalToast(
+              mode === 'free'
+                ? { title: 'SHRINE BLESSING!', message: 'Offered a quiet prayer at the Shrine.', category: 'loot' }
+                : { title: 'FAVOR INCREASED!', message: 'Offered 1 Mana Stone at the Shrine.', category: 'loot' },
+            );
           }
         }}
       />

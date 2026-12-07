@@ -178,6 +178,11 @@ A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** vi
 - **Allied Builder Pacts & Stacked Construction Discounts (`shared/settlements.ts`)**: Allied factions (such as *King Whiskers' Beaver Builders*) delegate workers to the party's Floor 1 Home Settlement (`-30%` Gold, `-1` Beat, recruited Builder NPC), with multiple stacked pacts capped at `50%` Gold discount, `2` Beats reduction, and a `>= 1` Beat minimum.
 - **Founding City Progression & Spawn City Seeding (`PlayerSettlementTab`, `DmSettlementTab`)**: Settlements progress through **`Camp` → `Outpost` → `Village` → `Founding City`** while recording party `founderNames`. DMs can promote a settlement to the active **Spawn City** (`isSpawnCity`, exclusive to one settlement) so newly created Adventurers automatically spawn there with founding origin notes.
 
+### 18. Chapter 1 Playtest Polish & Table-Ready Hardening (`Version 1.2.1`)
+- **Combat & Spellcasting Integrity**: Ally-targeted healing spells (e.g., *Mend Light*) work cleanly in combat; beat completion XP is strictly idempotent (`xpAwarded`) with accurate `StoryBeatFinishedModal` totals; lingering combat buffs/debuffs auto-clear on victory, retreat, or hub return; client-side tile movement guards prevent blocked/out-of-range `400` requests; and `Recent Combat Feed` is scoped by `beatId`.
+- **Sub-Chapter 3 & Boss Flow**: Full-chapter notes reliably parse Sub-Chapter 3 into separate Region Arrival and Boss Combat beats; presenting combat beats auto-spawns attached monsters (without resurrecting defeated bosses); *Spirits of Nature* boss encounters apply an idempotent in-combat `+2 Empower` & `10 Temp HP` blessing with a live HUD banner; and Exploration Hub `Continue to Next Chapter` hands off directly to the next planned beat.
+- **DM & Player UX Polish**: Per-item Session Generator draft maps (`Review Draft`), in-beat `✓ Resolve Beat` on narration scenes, non-blocking DM reaction override banner (`#dm-pending-reaction-banner`), water-avoiding AI Auto-Act, player-initiated Lv 1 expansion plots (`Alchemist Lab`, `Arcane Study`), free Shrine `Pray` blessing alongside Mana Stone offerings, double-tap group poll submission, accurate Spells tab empty slot labels, clear DM Hub vote-tie badges, and automatic Round 1 ambush alert expiry in Round 2.
+
 ---
 
 ## Tech Stack & Project Structure
@@ -221,7 +226,7 @@ dnd-vtt/
 │       ├── components/         # auth/, onboarding/, player/, dm/, arena/ (PlayerCombatHud, DmCombatHud), modals/, common/
 │       └── styles/             # base.css, login.css, layout.css, game.css, modules/ (dm-mobile.css, combat-modals.css, ...)
 ├── tests/
-│   └── integration.test.ts     # 46 unit, persistence, RBAC, Biome Cities, Forges, Chests, Settlement Build, Exploration Hub & Region Arc suites
+│   └── integration.test.ts     # 49 unit, persistence, RBAC, Biome Cities, Forges, Chests, Settlement Build, Exploration Hub, Region Arc & Playtest Regression suites
 ├── package.json / tsconfig.base.json / tsconfig.server.json
 ├── Dockerfile                  # Multi-stage Node 20 Alpine production build
 ├── render.yaml                 # Render Web Service blueprint
@@ -274,7 +279,7 @@ npm run dev:client
 npm run typecheck
 npm test
 ```
-(`npm test` runs `tsx tests/integration.test.ts` across all 46 suites: shared rules/determinism, `JsonStateRepository` atomic persistence & backup recovery, HttpOnly cookie RBAC & security headers, per-player Observe masking, tactical terrain & elemental combos, Biome Cities & politics, DM Forges, 6 Special Dungeon Chests, Tower Laws & Constellations, Session Chronicle MVP Studio, Combat Integrity, Session Generator, Settlement Build Beat, Exploration Hub / Job Awakening / Camp Merchant, and Region Arc / Beat Completion Unlocks / Builder Pacts / Founding Spawn City.)
+(`npm test` runs `tsx tests/integration.test.ts` across all 49 suites: shared rules/determinism, `JsonStateRepository` atomic persistence & backup recovery, HttpOnly cookie RBAC & security headers, per-player Observe masking, tactical terrain & elemental combos, Biome Cities & politics, DM Forges, 6 Special Dungeon Chests, Tower Laws & Constellations, Session Chronicle MVP Studio, Combat Integrity, Session Generator, Settlement Build Beat, Exploration Hub / Job Awakening / Camp Merchant, Region Arc / Beat Completion Unlocks / Builder Pacts / Founding Spawn City, and Chapter 1 Playtest P0/P1/P2 regressions.)
 
 ---
 

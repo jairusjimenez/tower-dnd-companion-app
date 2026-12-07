@@ -17,6 +17,7 @@ import {
   normalizeSpellElement,
   resolveConsumableEffects,
   scaleSpellForLevel,
+  spaceDistanceBetweenPoints,
   validateStarterSpellSlot,
   type ArenaFxUnitPopup,
   type AttackArea,
@@ -402,6 +403,29 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
       return { ...dmgRes, summary };
     }
 
+    const rawTargetCharId =
+      typeof payload.targetCharacterId === 'string' && payload.targetCharacterId.trim()
+        ? payload.targetCharacterId.trim()
+        : '';
+    const targetChar = rawTargetCharId ? ctx.state.characters[rawTargetCharId] : authChar;
+    if (!targetChar) {
+      return { status: 404, error: 'Target adventurer not found.' };
+    }
+    const targetTok =
+      targetChar.id !== authChar.id && castBeat
+        ? (castBeat.arena?.tokens || []).find((t) => t.id === targetChar.id)
+        : undefined;
+    if (!isDm && targetChar.id !== authChar.id && castBeat && castTok && targetTok) {
+      const range = Math.max(1, Number(sp.rangeSpaces || 3));
+      const dist = spaceDistanceBetweenPoints(castTok.x, castTok.y, targetTok.x, targetTok.y);
+      if (dist > range) {
+        return {
+          status: 400,
+          error: `${sp.name} reaches ${range} Spaces (target is ${dist} Spaces away).`,
+        };
+      }
+    }
+
     authChar.mp = Math.max(0, authChar.mp - cost);
     applyCastSideEffects();
 
@@ -422,8 +446,13 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
         }
         effectNotes.push(`Healed party +${healAmt} HP (${castHealFormula})`);
       } else {
-        authChar.hp = Math.min(authChar.maxHp, authChar.hp + healAmt);
-        effectNotes.push(`Healed +${healAmt} HP (${castHealFormula})`);
+        targetChar.hp = Math.min(targetChar.maxHp, targetChar.hp + healAmt);
+        syncCharacterDerived(ctx, targetChar.id);
+        effectNotes.push(
+          targetChar.id === authChar.id
+            ? `Healed +${healAmt} HP (${castHealFormula})`
+            : `Healed ${targetChar.name} +${healAmt} HP (${castHealFormula})`,
+        );
       }
     }
 
@@ -438,9 +467,14 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
         }
         effectNotes.push(`Party ${meta.label} (${castEffectSpec.duration}t)`);
       } else {
-        applyUnitEffect(authChar, castEffectSpec, sp.name, authChar.id);
-        recalculateCharacterAcAndDr(ctx.state, authChar);
-        effectNotes.push(`${meta.label} (${castEffectSpec.duration}t)`);
+        applyUnitEffect(targetChar, castEffectSpec, sp.name, authChar.id);
+        recalculateCharacterAcAndDr(ctx.state, targetChar);
+        syncCharacterDerived(ctx, targetChar.id);
+        effectNotes.push(
+          targetChar.id === authChar.id
+            ? `${meta.label} (${castEffectSpec.duration}t)`
+            : `${targetChar.name}: ${meta.label} (${castEffectSpec.duration}t)`,
+        );
       }
     }
 
@@ -454,6 +488,7 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
       const healValMatch = healMatch?.match(/\+(\d+)\s*HP/);
       const healVal = healValMatch ? Number(healValMatch[1]) : 0;
       const isPartyCast = castEffectSpec?.target === 'all_allies';
+      const fxDest = targetTok || castTok;
       if (isPartyCast) {
         for (const t of castBeat.arena?.tokens || []) {
           if (t.type !== 'player' && t.type !== 'npc') continue;
@@ -464,23 +499,24 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
           }
         }
       } else if (healVal > 0) {
-        unitPopups.push({ x: castTok.x, y: castTok.y, tokenId: authChar.id, badge: 'HEAL', value: `+${healVal} HP`, tone: 'heal' });
+        unitPopups.push({ x: fxDest.x, y: fxDest.y, tokenId: targetChar.id, badge: 'HEAL', value: `+${healVal} HP`, tone: 'heal' });
       } else {
-        unitPopups.push({ x: castTok.x, y: castTok.y, tokenId: authChar.id, badge: sp.name.toUpperCase(), tone: 'ward' });
+        unitPopups.push({ x: fxDest.x, y: fxDest.y, tokenId: targetChar.id, badge: sp.name.toUpperCase(), tone: 'ward' });
       }
       pushArenaFx(ctx.state, {
         beatId: castBeat.id,
         kind: healVal > 0 ? 'heal' : 'buff',
         attackerId: authChar.id,
-        targetId: authChar.id,
+        targetId: targetChar.id,
         from: { x: castTok.x, y: castTok.y },
-        to: { x: castTok.x, y: castTok.y },
+        to: { x: fxDest.x, y: fxDest.y },
         element: sp.element,
         ...(healVal > 0 ? { heal: healVal } : {}),
         unitPopups,
       });
     }
-    const castSummary = `${authChar.name} cast ${sp.name} (${sp.areaText}, Cost ${cost} MP)${effectNotes.length ? ` • ${effectNotes.join(', ')}` : ''}.`;
+    const targetSuffix = targetChar.id !== authChar.id ? ` on ${targetChar.name}` : '';
+    const castSummary = `${authChar.name} cast ${sp.name}${targetSuffix} (${sp.areaText}, Cost ${cost} MP)${effectNotes.length ? ` • ${effectNotes.join(', ')}` : ''}.`;
     recordChronicleEvent(ctx.state, {
       beatId: castBeat?.id,
       beatTitle: castBeat?.title,

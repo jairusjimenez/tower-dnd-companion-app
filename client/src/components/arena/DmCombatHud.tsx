@@ -5,6 +5,7 @@ import {
   UNIT_EFFECT_META,
   formatActiveUnitEffect,
   formatMonsterAttackArea,
+  hasSpiritsOfNatureBlessing,
   inferDefaultAttackAreaForMonster,
   isPartyInCombat,
   type AttackArea,
@@ -350,6 +351,57 @@ export function DmCombatHud({
             >
               Retry Battle
             </button>
+          </div>
+        )}
+
+        {hasSpiritsOfNatureBlessing(beat) && beat.status !== 'resolved' && beat.status !== 'failed' && (
+          <div
+            id="beat-spirits-blessing-banner"
+            className="reaction-banner"
+            style={{
+              margin: '6px 0 0',
+              padding: '6px 10px',
+              background: 'rgba(16, 185, 129, 0.14)',
+              borderColor: 'rgba(52, 211, 153, 0.45)',
+              color: '#a7f3d0',
+            }}
+          >
+            <span className="small">
+              🌿 <strong>Spirits of Nature Aid You</strong> — Adventurers receive +2 Empower &amp; 10 Temp HP for this battle.
+            </span>
+          </div>
+        )}
+
+        {(state.pendingReactions || []).length > 0 && (
+          <div
+            id="dm-pending-reaction-banner"
+            className="reaction-banner"
+            style={{ margin: '6px 0 0', padding: '6px 10px', justifyContent: 'space-between' }}
+          >
+            {(() => {
+              const r = state.pendingReactions[0];
+              return (
+                <>
+                  <div className="reaction-info">
+                    <span className="tag tag-crimson">WAITING FOR REACTION</span>
+                    <span className="small">
+                      <strong>{r.targetCharacterName}</strong> vs {r.monsterName} ({r.attackTotal} to hit,{' '}
+                      {r.incomingDamage} dmg)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    id="btn-dm-override-reaction"
+                    className="btn btn-xs btn-outline"
+                    onClick={() =>
+                      void sendAction('resolve_reaction', { reactionId: r.id, choice: 'accept' })
+                    }
+                  >
+                    DM Override: Take Hit
+                  </button>
+                </>
+              );
+            })()}
           </div>
         )}
       </header>
@@ -867,15 +919,18 @@ export function DmCombatHud({
                   <hr style={{ borderColor: 'rgba(148,163,184,0.16)', width: '100%' }} />
                   <strong className="small">Recent Combat Feed</strong>
                   <div className="list-stack">
-                    {(state.combatLog || []).length > 0 ? (
-                      (state.combatLog || []).slice(0, 8).map((log) => (
-                        <div key={log.id} className="item-card" style={{ padding: '6px 8px' }}>
-                          <div className="small">{log.summary}</div>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="muted small">No combat actions logged yet.</div>
-                    )}
+                    {(() => {
+                      const beatCombatLog = (state.combatLog || []).filter((log) => !log.beatId || log.beatId === beat.id);
+                      return beatCombatLog.length > 0 ? (
+                        beatCombatLog.slice(0, 8).map((log) => (
+                          <div key={log.id} className="item-card" style={{ padding: '6px 8px' }}>
+                            <div className="small">{log.summary}</div>
+                          </div>
+                        ))
+                      ) : (
+                        <div className="muted small">No combat actions logged yet.</div>
+                      );
+                    })()}
                   </div>
                 </div>
               )}

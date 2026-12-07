@@ -22,6 +22,7 @@ import {
   getChestDefaultsForFloor,
   getPartyFloor,
   hasObserveLineOfSight,
+  hasSpiritsOfNatureBlessing,
   inferSettlementRoleFromLabel,
   isCombatBeat,
   isPartyInCombat,
@@ -67,7 +68,9 @@ import {
   advanceSettlementConstructionOnBeatResolved,
   applyGoldBonus,
   applyUnitEffect,
+  awardBeatCompletionXpOnce,
   clampArenaEntitiesToBounds,
+  clearPartyCombatEffects,
   commitState,
   createInventoryItem,
   grantXpToCharacter,
@@ -103,12 +106,17 @@ function applyStoryBeatStatusTransition(ctx: ActionRequestContext, beat: StoryBe
   if (nextStatus === 'resolved') {
     ctx.state.pendingReactions = [];
     ctx.state.lastResolvedClash = null;
+    if (isCombatBeat(beat)) {
+      clearPartyCombatEffects(ctx);
+    }
+    let beatXp = 0;
     if (prevStatus !== 'resolved') {
       advanceSettlementConstructionOnBeatResolved(ctx, beat.title);
       syncLinkedExplorationOnCombatEnd(ctx, beat, 'resolved');
       syncLinkedSettlementBuildOnCombatEnd(ctx, beat, 'resolved');
       syncLinkedExplorationHubOnBeatEnd(ctx, beat, 'resolved');
       grantBeatCompletionUnlocks(ctx, beat);
+      beatXp = awardBeatCompletionXpOnce(ctx, beat);
     }
     if (isCombatBeat(beat) && !beat.victorySummary) {
       const log = beat.defeatedLog || [];
@@ -117,17 +125,134 @@ function applyStoryBeatStatusTransition(ctx: ActionRequestContext, beat: StoryBe
         roundsTaken: Math.max(1, Number(ctx.state.combat?.round || 1)),
         monstersDefeated: log.length,
         defeatedMonsterNames: log.map((d) => d.monsterName),
-        totalXpGained: log.reduce((acc, d) => acc + Number(d.xpGained || 0), 0),
+        totalXpGained: log.reduce((acc, d) => acc + Number(d.xpGained || 0), 0) + beatXp,
         totalGoldGained: log.reduce((acc, d) => acc + Number(d.goldGained || 0), 0),
         totalManaStonesGained: log.reduce((acc, d) => acc + Number(d.manaStonesGained || 0), 0),
         itemsLooted: log.flatMap((d) => d.items || []),
       };
     }
   } else if (nextStatus === 'failed' && prevStatus !== 'failed') {
+    if (isCombatBeat(beat)) {
+      clearPartyCombatEffects(ctx);
+    }
     syncLinkedExplorationOnCombatEnd(ctx, beat, 'failed');
     syncLinkedSettlementBuildOnCombatEnd(ctx, beat, 'failed');
     syncLinkedExplorationHubOnBeatEnd(ctx, beat, 'failed');
   }
+}
+
+function applyBeatCombatBlessings(ctx: ActionRequestContext, beat: StoryBeat): void {
+  if (!hasSpiritsOfNatureBlessing(beat) || beat.status === 'resolved' || beat.status === 'failed') {
+    return;
+  }
+  let appliedCount = 0;
+  for (const ch of Object.values(ctx.state.characters || {})) {
+    if (Number(ch.hp ?? 0) <= 0) continue;
+    ch.activeEffects = ch.activeEffects || [];
+    if (ch.activeEffects.some((ef) => ef.id === 'blessing-spirits-of-nature')) {
+      continue;
+    }
+    ch.activeEffects.push({
+      id: 'blessing-spirits-of-nature',
+      kind: 'empower',
+      category: 'buff',
+      name: 'Spirits of Nature',
+      potency: 2,
+      turnsRemaining: 99,
+      sourceName: 'Spirits of Nature',
+    });
+    ch.tempHp = Math.max(Number(ch.tempHp || 0), 10);
+    recalculateCharacterAcAndDr(ctx.state, ch);
+    syncCharacterDerived(ctx, ch.id);
+    appliedCount += 1;
+  }
+  if (appliedCount > 0) {
+    pushSystemToast(ctx, {
+      title: 'SPIRITS OF NATURE ANSWER!',
+      message: 'The Spirits of Nature rally beside the Adventurers (+2 Empower & 10 Temp HP for this battle)!',
+      category: 'loot',
+    });
+  }
+}
+
+function spawnAttachedBeatMonsters(
+  ctx: ActionRequestContext,
+  beat: StoryBeat,
+  arena: NonNullable<StoryBeat['arena']>,
+): { spawned: Monster[]; prunedCount: number } {
+  if (!beat.encounters?.length) return { spawned: [], prunedCount: 0 };
+  const allowedCounts = new Map<string, number>();
+  for (const enc of beat.encounters) {
+    const key = String(enc.name || '').trim().toLowerCase();
+    allowedCounts.set(key, (allowedCounts.get(key) || 0) + 1);
+  }
+  const seenCounts = new Map<string, number>();
+  const prunedMonsterIds = new Set<string>();
+  arena.tokens = (arena.tokens || []).filter((tok) => {
+    if (tok.type !== 'monster') return true;
+    const key = String(tok.name || '').trim().toLowerCase();
+    if (!allowedCounts.has(key)) return true;
+    const allowed = allowedCounts.get(key) || 0;
+    const seen = seenCounts.get(key) || 0;
+    if (seen < allowed) {
+      seenCounts.set(key, seen + 1);
+      return true;
+    }
+    prunedMonsterIds.add(tok.id);
+    return false;
+  });
+  if (prunedMonsterIds.size > 0) {
+    ctx.state.monsters = (ctx.state.monsters || []).filter((m) => !prunedMonsterIds.has(m.id));
+    pruneCombatantsPreservingTurn(ctx.state, (c) => !prunedMonsterIds.has(c.id));
+  }
+
+  const existingNameCounts = new Map<string, number>();
+  for (const tok of arena.tokens || []) {
+    if (tok.type === 'monster') {
+      const key = String(tok.name || '').trim().toLowerCase();
+      existingNameCounts.set(key, (existingNameCounts.get(key) || 0) + 1);
+    }
+  }
+
+  const spawned: Monster[] = [];
+  const startX = Math.max(0, Math.floor(arena.cols / 2) - Math.floor(beat.encounters.length / 2));
+  for (let idx = 0; idx < beat.encounters.length; idx++) {
+    const enc = beat.encounters[idx];
+    const key = String(enc.name || '').trim().toLowerCase();
+    const alreadyCount = existingNameCounts.get(key) || 0;
+    if (alreadyCount > 0) {
+      existingNameCounts.set(key, alreadyCount - 1);
+      continue;
+    }
+    const res = spawnMonsterAction(ctx, {
+      ...enc,
+      floor: enc.floor || beat.floor || 2,
+    });
+    const spawnedMon = res.monster as Monster | undefined;
+    if (spawnedMon) {
+      spawned.push(spawnedMon);
+      const mx = enc.startX !== undefined && enc.startX !== '' && enc.startX !== null
+        ? Math.max(0, Math.min(arena.cols - 1, Number(enc.startX) - 1))
+        : Math.min(arena.cols - 1, startX + idx * 2);
+      const my = enc.startY !== undefined && enc.startY !== '' && enc.startY !== null
+        ? Math.max(0, Math.min(arena.rows - 1, Number(enc.startY) - 1))
+        : Math.min(arena.rows - 1, 3);
+      arena.tokens.push({
+        id: spawnedMon.id,
+        name: spawnedMon.name,
+        type: 'monster',
+        x: mx,
+        y: my,
+        color: '#ef4444',
+        hp: spawnedMon.hp,
+        maxHp: spawnedMon.maxHp,
+        hiddenFromPlayers: Boolean(spawnedMon.hiddenFromPlayers),
+        label: spawnedMon.name.split(/\s+/).map((w) => w[0]).join('').toUpperCase().slice(0, 2) || 'MN',
+        ...(spawnedMon.iconId ? { iconId: spawnedMon.iconId } : {}),
+      });
+    }
+  }
+  return { spawned, prunedCount: prunedMonsterIds.size };
 }
 
 function createNpcArenaToken(n: Record<string, unknown>, idx: number, gridCols: number, gridRows: number): MapToken {
@@ -706,6 +831,7 @@ function executePromptBranchSideEffects(
     syncLinkedSettlementBuildOnCombatEnd(ctx, beat, 'resolved');
     syncLinkedExplorationHubOnBeatEnd(ctx, beat, 'resolved');
     grantBeatCompletionUnlocks(ctx, beat);
+    awardBeatCompletionXpOnce(ctx, beat);
     pushSystemToast(ctx, {
       title: 'STORY BEAT CONCLUDED',
       message: `"${beat.title}" has reached its conclusion!`,
@@ -1262,6 +1388,11 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
     }
 
     if (beat.presented) {
+      if (isCombatBeat(beat) && (beat.encounters?.length || 0) > 0 && (arena.tokens || []).every((t) => t.type !== 'monster')) {
+        spawnAttachedBeatMonsters(ctx, beat, arena);
+        syncCombatToBeat(ctx.state, beat.id);
+      }
+      applyBeatCombatBlessings(ctx, beat);
       pushSystemToast(ctx, {
         title: `STORY: ${beat.title}`,
         message: beat.narration || `New scene unlocked on ${beat.floor}F.`,
@@ -1279,9 +1410,19 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
   if (sub === 'present_beat') {
     beat.presented = true;
     beat.status = 'active';
-    if (isCombatBeat(beat) && (beat.arena?.tokens || []).some((t) => t.type === 'monster')) {
-      syncCombatToBeat(ctx.state, beat.id);
+    if (isCombatBeat(beat)) {
+      if (
+        (beat.encounters?.length || 0) > 0 &&
+        (beat.arena?.tokens || []).every((t) => t.type !== 'monster') &&
+        (beat.defeatedLog?.length || 0) === 0
+      ) {
+        spawnAttachedBeatMonsters(ctx, beat, arena);
+      }
+      if ((beat.arena?.tokens || []).some((t) => t.type === 'monster')) {
+        syncCombatToBeat(ctx.state, beat.id);
+      }
     }
+    applyBeatCombatBlessings(ctx, beat);
     pushSystemToast(ctx, {
       title: `STORY: ${beat.title}`,
       message: beat.narration || `The Dungeon Master revealed ${beat.title}.`,
@@ -2400,80 +2541,8 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
     }
   } else if (sub === 'spawn_beat_monsters') {
     if (!beat.encounters?.length) return { status: 400, error: 'No monsters attached to this story beat.' };
-    // First remove any excess duplicate monster tokens if the arena had more than the attached encounters
-    const allowedCounts = new Map<string, number>();
-    for (const enc of beat.encounters) {
-      const key = String(enc.name || '').trim().toLowerCase();
-      allowedCounts.set(key, (allowedCounts.get(key) || 0) + 1);
-    }
-    const seenCounts = new Map<string, number>();
-    const prunedMonsterIds = new Set<string>();
-    arena.tokens = (arena.tokens || []).filter((tok) => {
-      if (tok.type !== 'monster') return true;
-      const key = String(tok.name || '').trim().toLowerCase();
-      if (!allowedCounts.has(key)) return true;
-      const allowed = allowedCounts.get(key) || 0;
-      const seen = seenCounts.get(key) || 0;
-      if (seen < allowed) {
-        seenCounts.set(key, seen + 1);
-        return true;
-      }
-      prunedMonsterIds.add(tok.id);
-      return false;
-    });
-    if (prunedMonsterIds.size > 0) {
-      ctx.state.monsters = (ctx.state.monsters || []).filter((m) => !prunedMonsterIds.has(m.id));
-      pruneCombatantsPreservingTurn(ctx.state, (c) => !prunedMonsterIds.has(c.id));
-    }
-
-    // Count how many tokens of each monster name are already attached to the arena map
-    const existingNameCounts = new Map<string, number>();
-    for (const tok of arena.tokens || []) {
-      if (tok.type === 'monster') {
-        const key = String(tok.name || '').trim().toLowerCase();
-        existingNameCounts.set(key, (existingNameCounts.get(key) || 0) + 1);
-      }
-    }
-
-    const spawned: Monster[] = [];
-    const startX = Math.max(0, Math.floor(arena.cols / 2) - Math.floor(beat.encounters.length / 2));
-    for (let idx = 0; idx < beat.encounters.length; idx++) {
-      const enc = beat.encounters[idx];
-      const key = String(enc.name || '').trim().toLowerCase();
-      const alreadyCount = existingNameCounts.get(key) || 0;
-      if (alreadyCount > 0) {
-        existingNameCounts.set(key, alreadyCount - 1);
-        continue;
-      }
-      const res = spawnMonsterAction(ctx, {
-        ...enc,
-        floor: enc.floor || beat.floor || 2,
-      });
-      const spawnedMon = res.monster as Monster | undefined;
-      if (spawnedMon) {
-        spawned.push(spawnedMon);
-        const mx = enc.startX !== undefined && enc.startX !== '' && enc.startX !== null
-          ? Math.max(0, Math.min(arena.cols - 1, Number(enc.startX) - 1))
-          : Math.min(arena.cols - 1, startX + idx * 2);
-        const my = enc.startY !== undefined && enc.startY !== '' && enc.startY !== null
-          ? Math.max(0, Math.min(arena.rows - 1, Number(enc.startY) - 1))
-          : Math.min(arena.rows - 1, 3);
-        arena.tokens.push({
-          id: spawnedMon.id,
-          name: spawnedMon.name,
-          type: 'monster',
-          x: mx,
-          y: my,
-          color: '#ef4444',
-          hp: spawnedMon.hp,
-          maxHp: spawnedMon.maxHp,
-          hiddenFromPlayers: Boolean(spawnedMon.hiddenFromPlayers),
-          label: spawnedMon.name.split(/\s+/).map((w) => w[0]).join('').toUpperCase().slice(0, 2) || 'MN',
-          ...(spawnedMon.iconId ? { iconId: spawnedMon.iconId } : {}),
-        });
-      }
-    }
-    if (spawned.length === 0 && prunedMonsterIds.size === 0) {
+    const { spawned, prunedCount } = spawnAttachedBeatMonsters(ctx, beat, arena);
+    if (spawned.length === 0 && prunedCount === 0) {
       return { status: 400, error: 'All attached monsters are already spawned on the arena map.' };
     }
     syncCombatToBeat(ctx.state, beat.id);
@@ -2526,11 +2595,13 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
     const targetIds = payload.characterId && payload.characterId !== 'all'
       ? [String(payload.characterId)]
       : Object.keys(ctx.state.characters);
+    const isPartyAward = !payload.characterId || payload.characterId === 'all';
     for (const cid of targetIds) {
       const ch = ctx.state.characters[cid];
       if (!ch) continue;
       grantXpToCharacter(ctx.state, ch, xpAmt);
     }
+    if (isPartyAward) beat.xpAwarded = true;
     pushSystemToast(ctx, {
       title: 'XP AWARDED!',
       message: `+${xpAmt} XP awarded from "${beat.title}"!`,
@@ -2775,6 +2846,7 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
         });
         advanceSettlementConstructionOnBeatResolved(ctx, beat.title);
         grantBeatCompletionUnlocks(ctx, beat);
+        awardBeatCompletionXpOnce(ctx, beat);
       }
     }
   } else if (sub === 'trigger_prompt_branch') {

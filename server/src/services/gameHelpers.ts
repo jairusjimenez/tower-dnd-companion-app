@@ -178,6 +178,32 @@ export function grantXpToCharacter(state: GameState, ch: Character, xpAmount: nu
   };
 }
 
+/**
+ * Idempotently grants a StoryBeat's completion XP reward to every adventurer
+ * once, returning the per-adventurer XP granted (or 0 if already awarded/zero).
+ */
+export function awardBeatCompletionXpOnce(ctx: ActionRequestContext, beat: StoryBeat | null | undefined): number {
+  if (!beat || beat.xpAwarded) return 0;
+  const xpAmt = Math.max(0, Math.round(Number(beat.xpReward || 0)));
+  if (xpAmt <= 0) return 0;
+  for (const ch of Object.values(ctx.state.characters || {})) {
+    if (!ch) continue;
+    grantXpToCharacter(ctx.state, ch, xpAmt);
+  }
+  beat.xpAwarded = true;
+  return xpAmt;
+}
+
+/** Clears lingering combat activeEffects (such as Armor Break, Poison, Burn) from all adventurers when combat ends. */
+export function clearPartyCombatEffects(ctx: ActionRequestContext): void {
+  for (const ch of Object.values(ctx.state.characters || {})) {
+    if (!ch || !Array.isArray(ch.activeEffects) || ch.activeEffects.length === 0) continue;
+    ch.activeEffects = [];
+    recalculateCharacterAcAndDr(ctx.state, ch);
+    syncCharacterDerived(ctx, ch.id);
+  }
+}
+
 export function removeMonsterTokensFromMaps(state: GameState, monsterId: string): void {
   if (!monsterId) return;
   if (state.map?.tokens) {

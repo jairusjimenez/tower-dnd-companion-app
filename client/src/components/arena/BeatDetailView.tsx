@@ -4,6 +4,9 @@ import {
   UNIT_EFFECT_META,
   buildChestLootPreview,
   computeActiveEffectModifiers,
+  computeCharacterMoveSpaces,
+  computePassiveModifiers,
+  computeReachableMoveCells,
   formatMonsterAttackArea,
   getMaxAttacksForFloor,
   inferDefaultAttackAreaForMonster,
@@ -506,6 +509,56 @@ export function BeatDetailView() {
     } else if (session.characterId) {
       const myTok = (arena.tokens || []).find((t) => t.id === session.characterId);
       if (myTok && myTok.x === x && myTok.y === y) return;
+      if (hasTurnOrder && beatHasMonsters && !isMyCombatTurn) {
+        pushLocalToast({
+          title: 'WAIT TURN',
+          message: `It is currently ${activeCombatant?.name}'s turn.`,
+          category: 'warning',
+        });
+        return;
+      }
+      if (beatHasMonsters && movedDone) {
+        pushLocalToast({
+          title: 'ALREADY MOVED',
+          message: 'You already moved this turn.',
+          category: 'warning',
+        });
+        return;
+      }
+      if (myTok && me) {
+        const pMods = computePassiveModifiers(me);
+        const effMods = computeActiveEffectModifiers(me.activeEffects);
+        const r1Bonus = (combat.round || 1) <= 1 ? (pMods.round1MoveBonus || 0) : 0;
+        const maxSpaces = computeCharacterMoveSpaces({
+          agi: me.stats?.AGI ?? me.stats?.DEX ?? 10,
+          floor: beat.floor || 1,
+          passiveSpeedBonus: pMods.bonusSpeedSpaces,
+          round1Bonus: r1Bonus,
+          effectSpeedDelta: effMods.speedDelta,
+        }).total;
+        const blockingTokens = (arena.tokens || [])
+          .filter((t) => t.id !== myTok.id && (t.type === 'monster' || t.type === 'npc'))
+          .map((t) => ({ x: t.x, y: t.y }));
+        const reachable = computeReachableMoveCells({
+          startX: Number(myTok.x || 0),
+          startY: Number(myTok.y || 0),
+          maxSpaces,
+          cols: arena.cols || 20,
+          rows: arena.rows || 20,
+          terrain: [...(arena.terrain || []), ...blockingTokens],
+        });
+        if (!reachable.distByKey.has(`${x},${y}`)) {
+          const isOccupied = blockingTokens.some((b) => b.x === x && b.y === y);
+          pushLocalToast({
+            title: isOccupied ? 'BLOCKED' : 'OUT OF RANGE',
+            message: isOccupied
+              ? 'That space is occupied.'
+              : `Destination is blocked or beyond ${maxSpaces} Spaces.`,
+            category: 'warning',
+          });
+          return;
+        }
+      }
       await sendAction('story_action', {
         subAction: 'move_beat_token',
         beatId: beat.id,
@@ -826,6 +879,22 @@ export function BeatDetailView() {
               <button type="button" id="btn-beat-detail-edit" className="btn btn-sm btn-gold" onClick={() => setEditOpen((v) => !v)}>
                 Edit Beat
               </button>
+              {beat.status !== 'resolved' && (
+                <button
+                  type="button"
+                  id="btn-beat-detail-resolve"
+                  className="btn btn-sm btn-cyan"
+                  onClick={() =>
+                    void sendAction('story_action', {
+                      subAction: 'set_status',
+                      beatId: beat.id,
+                      status: 'resolved',
+                    })
+                  }
+                >
+                  ✓ Resolve Beat
+                </button>
+              )}
               {beat.beatType !== 'narration' && (
                 <button
                   type="button"

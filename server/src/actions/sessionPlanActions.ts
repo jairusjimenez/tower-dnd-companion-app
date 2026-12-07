@@ -44,7 +44,7 @@ function inferBeatTypeFromText(text: string): 'narration' | 'combat' | 'explorat
     return 'exploration_hub';
   }
   const hasMultiStops =
-    /(?:1st|2nd|3rd|4th|\b1[.)]\s|\b2[.)]\s|\bencounters?\s+unlocked)/i.test(text);
+    /(?:(?:1st|2nd|3rd|4th)\s+(?!sub\s*chapter\b)|\b1[.)]\s|\b2[.)]\s|\bencounters?\s+unlocked)/i.test(text);
   const isBossOrCombat = /\b(boss|defeat|pig\s+king|ambush|fight|battle|combat|raid|slay|attack)\b/.test(lower);
   if (isBossOrCombat && !hasMultiStops) {
     return 'combat';
@@ -118,7 +118,8 @@ export function parseOutlineFallback(
 
   const bodyLines = allLines.slice(startIdx);
   const sectionHeaderRe =
-    /^\s*(?:option\s+\d+\b|after\s+[a-z0-9\s]+|part\s+\d+\b|act\s+\d+\b|scene\s+\d+\b|chapter\s+\d+\b|\d+(?:st|nd|rd|th)\s+sub\s*chapter\b|go\s+to\s+the\s+next\s+region\b|help\s+defeat\b|defeat\s+the\b|boss\s*[:\-]|##+\s+)/i;
+    /^\s*(?:[-*•]\s+)?(?:option\s+\d+\b|after\s+[a-z0-9\s]+|part\s+\d+\b|act\s+\d+\b|scene\s+\d+\b|chapter\s+\d+\b|\d+(?:st|nd|rd|th)\s+sub\s*chapter\b|go\s+to\s+the\s+next\s+region\b|help\s+defeat\b|defeat\s+the\b|boss\s*[:\-]|##+\s+)/i;
+  const bareSubChapterRe = /^\s*(?:[-*•]\s+)?(?:\d+(?:st|nd|rd|th)\s+sub\s*chapter|sub\s*chapter)\s*[:\-–—.]?$/i;
 
   const blocks: string[][] = [];
   let current: string[] = [];
@@ -134,16 +135,29 @@ export function parseOutlineFallback(
       continue;
     }
     if (sectionHeaderRe.test(rawLine)) {
-      if (current.length > 0) {
-        blocks.push(current);
+      if (current.length === 1 && bareSubChapterRe.test(current[0])) {
+        current.push(rawLine);
+      } else {
+        if (current.length > 0) {
+          blocks.push(current);
+        }
+        current = [rawLine];
       }
-      current = [rawLine];
     } else {
       current.push(rawLine);
     }
   }
   if (current.length > 0) {
     blocks.push(current);
+  }
+
+  // Drop leading chapter-intro bullet block when explicit Sub Chapter sections exist
+  if (
+    blocks.length > 1 &&
+    blocks.some((b) => /\bsub\s*chapter\b/i.test(b[0] || '')) &&
+    !sectionHeaderRe.test(blocks[0][0] || '')
+  ) {
+    blocks.shift();
   }
 
   // Fallback: if everything ended up empty (e.g. only title line was provided)
@@ -157,13 +171,15 @@ export function parseOutlineFallback(
     const cleanBlockText = blockLines.join('\n').trim();
     if (!cleanBlockText) continue;
 
-    // Pick a meaningful title: if line 0 is just "OPTION 2", look at line 1
+    // Pick a meaningful title: if line 0 is just "OPTION 2" or a bare Sub Chapter header, look at line 1
     const firstTrim = blockLines[0].trim();
     let rawHeading = firstTrim;
     if (/^option\s+\d+\s*[:\-–—.]?$/i.test(firstTrim) && blockLines[1]?.trim()) {
       rawHeading = `${firstTrim}: ${blockLines[1].trim()}`;
     } else if (/^after\s+/i.test(firstTrim) && blockLines[1]?.trim() && firstTrim.length < 35) {
       rawHeading = `${firstTrim} — ${blockLines[1].trim()}`;
+    } else if (bareSubChapterRe.test(firstTrim) && blockLines[1]?.trim()) {
+      rawHeading = blockLines[1].trim();
     }
 
     const title = sanitizeAdventurers(toReadableTitle(rawHeading)).slice(0, 72);

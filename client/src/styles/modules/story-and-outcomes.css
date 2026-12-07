@@ -83,15 +83,25 @@
 .beat-finish-card {
   width: min(720px, 94vw);
   max-height: 90vh;
-  overflow-y: auto;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 20px;
+  gap: 0;
+  padding: 0;
   background: radial-gradient(circle at top center, rgba(251, 191, 36, 0.14), transparent 52%),
     linear-gradient(180deg, rgba(15, 23, 42, 0.98), rgba(7, 11, 20, 0.99));
   border: 1.5px solid rgba(251, 191, 36, 0.55);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78), 0 0 36px rgba(251, 191, 36, 0.18);
+}
+
+.beat-finish-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 20px 14px;
 }
 
 .beat-finish-hero {
@@ -296,18 +306,15 @@
 }
 
 .beat-finish-footer {
-  position: sticky;
-  bottom: -1px;
-  z-index: 2;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 6px;
-  padding: 10px 0 4px;
-  background: linear-gradient(180deg, rgba(11, 18, 32, 0.86) 0%, rgba(11, 18, 32, 0.98) 28%);
-  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  padding: 12px 20px 16px;
+  background: rgba(11, 18, 32, 0.98);
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
 }
 
 /* Dark Souls Player Death Graphic & Red Atmospheric Lockout */

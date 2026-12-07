@@ -97,27 +97,42 @@ export function runAiDmTurns(
       const occupied = new Set(
         (beat.arena.tokens || []).filter((t) => t.id !== monTok.id).map((t) => `${t.x},${t.y}`),
       );
+      const terrainTierByCell = new Map<string, 1 | 2>();
+      for (const t of beat.arena.terrain || []) {
+        const key = `${t.x},${t.y}`;
+        if (t.type === 'water' || t.type === 'ice') {
+          if (!terrainTierByCell.has(key)) terrainTierByCell.set(key, 1);
+        } else if (getTerrainEffectRule(t.type)?.category === 'hazard') {
+          terrainTierByCell.set(key, 2);
+        }
+      }
+      const startManh = Math.abs(nearestPlayer.x - monTok.x) + Math.abs(nearestPlayer.y - monTok.y);
       let bestCell: { x: number; y: number } | null = null;
       let bestCheb = bestDist;
-      let bestManh = Math.abs(nearestPlayer.x - monTok.x) + Math.abs(nearestPlayer.y - monTok.y);
-      let bestIsHazard = true;
-      const hazardKeys = new Set(
-        (beat.arena.terrain || [])
-          .filter((t) => getTerrainEffectRule(t.type)?.category === 'hazard' && t.type !== 'water' && t.type !== 'ice')
-          .map((t) => `${t.x},${t.y}`),
-      );
-      for (const c of reachable.cells) {
-        if (occupied.has(`${c.x},${c.y}`)) continue;
-        const isHaz = hazardKeys.has(`${c.x},${c.y}`);
-        const cheb = Math.max(Math.abs(nearestPlayer.x - c.x), Math.abs(nearestPlayer.y - c.y));
-        const manh = Math.abs(nearestPlayer.x - c.x) + Math.abs(nearestPlayer.y - c.y);
-        const betterSafe = bestCell !== null && bestIsHazard && !isHaz && cheb <= bestCheb;
-        const closer = cheb < bestCheb || (cheb === bestCheb && manh < bestManh && (!isHaz || bestIsHazard));
-        if (betterSafe || closer) {
-          bestCheb = cheb;
-          bestManh = manh;
-          bestIsHazard = isHaz;
-          bestCell = c;
+      for (const allowedMaxTier of [0, 1, 2] as const) {
+        let tierCell: { x: number; y: number } | null = null;
+        let tierCheb = bestDist;
+        let tierManh = startManh;
+        let tierCost = allowedMaxTier;
+        for (const c of reachable.cells) {
+          if (occupied.has(`${c.x},${c.y}`)) continue;
+          const cellTier = terrainTierByCell.get(`${c.x},${c.y}`) ?? 0;
+          if (cellTier > allowedMaxTier) continue;
+          const cheb = Math.max(Math.abs(nearestPlayer.x - c.x), Math.abs(nearestPlayer.y - c.y));
+          const manh = Math.abs(nearestPlayer.x - c.x) + Math.abs(nearestPlayer.y - c.y);
+          const improvesDist = cheb < tierCheb || (cheb === tierCheb && manh < tierManh);
+          const sameDistSafer = cheb === tierCheb && manh === tierManh && cellTier < tierCost;
+          if (improvesDist || sameDistSafer) {
+            tierCheb = cheb;
+            tierManh = manh;
+            tierCost = cellTier;
+            tierCell = c;
+          }
+        }
+        if (tierCell && (tierCheb < bestDist || tierManh < startManh)) {
+          bestCell = tierCell;
+          bestCheb = tierCheb;
+          break;
         }
       }
       if (bestCell) {

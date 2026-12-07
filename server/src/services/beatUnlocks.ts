@@ -64,7 +64,7 @@ function toSentenceCaseIfAllCaps(raw: string): string {
   return trimmed;
 }
 
-function extractRegionName(rawText: string): string | null {
+export function extractRegionName(rawText: string): string | null {
   const text = String(rawText || '');
   const patterns: RegExp[] = [
     /NEXT\s+REGION\s*[:\-]?\s*[“"']?([A-Za-z][A-Za-z0-9\s'-]{1,40}?)(?=[”"']|\s*[—–:,.\r\n]|\s+REGION\b|$)/i,
@@ -89,7 +89,7 @@ function extractRegionName(rawText: string): string | null {
   return null;
 }
 
-function extractAllyRulerName(rawText: string): string | null {
+export function extractAllyRulerName(rawText: string): string | null {
   const text = String(rawText || '');
   // Avoid matching the enemy boss line ("DEFEAT THE PIG KING - BOARDARIUS")
   const filteredLines = text
@@ -306,14 +306,14 @@ export function parseBeatUnlocksFromNotes(
   const hasConstructionInNotes = constructionRe.test(src);
   const hasConstructionInContext = Boolean(contextText && constructionRe.test(contextText));
   const isNamedBossOrClimax =
-    /\b(defeat|boss|slay|vanquish|pig\s+king|king|queen|overlord)\b/i.test(src) ||
+    /\b(defeat|boss|slay|vanquish|pig\s+king|overlord)\b/i.test(src) ||
     /\[Allied Reward Context:/i.test(src);
   const isExplicitBuilderPact = /\bbuilder\s+pact\b/i.test(src);
 
   const shouldAttachBuilderPact =
     isExplicitBuilderPact ||
-    (hasConstructionInNotes && opts?.beatType !== 'narration') ||
-    (hasConstructionInContext && isNamedBossOrClimax);
+    (opts?.beatType !== 'narration' &&
+      (hasConstructionInNotes || (hasConstructionInContext && isNamedBossOrClimax)));
 
   if (shouldAttachBuilderPact) {
     const region = extractRegionName(fullContext) || 'Allied Region';

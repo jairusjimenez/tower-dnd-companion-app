@@ -67,7 +67,7 @@ export function TownInspectorModal({
   onCraftRecipe: (recipeId: string, recipeName: string, residentName: string) => void;
   onEnchant: (slot: EquipmentSlot) => void;
   onRestAtInn: (curLevel: number) => void;
-  onPrayAtShrine: () => void;
+  onPrayAtShrine: (mode?: 'free' | 'offering') => void;
   onAcceptQuest?: (questId: string, questTitle: string) => void;
   onPetitionRoyalty?: (petitionType: 'donate_treasury' | 'tax_relief', royaltyId: string, amount?: number) => void;
 }) {
@@ -629,10 +629,23 @@ export function TownInspectorModal({
                       )}
                       <button
                         type="button"
+                        id="btn-shrine-pray-free"
+                        className="btn btn-sm btn-outline"
+                        style={{ width: '100%' }}
+                        disabled={isLocked || (!ch.patronDeityId && !settlement.dedicatedDeityId)}
+                        onClick={() => onPrayAtShrine('free')}
+                      >
+                        {!ch.patronDeityId && settlement.dedicatedDeityName
+                          ? `🙏 Pledge to ${settlement.dedicatedDeityName} & Pray (Free • +${curLevel >= 2 ? 5 : 3} Temp HP)`
+                          : `🙏 Pray at Shrine (Free • +${curLevel >= 2 ? 5 : 3} Temp HP)`}
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-shrine-offer-stone"
                         className="btn btn-sm btn-gold"
                         style={{ width: '100%' }}
                         disabled={isLocked || stones < 1 || (!ch.patronDeityId && !settlement.dedicatedDeityId)}
-                        onClick={onPrayAtShrine}
+                        onClick={() => onPrayAtShrine('offering')}
                       >
                         {!ch.patronDeityId && settlement.dedicatedDeityName
                           ? `✨ Pledge to ${settlement.dedicatedDeityName} & Offer 1 Mana Stone (+1 Favor)`

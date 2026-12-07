@@ -1257,6 +1257,7 @@ export interface StoryBeat {
   presented: boolean;
   status: 'upcoming' | 'active' | 'resolved' | 'failed' | string;
   xpReward: number;
+  xpAwarded?: boolean;
   maxRounds?: number;
   aiDmEnabled?: boolean;
   savedCombat?: BeatCombatSnapshot | null;
@@ -1413,6 +1414,7 @@ export interface PendingReaction {
 
 export interface CombatLogEntry {
   id: string;
+  beatId?: string;
   timestamp: string;
   attacker: string;
   target: string;

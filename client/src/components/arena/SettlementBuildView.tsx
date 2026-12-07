@@ -151,7 +151,7 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
         </div>
       </div>
 
-      {sb.pendingSkirmishAlert && !isResolved && (
+      {sb.pendingSkirmishAlert && !sb.activeSkirmishBeatId && !isResolved && (
         <div className="sb-alert-banner">
           <div>
             <strong>⚔️ {sb.pendingSkirmishAlert.reason}</strong>

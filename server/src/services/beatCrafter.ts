@@ -25,7 +25,7 @@ import {
 import { manifestExplorationBeat } from './explorationCrafter';
 import { craftSettlementBuildState } from './settlementBuildCrafter';
 import { craftExplorationHubState } from './explorationHubCrafter';
-import { parseBeatUnlocksFromNotes } from './beatUnlocks';
+import { extractAllyRulerName, extractRegionName, parseBeatUnlocksFromNotes } from './beatUnlocks';
 
 export type BeatPresetId =
   | 'ambush'
@@ -544,6 +544,43 @@ function extractAndResolveNpcs(
     };
   }
 
+  // Check for an allied ruler title + name (e.g., "KING WHISKERS - BEAVER RACE") on non-boss lines
+  const rulerName = extractAllyRulerName(cleanPrompt);
+  if (rulerName) {
+    const region = extractRegionName(cleanPrompt);
+    const dialogue = region
+      ? `Welcome to ${region}, Adventurers. Aid us against the threat ahead and our builders will stand with your settlement.`
+      : `Well met, Adventurers. Aid us against the threat ahead and our builders will stand with your settlement.`;
+    const newNpcEntry: NpcEntry = {
+      id: `npc-custom-${rulerName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36)}`,
+      name: rulerName,
+      role: 'Ruler',
+      origin: 'Custom',
+      level: Math.max(1, floor),
+      firstAppearedFloor: floor,
+      stats: { STR: 10, DEX: 12, CON: 11, INT: 13, WIS: 13, CHA: 15 },
+      maxHp: 22 + floor * 5,
+      ac: 12 + Math.floor(floor / 3),
+      story: region ? `Ruler encountered in ${region} on Floor ${floor}.` : `Allied ruler encountered on Floor ${floor}.`,
+      dialogue,
+    };
+    return {
+      npcs: [
+        {
+          name: rulerName,
+          npcRole: 'Ruler',
+          dialogue,
+          rewardType: 'xp',
+          rewardItemName: '',
+          rewardXp: 30 * floor,
+          startX: null,
+          startY: null,
+        },
+      ],
+      newNpcs: [newNpcEntry],
+    };
+  }
+
   // Extract explicit NPC name + role from prompt
   let extractedName = '';
   let extractedRole = '';
@@ -819,14 +856,28 @@ function buildTitleFromPrompt(
   preset: BeatPresetId,
   fallbackTitle: string,
   groups: ParsedMonsterGroup[] = [],
+  namedBoss?: { name: string } | null,
+  regionRulerHint?: { region?: string | null; ruler?: string | null },
 ): string {
+  if (namedBoss?.name) {
+    return `${floor}F • ${namedBoss.name}`.slice(0, 68);
+  }
+  if (regionRulerHint?.region || regionRulerHint?.ruler) {
+    const parts = [regionRulerHint.region, regionRulerHint.ruler].filter(Boolean) as string[];
+    return `${floor}F • ${parts.join(' — ')}`.slice(0, 68);
+  }
   if (groups.length >= 2) {
     const groupTitle = groups
       .map((g) => (g.qty > 1 ? `${g.qty} ${pluralizeLabel(g.label)}` : g.label))
       .join(' & ');
     return `${floor}F • ${groupTitle}`.slice(0, 68);
   }
-  const clean = prompt.trim().replace(/\s+/g, ' ');
+  const clean = prompt
+    .trim()
+    .replace(/^(?:[-*•]\s*)?(?:\d+(?:st|nd|rd|th)\s+)?sub\s*chapter\b\s*[-:—–]?/i, '')
+    .replace(/^(?:[-*•]\s*)?chapter\s+\d+\b\s*[-:—–]?/i, '')
+    .trim()
+    .replace(/\s+/g, ' ');
   if (!clean) return sanitizeAdventurersText(fallbackTitle);
   const words = clean
     .replace(/[^a-zA-Z0-9\s'-]/g, ' ')
@@ -1267,8 +1318,10 @@ export async function manifestBeatFromPrompt(opts: {
   }
 
   // 3. NPCs
+  const hasAlliedRuler = beatType !== 'combat' && Boolean(extractAllyRulerName(cleanPrompt));
   const wantsNpc =
     preset === 'camp_npc' ||
+    hasAlliedRuler ||
     /\b(npc|merchant|scout|blacksmith|sage|healer|guard|innkeeper|smuggler|guide|traveler|wanderer|alchemist|villager|elder|survivor|campfire|camp)\b/.test(p);
   const { npcs, newNpcs } = extractAndResolveNpcs(cleanPrompt, floor, wantsNpc, npcRoster);
 
@@ -1293,38 +1346,45 @@ export async function manifestBeatFromPrompt(opts: {
 
   if (wantsPrompt) {
     const dc = 11 + Math.floor(floor * 1.2);
-    const optA = preset === 'camp_npc' ? 'Speak openly and ask for rumors' : 'Inspect the runes carefully';
-    const optB = preset === 'camp_npc' ? 'Trade supplies or rest by the fire' : 'Push forward boldly';
-    const optC = 'Scout the perimeter for hidden threats';
-    const firstTreasure = treasureCatalog[0];
+    const isDiplomaticScene = preset === 'camp_npc' || npcs.length > 0;
+    const optA = isDiplomaticScene ? 'Seek an alliance and offer aid' : 'Investigate the area carefully';
+    const optB = isDiplomaticScene ? 'Ask about the region’s threats' : 'Push forward boldly';
+    const optC = isDiplomaticScene ? 'Offer supplies to help construction' : 'Scout the perimeter for hidden threats';
+    const explicitTreasure = treasures[0];
     const firstMon = bestiary[0];
-    promptQuestion =
-      preset === 'camp_npc'
-        ? 'How do the Adventurers approach the camp?'
-        : 'How do the Adventurers respond to the scene ahead?';
+    const primaryNpcName = String((npcs[0] as { name?: string } | undefined)?.name || 'the local leader');
+    promptQuestion = isDiplomaticScene
+      ? `How do the Adventurers approach ${primaryNpcName}?`
+      : 'How do the Adventurers respond to the scene ahead?';
     promptOptions = [optA, optB, optC];
     promptBranches = [
       {
         option: optA,
-        scenario: 'Careful observation reveals a hidden clue and a small cache left behind for prepared Adventurers.',
-        dmNote: `INT DC ${dc} grants floor-scaled treasure.`,
+        scenario: isDiplomaticScene
+          ? `${primaryNpcName} welcomes the Adventurers' goodwill and pledges support for the settlement once the local threat is dealt with.`
+          : 'Careful observation reveals a hidden clue and a small supply cache left behind for prepared Adventurers.',
+        dmNote: explicitTreasure
+          ? `INT DC ${dc} grants ${explicitTreasure.name}.`
+          : `INT DC ${dc} grants +${30 * floor}G & +${Math.max(1, Math.floor(floor / 2))} Mana Stones.`,
         statCheckStat: 'INT',
         statCheckDc: dc,
-        rewardType: 'treasure',
-        rewardTreasureId: firstTreasure?.id,
-        rewardItemName: firstTreasure?.name || `${floor}F Relic`,
-        rewardItemCategory: firstTreasure?.category || 'relic',
+        rewardType: explicitTreasure ? 'treasure' : 'none',
+        ...(explicitTreasure
+          ? {
+              rewardItemName: explicitTreasure.name,
+              rewardItemCategory: explicitTreasure.category,
+            }
+          : {}),
         rewardGold: 30 * floor,
         rewardManaStones: Math.max(1, Math.floor(floor / 2)),
       },
       {
         option: optB,
-        scenario:
-          preset === 'camp_npc'
-            ? 'The Adventurers share warmth and information, regaining focus for the climb.'
-            : 'Sudden movement stirs nearby hostiles into an ambush!',
-        dmNote: preset === 'camp_npc' ? 'Roleplay scene.' : 'Escalates into a Combat Beat.',
-        ...(preset !== 'camp_npc'
+        scenario: isDiplomaticScene
+          ? `${primaryNpcName} shares vital intelligence about the enemies terrorizing the region.`
+          : 'Sudden movement stirs nearby hostiles into an ambush!',
+        dmNote: isDiplomaticScene ? 'Roleplay & intel scene.' : 'Escalates into a Combat Beat.',
+        ...(!isDiplomaticScene
           ? {
               endsInCombat: true,
               combatMonsterPresetId: firstMon?.id,
@@ -1334,7 +1394,9 @@ export async function manifestBeatFromPrompt(opts: {
       },
       {
         option: optC,
-        scenario: 'Sharp eyes uncover a concealed chest tucked beside the ruins.',
+        scenario: isDiplomaticScene
+          ? 'The Adventurers share provisions and inspect nearby caches for useful materials.'
+          : 'Sharp eyes uncover a concealed chest tucked nearby.',
         dmNote: `PER DC ${dc} + Uncommon Chest.`,
         statCheckStat: 'PER',
         statCheckDc: dc,
@@ -1346,15 +1408,33 @@ export async function manifestBeatFromPrompt(opts: {
     ];
   }
 
-  let title = buildTitleFromPrompt(shortPrompt, floor, preset, baseThemed.title, parsedGroups);
+  const regionHint = beatType !== 'combat' ? extractRegionName(cleanPrompt) : null;
+  const rulerHint = beatType !== 'combat' ? extractAllyRulerName(cleanPrompt) : null;
+  let title = buildTitleFromPrompt(
+    shortPrompt,
+    floor,
+    preset,
+    baseThemed.title,
+    parsedGroups,
+    namedBoss,
+    regionHint || rulerHint ? { region: regionHint, ruler: rulerHint } : undefined,
+  );
   let narration = shortPrompt
     ? sanitizeAdventurersText(
         beatType === 'combat'
           ? `Adventurers enter ${themeLabel}: ${shortPrompt}. Weapons drawn, the chamber shifts into an active encounter.`
-          : `Adventurers pause in ${themeLabel}: ${shortPrompt}.`,
+          : `Adventurers arrive in ${regionHint || themeLabel}: ${shortPrompt}.`,
       ).slice(0, 420)
     : sanitizeAdventurersText(baseThemed.narration);
-  let dmSecret = sanitizeAdventurersText(baseThemed.dmSecret);
+  let dmSecret = namedBoss
+    ? sanitizeAdventurersText(
+        `Boss Encounter: ${namedBoss.name} (${encounters[0]?.maxHp || 52} HP, AC ${encounters[0]?.ac || 14}). Defeating this boss resolves the threat and triggers completion unlocks.`,
+      )
+    : beatType === 'narration' && npcs.length > 0
+      ? sanitizeAdventurersText(
+          `Scene NPC: ${(npcs as Array<{ name?: string; npcRole?: string }>).map((n) => `${n.name} (${n.npcRole || 'NPC'})`).join(', ')}.`,
+        )
+      : sanitizeAdventurersText(baseThemed.dmSecret);
   let usedAi = false;
 
   if (!opts.skipAi) {

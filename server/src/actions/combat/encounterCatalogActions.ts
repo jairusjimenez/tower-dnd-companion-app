@@ -1146,6 +1146,7 @@ export function unitEffectAction(ctx: ActionRequestContext, payload: Record<stri
     });
     ctx.state.combatLog.unshift({
       id: `cblog-${Date.now()}-${crypto.randomInt(10, 99)}`,
+      beatId: (ctx.state.storyBeats || []).find((b) => b.presented)?.id,
       timestamp: new Date().toISOString(),
       attacker: sourceName,
       target: targets.length > 1 ? 'All Allies' : targets[0].id,

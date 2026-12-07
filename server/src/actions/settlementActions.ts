@@ -1686,7 +1686,23 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
       );
     }
     if (!ch.patronDeityId) {
-      return { status: 400, error: 'Pledge to a Patron Deity first before making an offering.' };
+      return { status: 400, error: 'Pledge to a Patron Deity first before praying at the Shrine.' };
+    }
+    const mode = payload.mode === 'free' ? 'free' : 'offering';
+    if (mode === 'free') {
+      const blessingTemp = shrine.level >= 2 ? 5 : 3;
+      const prevTemp = Number(ch.tempHp || 0);
+      if (prevTemp < blessingTemp) {
+        ch.tempHp = blessingTemp;
+      }
+      logPlayerHistory(ctx.state, ch.id, 'system', `Prayed at Shrine of the Spire (Free Blessing • +${blessingTemp} Temp HP)`);
+      recordChronicleEvent(ctx.state, {
+        category: 'story',
+        actor: ch.name,
+        summary: `${ch.name} offered a quiet prayer at the Shrine of the Spire.`,
+      });
+      commitState(ctx);
+      return { ok: true, mode: 'free', character: ch, settlement };
     }
     const stoneCost = 1;
     if (Number(ch.currency.manaStones || 0) < stoneCost) {
@@ -1702,7 +1718,7 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
       summary: `${ch.name} prayed at the Shrine of the Spire (+${favorGain} Deity Favor).`,
     });
     commitState(ctx);
-    return { ok: true, character: ch, settlement };
+    return { ok: true, mode: 'offering', character: ch, settlement };
   }
 
   if (sub === 'buy_from_merchant') {

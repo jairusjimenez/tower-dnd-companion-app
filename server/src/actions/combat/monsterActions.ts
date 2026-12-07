@@ -174,6 +174,7 @@ export function spawnMonsterAction(ctx: ActionRequestContext, payload: Record<st
 
   ctx.state.combatLog.unshift({
     id: `cblog-${Date.now()}`,
+    beatId: (ctx.state.storyBeats || []).find((b) => b.presented)?.id,
     timestamp: new Date().toISOString(),
     attacker: 'DM',
     target: name,
@@ -552,6 +553,7 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
         });
         ctx.state.combatLog.unshift({
           id: `cblog-${Date.now()}-${i}`,
+          beatId: hostBeat?.id,
           timestamp: new Date().toISOString(),
           attacker: strikeLabel,
           target: ffMon.name,
@@ -597,6 +599,7 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
       });
       ctx.state.combatLog.unshift({
         id: `cblog-${Date.now()}-${i}`,
+        beatId: hostBeat?.id,
         timestamp: new Date().toISOString(),
         attacker: strikeLabel,
         target: tc.name,
@@ -663,6 +666,7 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
     });
     ctx.state.combatLog.unshift({
       id: `cblog-${Date.now()}-${i}`,
+      beatId: hostBeat?.id,
       timestamp: new Date().toISOString(),
       attacker: strikeLabel,
       target: tc.name,

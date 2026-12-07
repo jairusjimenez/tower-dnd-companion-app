@@ -189,6 +189,7 @@ function handleCombatRoundAdvance(ctx: ActionRequestContext): boolean {
     });
     ctx.state.combatLog.unshift({
       id: `cblog-${Date.now()}-${crypto.randomInt(10, 99)}`,
+      beatId: beat.id,
       timestamp: new Date().toISOString(),
       attacker: 'Tower Time Limit',
       target: beat.title,

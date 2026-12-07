@@ -35,6 +35,7 @@ import {
 } from '../shared';
 import { buildApp } from '../server/src/app';
 import { evaluateAmbushTier } from '../server/src/actions/explorationActions';
+import { parseOutlineFallback } from '../server/src/actions/sessionPlanActions';
 import { rollDiceServer } from '../server/src/services/dice';
 import { parseDeityTextIntoEntries } from '../server/src/services/deities';
 import { recalculateCharacterAcAndDr } from '../server/src/services/gameHelpers';
@@ -673,10 +674,7 @@ async function runTests(): Promise<void> {
     assert.ok(playerBeat);
     assert.strictEqual(playerBeat.dmSecret, null);
 
-    const spawnBeat = await dm.action('story_action', { subAction: 'spawn_beat_monsters', beatId });
-    assert.strictEqual(spawnBeat.data.spawned.length, 1);
-
-    // Calling spawn_beat_monsters again when already attached must not duplicate monsters
+    // Presenting the combat beat auto-spawns its attached monsters; calling spawn_beat_monsters again must not duplicate them
     const dupSpawnBeat = await dm.action('story_action', { subAction: 'spawn_beat_monsters', beatId });
     assert.strictEqual(dupSpawnBeat.status, 400);
 
@@ -684,7 +682,7 @@ async function runTests(): Promise<void> {
     const arenaBeat = beatArenaState.data.storyBeats.find((b: any) => b.id === beatId);
     assert.strictEqual(arenaBeat.arena.cols, 20);
     assert.strictEqual(arenaBeat.arena.rows, 20);
-    const spawnedTok = arenaBeat.arena.tokens.find((t: any) => t.id === spawnBeat.data.spawned[0].id);
+    const spawnedTok = arenaBeat.arena.tokens.find((t: any) => t.type === 'monster');
     assert.ok(spawnedTok);
     assert.strictEqual(spawnedTok.x, 9);
     assert.strictEqual(spawnedTok.y, 4);
@@ -1277,11 +1275,10 @@ async function runTests(): Promise<void> {
       encounters: [{ name: 'Scout Hound', floor: 1, maxHp: 30, ac: 13, dr: 2, attackFormula: '1d20+4', damageFormula: '1d6+2' }],
     });
     assert.strictEqual(obsBeatRes.status, 200);
-    const obsSpawnRes = await dm.action('story_action', {
-      subAction: 'spawn_beat_monsters',
-      beatId: obsBeatRes.data.beat.id,
-    });
-    assert.strictEqual(obsSpawnRes.status, 200);
+    assert.ok(
+      (obsBeatRes.data.beat.arena.tokens || []).some((t: any) => t.type === 'monster'),
+      'presentNow combat beat must auto-spawn attached monsters',
+    );
     const obsBeatState = await dm.get('/api/state');
     const obsBeat = obsBeatState.data.storyBeats.find((b: any) => b.id === obsBeatRes.data.beat.id);
     const obsHeroTok = obsBeat.arena.tokens.find((t: any) => t.id === heroCharId && t.type === 'player');
@@ -1657,8 +1654,6 @@ async function runTests(): Promise<void> {
     assert.strictEqual(rangedBeatRes.status, 200);
     const rBeatId = rangedBeatRes.data.beat.id as string;
     await dm.action('story_action', { subAction: 'present_beat', beatId: rBeatId });
-    const spawnBeatMons = await dm.action('story_action', { subAction: 'spawn_beat_monsters', beatId: rBeatId });
-    assert.strictEqual(spawnBeatMons.status, 200);
 
     // Place wall at (4, 5)
     const wallPlace = await dm.action('story_action', {
@@ -7040,6 +7035,654 @@ MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
     } finally {
       await t4App.close();
       fs.rmSync(t4TempDir, { recursive: true, force: true });
+    }
+  }
+
+  // =========================================================================
+  // 47. P0 REGRESSION TESTS (Ally Mend Light, Beat XP Idempotency, Chapter 1 Parser)
+  // =========================================================================
+  {
+    console.log('Running Test 47: P0 Regressions (Ally Heal, Beat XP Idempotency, Full Chapter 1 Parser)...');
+    const p0TempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tower-p0-'));
+    const { app: p0App } = await buildApp({
+      port: 0,
+      host: '127.0.0.1',
+      dataDir: p0TempDir,
+      stateFile: path.join(p0TempDir, 'state.json'),
+      backupDir: path.join(p0TempDir, 'backups'),
+      dmPasscode: 'dm123',
+    });
+    await p0App.listen({ port: 0, host: '127.0.0.1' });
+    const p0Addr = p0App.server.address() as AddressInfo;
+    const p0Url = `http://127.0.0.1:${p0Addr.port}`;
+
+    try {
+      // P0-3: Full Chapter 1 notes must parse into 4 beats without spurious intro or Sub-Chapter 3 collapse
+      const fullCh1Notes = `CHAPTER 1 – THE START OF THE BEGINNING
+- You need to create a settlement.
+- You need to gather materials.
+- You need to look for talented people that will help you rebuild a settlement.
+
+1st Sub Chapter
+- GATHER MATERIALS
+  - Settlement Creation
+    - CREATE A CIRCULAR WALL
+    - CREATE A RESTING STATION
+    - CREATE A RELIGION SPOT - DEITY OF CHOICE
+
+2nd Sub Chapter
+- EXPLORE THE SURROUNDING AREA
+  - Exploration Unlocked
+    - 1st exploration: 4 GOBLINS and 1 GOBLIN ARCHER GUARDING A TREASURE CHEST
+      - WARRIOR JOB UNLOCKED
+    - 2nd exploration: SAVE THE CARAVAN
+      - MERCHANT UNLOCKED
+    - 3rd exploration: EXPLORE THE RUINS
+      - HEALER JOB UNLOCKED
+    - 4th exploration: EXPLORE THE ABANDONED MINE
+      - BLACKSMITH UNLOCKED
+      - ANVIL UNLOCKED
+
+3rd Sub Chapter
+- GO TO THE NEXT REGION: “RADIAKINS”, REGION OF ANIMALS
+  - KING OF ANIMALS - KING WHISKERS - BEAVER RACE
+    - CAN HELP WITH THE CONSTRUCTION OF SETTLEMENT
+- HELP DEFEAT THE PIG KING - BOARDARIUS
+  - MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
+
+      const ch1Parsed = parseOutlineFallback(fullCh1Notes, 1);
+      assert.strictEqual(ch1Parsed.outline.length, 4, `Expected 4 outline items, got ${ch1Parsed.outline.length}: ${ch1Parsed.outline.map((o) => o.title).join(', ')}`);
+      assert.strictEqual(ch1Parsed.outline[0].beatType, 'settlement_build');
+      assert.strictEqual(ch1Parsed.outline[1].beatType, 'exploration_hub');
+      assert.strictEqual(ch1Parsed.outline[2].beatType, 'narration');
+      assert.ok(/radiakins|whiskers/i.test(ch1Parsed.outline[2].sourceNotes));
+      assert.strictEqual(ch1Parsed.outline[3].beatType, 'combat');
+      assert.ok(/boardarius/i.test(ch1Parsed.outline[3].sourceNotes));
+      assert.ok(/mage unlocked/i.test(ch1Parsed.outline[3].sourceNotes));
+      assert.ok(/allied reward context/i.test(ch1Parsed.outline[3].sourceNotes), 'King Whiskers builder context must carry onto Boardarius combat item');
+
+      // Setup DM + 2 Players (Healer Lyra + Injured Ally Pip)
+      const dm = new CookieClient(p0Url);
+      const pLyra = new CookieClient(p0Url);
+      const pPip = new CookieClient(p0Url);
+
+      const dmLogin = await dm.post('/api/auth/login', { identifier: 'admin', password: 'dm123' });
+      assert.strictEqual(dmLogin.status, 200);
+      await dm.action('session_control', { action: 'start' });
+
+      await dm.action('dm_manage_invites', {
+        subAction: 'add',
+        email: 'lyra.p0@tower.gg',
+        characterId: '__new__',
+        characterName: 'Lyra',
+        race: 'Human',
+        className: 'Adventurer',
+      });
+      await dm.action('dm_manage_invites', {
+        subAction: 'add',
+        email: 'pip.p0@tower.gg',
+        characterId: '__new__',
+        characterName: 'Pip',
+        race: 'Human',
+        className: 'Adventurer',
+      });
+      await pLyra.post('/api/auth/login', { identifier: 'lyra.p0@tower.gg', password: 'play1234' });
+      await pPip.post('/api/auth/login', { identifier: 'pip.p0@tower.gg', password: 'play1234' });
+
+      const initState = await dm.get('/api/state');
+      const lyraId = initState.data.playerAccounts['lyra.p0@tower.gg'].characterId;
+      const pipId = initState.data.playerAccounts['pip.p0@tower.gg'].characterId;
+
+      // Unlock Healer via beat completion unlock and awaken Lyra
+      const unlockBeatRes = await dm.action('story_action', {
+        subAction: 'add_beat',
+        title: 'Unlock Healer Beat',
+        beatType: 'narration',
+        floor: 1,
+        narration: 'Ancient shrine awakens Healer.',
+        completionUnlocks: [{ kind: 'job', jobId: 'healer', label: 'Healer Job' }],
+      });
+      assert.strictEqual(unlockBeatRes.status, 200);
+      await dm.action('story_action', { subAction: 'set_status', beatId: unlockBeatRes.data.beat.id, status: 'resolved' });
+      const awakenRes = await pLyra.action('awaken_job', { jobId: 'healer', characterId: lyraId });
+      assert.strictEqual(awakenRes.status, 200);
+      const lyraPostAwaken = (await dm.get('/api/state')).data.characters[lyraId];
+      const mendSpell = lyraPostAwaken.spells.find((s: any) => s.name === 'Mend Light');
+      assert.ok(mendSpell, 'Lyra must have Mend Light after awakening Healer');
+
+      // P0-1: Create a combat beat, damage Pip, and test Mend Light targeting Pip within range and out of range
+      const combatCreate = await dm.action('story_action', {
+        subAction: 'add_beat',
+        title: 'P0 Heal & XP Combat',
+        beatType: 'combat',
+        floor: 1,
+        xpReward: 100,
+        narration: 'Goblin skirmish',
+        presentNow: true,
+        encounters: [{ name: 'Goblin', count: 1 }],
+      });
+      assert.strictEqual(combatCreate.status, 200);
+      const cBeatId = combatCreate.data.beat.id;
+      await dm.action('story_action', { subAction: 'spawn_beat_monsters', beatId: cBeatId });
+
+      // Place Lyra at (5,10) and Pip out of range at (15,10), damage Pip to 10 HP -> 400
+      await dm.action('story_action', { subAction: 'move_beat_token', beatId: cBeatId, tokenId: lyraId, x: 5, y: 10 });
+      await dm.action('story_action', { subAction: 'move_beat_token', beatId: cBeatId, tokenId: pipId, x: 15, y: 10 });
+      await dm.action('update_character', { characterId: pipId, hp: 10 });
+
+      const outOfRangeHeal = await pLyra.action('spell_action', {
+        subAction: 'cast',
+        characterId: lyraId,
+        targetCharacterId: pipId,
+        spellId: mendSpell.id,
+        beatId: cBeatId,
+        healFormula: mendSpell.healFormula,
+      });
+      assert.strictEqual(outOfRangeHeal.status, 400, 'Out-of-range ally Mend Light must return 400');
+      assert.match(outOfRangeHeal.data.error, /reaches 4 Spaces/i);
+
+      // Move Pip within 2 spaces -> Mend Light heals Pip cleanly
+      await dm.action('story_action', { subAction: 'move_beat_token', beatId: cBeatId, tokenId: pipId, x: 7, y: 10 });
+      const healAllyRes = await pLyra.action('spell_action', {
+        subAction: 'cast',
+        characterId: lyraId,
+        targetCharacterId: pipId,
+        spellId: mendSpell.id,
+        beatId: cBeatId,
+        healFormula: mendSpell.healFormula,
+      });
+      assert.strictEqual(healAllyRes.status, 200, `Expected 200 healing ally, got ${healAllyRes.status}: ${healAllyRes.text}`);
+
+      const afterHealState = await dm.get('/api/state');
+      const pipAfterHeal = afterHealState.data.characters[pipId];
+      const lyraAfterHeal = afterHealState.data.characters[lyraId];
+      assert.ok(pipAfterHeal.hp > 10, `Pip HP should increase from 10, got ${pipAfterHeal.hp}`);
+      assert.ok(lyraAfterHeal.mp < lyraPostAwaken.mp, 'Lyra MP must decrease after casting Mend Light');
+
+      // P0-2: Kill monster via DM -> Beat resolves, +100 XP awarded once, victorySummary.totalXpGained >= 100
+      const xpBeforeCombat = afterHealState.data.characters[pipId].xp;
+      const spawnedMon = afterHealState.data.monsters.find((m: any) =>
+        (afterHealState.data.storyBeats.find((b: any) => b.id === cBeatId)?.arena?.tokens || []).some((t: any) => t.id === m.id),
+      );
+      assert.ok(spawnedMon, 'Spawned goblin must exist in combat beat');
+      await dm.action('update_monster', { monsterId: spawnedMon.id, hp: 0 });
+
+      const afterCombatWin = await dm.get('/api/state');
+      const resolvedCombatBeat = afterCombatWin.data.storyBeats.find((b: any) => b.id === cBeatId);
+      assert.strictEqual(resolvedCombatBeat.status, 'resolved');
+      assert.strictEqual(resolvedCombatBeat.xpAwarded, true);
+      assert.ok(
+        resolvedCombatBeat.victorySummary.totalXpGained >= 100,
+        `victorySummary.totalXpGained should include +100 beat XP, got ${resolvedCombatBeat.victorySummary.totalXpGained}`,
+      );
+      const expectedMonXp = Number(spawnedMon.loot?.xp || 0);
+      assert.strictEqual(
+        afterCombatWin.data.characters[pipId].xp,
+        xpBeforeCombat + expectedMonXp + 100,
+        `Pip must receive monster XP (+${expectedMonXp}) + beat completion XP (+100)`,
+      );
+
+      // Re-open & re-resolve must NOT double-award beat XP
+      await dm.action('story_action', { subAction: 'set_status', beatId: cBeatId, status: 'active' });
+      await dm.action('story_action', { subAction: 'set_status', beatId: cBeatId, status: 'resolved' });
+      const afterReResolve = await dm.get('/api/state');
+      assert.strictEqual(
+        afterReResolve.data.characters[pipId].xp,
+        xpBeforeCombat + expectedMonXp + 100,
+        'Re-resolving beat must not double-award XP',
+      );
+
+      // P0-2 (Narration beat): Resolving a narration beat with xpReward 75 must award +75 XP once
+      const narrCreate = await dm.action('story_action', {
+        subAction: 'add_beat',
+        title: 'P0 Narration XP Check',
+        beatType: 'narration',
+        floor: 1,
+        xpReward: 75,
+        narration: 'Audience with King Whiskers',
+      });
+      const nBeatId = narrCreate.data.beat.id;
+      const xpBeforeNarr = afterReResolve.data.characters[pipId].xp;
+      await dm.action('story_action', { subAction: 'set_status', beatId: nBeatId, status: 'resolved' });
+      const afterNarr = await dm.get('/api/state');
+      assert.strictEqual(afterNarr.data.characters[pipId].xp, xpBeforeNarr + 75, 'Resolving narration beat must award +75 XP');
+      assert.strictEqual(afterNarr.data.storyBeats.find((b: any) => b.id === nBeatId).xpAwarded, true);
+
+      console.log('--- Suite 47 Passed ---');
+    } finally {
+      await p0App.close();
+      fs.rmSync(p0TempDir, { recursive: true, force: true });
+    }
+  }
+
+  // --- Suite 48: Chapter 1 Playtest P1 Regressions ---
+  {
+    console.log('--- Running Suite 48: Chapter 1 Playtest P1 Regressions ---');
+    const p1TempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnd-vtt-p1-'));
+    const { app: p1App } = await buildApp({
+      dataDir: p1TempDir,
+      stateFile: path.join(p1TempDir, 'state.json'),
+      backupDir: path.join(p1TempDir, 'backups'),
+      dmPasscode: 'dm123',
+    });
+    await p1App.listen({ port: 0, host: '127.0.0.1' });
+    const p1Addr = p1App.server.address() as AddressInfo;
+    const p1Url = `http://127.0.0.1:${p1Addr.port}`;
+    const dm = new CookieClient(p1Url);
+    const p1 = new CookieClient(p1Url);
+    try {
+      await dm.post('/api/auth/login', { identifier: 'admin', password: 'dm123' });
+      await dm.action('session_control', { action: 'start' });
+      await dm.action('dm_manage_invites', {
+        subAction: 'add',
+        email: 'brann.p1@tower.gg',
+        characterId: '__new__',
+        characterName: 'Brann',
+        race: 'Human',
+        className: 'Adventurer',
+      });
+      const p1Login = await p1.post('/api/auth/login', { identifier: 'brann.p1@tower.gg', password: 'play1234' });
+      assert.strictEqual(p1Login.status, 200);
+      const initP1State = await dm.get('/api/state');
+      const brannId = initP1State.data.playerAccounts['brann.p1@tower.gg'].characterId;
+
+      // 1. P1-3: Sub-Chapter 3 narration & boss draft + auto-spawn
+      const radiakinsNotes = `3rd Sub Chapter
+- GO TO THE NEXT REGION: “RADIAKINS”, REGION OF ANIMALS
+  - KING OF ANIMALS - KING WHISKERS - BEAVER RACE
+    - CAN HELP WITH THE CONSTRUCTION OF SETTLEMENT`;
+      const boardariusNotes = `HELP DEFEAT THE PIG KING - BOARDARIUS
+  - MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
+
+      const kingDraftRes = await dm.action('story_action', {
+        subAction: 'manifest_beat_draft',
+        prompt: radiakinsNotes,
+        beatType: 'narration',
+        preset: 'choice',
+        floor: 1,
+        skipAi: true,
+      });
+      assert.strictEqual(kingDraftRes.status, 200);
+      const kingDraft = kingDraftRes.data.draft;
+      assert.ok(
+        !/sub\s*chapter/i.test(kingDraft.title),
+        `King Whiskers title must not start with Sub Chapter, got "${kingDraft.title}"`,
+      );
+      assert.ok(
+        (kingDraft.npcs || []).some((n: any) => /king whiskers/i.test(n.name)),
+        'King Whiskers narration draft must include King Whiskers NPC',
+      );
+      assert.ok(
+        !(kingDraft.promptBranches || []).some((br: any) => /black march/i.test(String(br.rewardItemName || ''))),
+        'King Whiskers narration draft must NOT award Black March as generic fallback',
+      );
+      assert.ok(
+        !(kingDraft.completionUnlocks || []).some((u: any) => u.kind === 'builder_pact'),
+        'King Whiskers narration beat must NOT grant Builder Pact early',
+      );
+
+      const bossDraftRes = await dm.action('story_action', {
+        subAction: 'manifest_beat_draft',
+        prompt: `${boardariusNotes}\n[Allied Reward Context: ${radiakinsNotes}]`,
+        sessionNotes: `${radiakinsNotes}\n${boardariusNotes}`,
+        beatType: 'combat',
+        preset: 'ambush',
+        floor: 1,
+        skipAi: true,
+      });
+      assert.strictEqual(bossDraftRes.status, 200);
+      const bossDraft = bossDraftRes.data.draft;
+      assert.ok(
+        /pig king boardarius/i.test(bossDraft.title),
+        `Boss title must name Pig King Boardarius, got "${bossDraft.title}"`,
+      );
+      assert.ok(
+        !/tripwire/i.test(bossDraft.dmSecret || ''),
+        `Boss dmSecret must not leak goblin tripwire, got "${bossDraft.dmSecret}"`,
+      );
+      assert.ok(
+        (bossDraft.completionUnlocks || []).some((u: any) => u.kind === 'job' && u.jobId === 'mage'),
+        'Boss draft must include Mage job unlock',
+      );
+      assert.ok(
+        (bossDraft.completionUnlocks || []).some((u: any) => u.kind === 'builder_pact'),
+        'Boss draft must include Beaver Builders pact unlock',
+      );
+
+      // Add & present boss combat beat -> must auto-spawn Boardarius without separate spawn_beat_monsters
+      const bossBeatCreate = await dm.action('story_action', {
+        subAction: 'add_beat',
+        title: bossDraft.title,
+        beatType: 'combat',
+        floor: 1,
+        xpReward: 100,
+        narration: bossDraft.narration,
+        dmSecret: bossDraft.dmSecret,
+        encounters: bossDraft.encounters,
+        completionUnlocks: bossDraft.completionUnlocks,
+      });
+      assert.strictEqual(bossBeatCreate.status, 200);
+      const bossBeatId = bossBeatCreate.data.beat.id;
+      await dm.action('story_action', { subAction: 'present_beat', beatId: bossBeatId });
+      const afterBossPresent = await dm.get('/api/state');
+      const liveBossBeat = afterBossPresent.data.storyBeats.find((b: any) => b.id === bossBeatId);
+      const bossMonTokens = (liveBossBeat.arena.tokens || []).filter((t: any) => t.type === 'monster');
+      assert.strictEqual(bossMonTokens.length, 1, 'Presenting combat beat must auto-spawn attached boss monster');
+
+      // 2. P1-2: Combat debuffs (Armor Break) clear automatically on victory & manual combat resolve
+      const preBreakState = await dm.get('/api/state');
+      const baseAc = preBreakState.data.characters[brannId].ac;
+      await dm.action('unit_effect_action', {
+        targetType: 'player',
+        targetId: brannId,
+        sourceName: 'Boardarius Gore',
+        effectSpec: { kind: 'armor_break', potency: 2, duration: 3, target: 'enemy' },
+      });
+      const brokenState = await dm.get('/api/state');
+      assert.strictEqual(brokenState.data.characters[brannId].ac, Math.max(1, baseAc - 2));
+
+      await dm.action('update_monster', { monsterId: bossMonTokens[0].id, hp: 0 });
+      const afterBossDefeat = await dm.get('/api/state');
+      assert.strictEqual(
+        (afterBossDefeat.data.characters[brannId].activeEffects || []).length,
+        0,
+        'Combat victory must clear lingering activeEffects from Adventurers',
+      );
+      assert.strictEqual(
+        afterBossDefeat.data.characters[brannId].ac,
+        baseAc,
+        'Combat victory must restore base AC after clearing Armor Break',
+      );
+
+      // Re-presenting a resolved combat beat must NOT resurrect defeated monsters
+      await dm.action('story_action', { subAction: 'present_beat', beatId: bossBeatId });
+      const afterRePresent = await dm.get('/api/state');
+      const rePresentedTokens = (afterRePresent.data.storyBeats.find((b: any) => b.id === bossBeatId).arena.tokens || [])
+        .filter((t: any) => t.type === 'monster');
+      assert.strictEqual(rePresentedTokens.length, 0, 'Re-presenting resolved beat must not resurrect defeated boss');
+
+      // 3. P1-7: Auto-Act avoids water when a dry-land path reduces distance
+      const aiBeatRes = await dm.action('story_action', {
+        subAction: 'add_beat',
+        title: '1F • River Crossing',
+        beatType: 'combat',
+        floor: 1,
+        gridSize: 10,
+        presentNow: true,
+        encounters: [
+          { name: 'Goblin Scout', floor: 1, maxHp: 20, ac: 12, dr: 0, rangeSpaces: 1, startX: 2, startY: 5 },
+        ],
+        terrain: [
+          { x: 2, y: 4, type: 'water' },
+          { x: 2, y: 5, type: 'water' },
+          { x: 1, y: 5, type: 'water' },
+        ],
+        playerPositions: {
+          [brannId]: { x: 8, y: 4 },
+        },
+      });
+      assert.strictEqual(aiBeatRes.status, 200);
+      const aiBeatId = aiBeatRes.data.beat.id;
+      const aiBeatTokens = aiBeatRes.data.beat.arena.tokens;
+      const goblinTok = aiBeatTokens.find((t: any) => t.type === 'monster');
+      assert.ok(goblinTok, 'Goblin Scout must auto-spawn on presentNow combat beat');
+
+      // Force monster turn active in combatants
+      await dm.action('initiative_action', { subAction: 'sync_combat', beatId: aiBeatId, forceRebuild: true });
+      const initState = await dm.get('/api/state');
+      const gIdx = initState.data.combat.combatants.findIndex((c: any) => c.id === goblinTok.id);
+      assert.ok(gIdx >= 0);
+      await dm.action('initiative_action', {
+        subAction: 'set_initiative',
+        beatId: aiBeatId,
+        combatantId: goblinTok.id,
+        initiative: 99,
+      });
+      await dm.action('initiative_action', {
+        subAction: 'run_ai_dm',
+        beatId: aiBeatId,
+        singleMonsterOnly: true,
+      });
+      const postAiState = await dm.get('/api/state');
+      const postAiBeat = postAiState.data.storyBeats.find((b: any) => b.id === aiBeatId);
+      const movedGoblin = postAiBeat.arena.tokens.find((t: any) => t.id === goblinTok.id);
+      const landedOnWater = (postAiBeat.arena.terrain || []).some(
+        (t: any) => t.x === movedGoblin.x && t.y === movedGoblin.y && t.type === 'water',
+      );
+      assert.strictEqual(
+        landedOnWater,
+        false,
+        `Auto-Act must avoid water when dry land is available; landed at (${movedGoblin.x}, ${movedGoblin.y})`,
+      );
+
+      console.log('Suite 48 passed!');
+    } finally {
+      await p1App.close();
+      fs.rmSync(p1TempDir, { recursive: true, force: true });
+    }
+  }
+
+  // --- Suite 49: Chapter 1 Playtest P2 Regressions ---
+  {
+    console.log('--- Running Suite 49: Chapter 1 Playtest P2 Regressions ---');
+    const p2TempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tower-p2-'));
+    const { app: p2App } = await buildApp({
+      dataDir: p2TempDir,
+      stateFile: path.join(p2TempDir, 'state.json'),
+      backupDir: path.join(p2TempDir, 'backups'),
+      dmPasscode: 'dm123',
+    });
+    await p2App.listen({ port: 0, host: '127.0.0.1' });
+    const p2Addr = p2App.server.address() as AddressInfo;
+    const p2Url = `http://127.0.0.1:${p2Addr.port}`;
+    try {
+      const dm = new CookieClient(p2Url);
+      const dmLogin = await dm.post('/api/auth/login', { identifier: 'admin', password: 'dm123' });
+      assert.strictEqual(dmLogin.status, 200);
+      await dm.action('session_control', { action: 'start' });
+
+      const inv = await dm.action('dm_manage_invites', {
+        subAction: 'add',
+        email: 'lyra.p2@tower.gg',
+        characterId: '__new__',
+        characterName: 'Lyra',
+        race: 'Elf',
+        className: 'Mage',
+      });
+      assert.strictEqual(inv.status, 200);
+      const p1 = new CookieClient(p2Url);
+      const p1Login = await p1.post('/api/auth/login', { identifier: 'lyra.p2@tower.gg', password: 'play1234' });
+      assert.strictEqual(p1Login.status, 200);
+      const initP2State = await dm.get('/api/state');
+      const lyraId = initP2State.data.playerAccounts['lyra.p2@tower.gg'].characterId;
+
+      // P2-1 + P2-4e: Spirits of Nature blessing + combatLog beatId scoping
+      const bossPrompt = 'HELP DEFEAT THE PIG KING - BOARDARIUS\n- MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU';
+      const bossBeatRes = await dm.action('story_action', {
+        subAction: 'add_beat',
+        title: '1F • Pig King Boardarius',
+        beatType: 'combat',
+        floor: 1,
+        narration: bossPrompt,
+        presentNow: false,
+        encounters: [{ name: 'Boardarius', maxHp: 12, ac: 10, dr: 0, attackBonus: 3, damageDice: '1d6', count: 1 }],
+        completionUnlocks: [
+          {
+            id: 'unlock-job-mage',
+            kind: 'job',
+            jobId: 'mage',
+            label: '🔮 Mage Job — With the Spirits of Nature helping you',
+            flavorText: 'With the Spirits of Nature helping you.',
+          },
+        ],
+      });
+      assert.strictEqual(bossBeatRes.status, 200);
+      const bossBeatId = bossBeatRes.data.beat.id;
+
+      // Present beat -> applies Spirits of Nature blessing (+2 Empower & 10 Temp HP)
+      const presBoss = await dm.action('story_action', { subAction: 'present_beat', beatId: bossBeatId });
+      assert.strictEqual(presBoss.status, 200);
+      const afterBlessState = await dm.get('/api/state');
+      const blessedLyra = afterBlessState.data.characters[lyraId];
+      assert.ok(
+        (blessedLyra.activeEffects || []).some((e: any) => e.id === 'blessing-spirits-of-nature' && e.kind === 'empower'),
+        'Spirits of Nature empower blessing must be applied on present_beat',
+      );
+      assert.ok(Number(blessedLyra.tempHp || 0) >= 10, 'Spirits of Nature must grant at least 10 Temp HP');
+
+      // Re-present is idempotent (no duplicate blessing)
+      await dm.action('story_action', { subAction: 'present_beat', beatId: bossBeatId });
+      const rePresState = await dm.get('/api/state');
+      const blessCount = (rePresState.data.characters[lyraId].activeEffects || []).filter(
+        (e: any) => e.id === 'blessing-spirits-of-nature',
+      ).length;
+      assert.strictEqual(blessCount, 1, 'Spirits of Nature blessing must not stack on re-present');
+
+      // Defeat boss -> combatLog entry carries beatId & blessing clears on victory
+      const bossBeat = rePresState.data.storyBeats.find((b: any) => b.id === bossBeatId);
+      const bossTok = bossBeat.arena.tokens.find((t: any) => t.type === 'monster');
+      assert.ok(bossTok, 'Boardarius token should spawn');
+      const dmgRes = await dm.action('inflict_damage', {
+        beatId: bossBeatId,
+        monsterId: bossTok.id,
+        rawDamage: 25,
+        damageType: 'Fire',
+      });
+      assert.strictEqual(dmgRes.status, 200);
+      const postBossState = await dm.get('/api/state');
+      const matchingLog = (postBossState.data.combatLog || []).find((l: any) => l.beatId === bossBeatId);
+      assert.ok(matchingLog, 'CombatLog entries must record beatId for Recent Combat Feed filtering');
+      const clearedLyra = postBossState.data.characters[lyraId];
+      assert.strictEqual(
+        (clearedLyra.activeEffects || []).some((e: any) => e.id === 'blessing-spirits-of-nature'),
+        false,
+        'Spirits of Nature blessing must clear when combat beat resolves',
+      );
+
+      // P2-3: Exploration Hub complete_hub returns nextBeatId pointing to next upcoming beat
+      const hubAdd = await dm.action('story_action', {
+        subAction: 'add_beat',
+        title: '1F • Surrounding Hub',
+        beatType: 'exploration_hub',
+        floor: 1,
+        narration: '- 1st exploration: Scout Woods\n  - WARRIOR JOB UNLOCKED',
+        presentNow: true,
+      });
+      assert.strictEqual(hubAdd.status, 200);
+      const hubBeatId = hubAdd.data.beat.id;
+      const nextChapterBeatAdd = await dm.action('story_action', {
+        subAction: 'add_beat',
+        title: '1F • Radiakins Arrival',
+        beatType: 'narration',
+        floor: 1,
+        narration: 'Welcome to Radiakins!',
+        presentNow: false,
+      });
+      assert.strictEqual(nextChapterBeatAdd.status, 200);
+      const nextChapterBeatId = nextChapterBeatAdd.data.beat.id;
+
+      const hubComplete = await dm.action('exploration_hub_action', {
+        beatId: hubBeatId,
+        action: 'complete_hub',
+        force: true,
+      });
+      assert.strictEqual(hubComplete.status, 200);
+      assert.strictEqual(
+        hubComplete.data.nextBeatId,
+        nextChapterBeatId,
+        'complete_hub must return nextBeatId of the next upcoming non-child beat',
+      );
+
+      // P2-4c: Shrine of the Spire free Pray action (0 Mana Stones) vs offering (1 Mana Stone)
+      await dm.action('settlement_action', {
+        subAction: 'dm_create_settlement',
+        name: 'First Bastion',
+        shrineUnlocked: true,
+      });
+      await dm.action('settlement_action', {
+        subAction: 'dm_set_building',
+        settlementId: 'settlement-primary',
+        buildingType: 'shrine',
+        level: 1,
+      });
+      await dm.action('settlement_action', {
+        subAction: 'dm_update_settlement',
+        settlementId: 'settlement-primary',
+        shrineUnlocked: true,
+        dedicatedDeityId: 'deity-solaris',
+        dedicatedDeityName: 'Solaris',
+      });
+      // Reset Lyra tempHp and manaStones to 0 to verify free prayer works with 0 Mana Stones
+      await dm.action('update_character', {
+        characterId: lyraId,
+        updates: { tempHp: 0, currency: { gold: 50, manaStones: 0 } },
+      });
+      const freePray = await p1.action('settlement_action', {
+        subAction: 'pray_at_shrine',
+        settlementId: 'settlement-primary',
+        characterId: lyraId,
+        mode: 'free',
+      });
+      assert.strictEqual(freePray.status, 200, `Free pray should succeed with 0 Mana Stones: ${JSON.stringify(freePray.data)}`);
+      assert.ok(Number(freePray.data.character.tempHp || 0) >= 3, 'Free pray should grant Temp HP blessing');
+      assert.ok(freePray.data.character.patronDeityId, 'Free pray should auto-pledge to dedicatedDeityId');
+      const stoneOffer = await p1.action('settlement_action', {
+        subAction: 'pray_at_shrine',
+        settlementId: 'settlement-primary',
+        characterId: lyraId,
+        mode: 'offering',
+      });
+      assert.strictEqual(stoneOffer.status, 400, 'Offering mode must still require 1 Mana Stone');
+
+      // P2-4g: Settlement Build Round 1 ambush alert clears in Round 2 when no new ambush occurs
+      const sbAdd = await dm.action('story_action', {
+        subAction: 'add_beat',
+        title: '1F • Camp Founding',
+        beatType: 'settlement_build',
+        floor: 1,
+        narration: '- CREATE A CIRCULAR WALL',
+        presentNow: true,
+      });
+      assert.strictEqual(sbAdd.status, 200);
+      const sbBeatId = sbAdd.data.beat.id;
+      await p1.action('settlement_build_action', {
+        subAction: 'submit_action',
+        beatId: sbBeatId,
+        characterId: lyraId,
+        role: 'gather',
+      });
+      const r1 = await dm.action('settlement_build_action', {
+        subAction: 'resolve_round',
+        beatId: sbBeatId,
+        _testRolls: [15],
+        _testAmbushRoll: 1,
+      });
+      assert.strictEqual(r1.status, 200);
+      assert.ok(r1.data.settlementBuild.pendingSkirmishAlert, 'Round 1 ambush should set pendingSkirmishAlert');
+
+      await p1.action('settlement_build_action', {
+        subAction: 'submit_action',
+        beatId: sbBeatId,
+        characterId: lyraId,
+        role: 'build',
+      });
+      const r2 = await dm.action('settlement_build_action', {
+        subAction: 'resolve_round',
+        beatId: sbBeatId,
+        _testRolls: [15],
+        _testAmbushRoll: 100,
+      });
+      assert.strictEqual(r2.status, 200);
+      assert.strictEqual(
+        r2.data.settlementBuild.pendingSkirmishAlert,
+        null,
+        'Round 2 with no ambush/raid must clear stale Round 1 pendingSkirmishAlert',
+      );
+
+      console.log('ALL 49 PRODUCTION TEST SUITES PASSED!');
+    } finally {
+      await p2App.close();
+      fs.rmSync(p2TempDir, { recursive: true, force: true });
     }
   }
 }

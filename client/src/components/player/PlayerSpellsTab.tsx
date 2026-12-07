@@ -108,6 +108,15 @@ export function PlayerSpellsTab({ ch }: { ch: Character }) {
     return normalizeSpellElement(rawSp.element || rawSp.damageType) === grimoireEl;
   });
 
+  const openSlotLabels: string[] = [];
+  if (maxSpells === 2) {
+    if (damageCount === 0) openSlotLabels.push('Open Damage Slot');
+    if (utilityCount === 0) openSlotLabels.push('Open Utility Slot');
+  }
+  while (openSlotLabels.length < openSlotsCount) {
+    openSlotLabels.push('Open Spell Slot');
+  }
+
   return (
     <div className="two-col">
       <div className="panel card-glow-purple">
@@ -151,30 +160,20 @@ export function PlayerSpellsTab({ ch }: { ch: Character }) {
                 </span>
               );
             })}
-            {(() => {
-              const openSlotLabels: string[] = [];
-              if (maxSpells === 2) {
-                if (damageCount === 0) openSlotLabels.push('Open Damage Slot');
-                if (utilityCount === 0) openSlotLabels.push('Open Utility Slot');
-              }
-              while (openSlotLabels.length < openSlotsCount) {
-                openSlotLabels.push('Open Spell Slot');
-              }
-              return Array.from({ length: openSlotsCount }).map((_, idx) => {
-                const label = openSlotLabels[idx] || 'Open Spell Slot';
-                return (
-                  <button
-                    key={`open-orb-${idx}`}
-                    type="button"
-                    className="rpg-slot-orb open readonly-allow"
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => setSubTab('grimoire')}
-                  >
-                    ○ {label}
-                  </button>
-                );
-              });
-            })()}
+            {Array.from({ length: openSlotsCount }).map((_, idx) => {
+              const label = openSlotLabels[idx] || 'Open Spell Slot';
+              return (
+                <button
+                  key={`open-orb-${idx}`}
+                  type="button"
+                  className="rpg-slot-orb open readonly-allow"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => setSubTab('grimoire')}
+                >
+                  ○ {label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -270,8 +269,7 @@ export function PlayerSpellsTab({ ch }: { ch: Character }) {
             })}
 
             {Array.from({ length: openSlotsCount }).map((_, idx) => {
-              const slotKind =
-                maxSpells === 2 ? (damageCount === 0 ? 'Damage Slot' : 'Utility Slot') : 'Spell Slot';
+              const label = openSlotLabels[idx] || 'Open Spell Slot';
               return (
                 <button
                   key={`open-tile-${idx}`}
@@ -280,7 +278,7 @@ export function PlayerSpellsTab({ ch }: { ch: Character }) {
                   onClick={() => setSubTab('grimoire')}
                 >
                   <div style={{ fontSize: '1.35rem', color: '#7dd3fc', lineHeight: 1 }}>+</div>
-                  <div style={{ fontWeight: 700, fontSize: '0.72rem', color: '#bae6fd' }}>Open {slotKind}</div>
+                  <div style={{ fontWeight: 700, fontSize: '0.72rem', color: '#bae6fd' }}>{label}</div>
                   <div className="muted" style={{ fontSize: '0.64rem' }}>
                     Tap to browse Grimoire
                   </div>

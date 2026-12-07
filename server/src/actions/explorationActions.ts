@@ -53,6 +53,8 @@ import {
   applyGoldBonus,
   applyIncomingDamageToCharacter,
   applyUnitEffect,
+  awardBeatCompletionXpOnce,
+  clearPartyCombatEffects,
   commitState,
   createInventoryItem,
   grantXpToCharacter,
@@ -1534,12 +1536,7 @@ function handleCompleteJourney(
   const lockErr = getAmbushLockoutError(ctx.state, exp);
   if (lockErr) return lockErr;
 
-  const xpAmt = Math.max(0, Number(beat.xpReward || 0));
-  if (xpAmt > 0) {
-    for (const ch of Object.values(ctx.state.characters || {})) {
-      grantXpToCharacter(ctx.state, ch, xpAmt);
-    }
-  }
+  const xpAmt = awardBeatCompletionXpOnce(ctx, beat);
 
   const destNode = (exp.nodes || []).find((n) => n.id === exp.destinationNodeId);
   if (destNode) {
@@ -2453,6 +2450,7 @@ function handleReturnToExploration(ctx: ActionRequestContext, payload: Record<st
   expBeat.presented = true;
   if (ctx.state.combat?.activeBeatId === combatBeat.id && (combatBeat.status === 'resolved' || combatBeat.status === 'failed')) {
     ctx.state.combat.active = false;
+    clearPartyCombatEffects(ctx);
   }
 
   pushTravelLog(expBeat.exploration, `Returned to exploration trail from "${combatBeat.title}".`, 'info');
