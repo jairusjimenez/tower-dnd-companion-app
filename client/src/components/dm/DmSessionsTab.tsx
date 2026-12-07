@@ -8,6 +8,7 @@ import {
   type ExplorationNode,
   type ExplorationNodeKind,
   type SessionOutlineItem,
+  type SettlementBuildState,
   type StoryPromptBranch,
 } from '../../../../shared';
 import { useVtt } from '../../context/VttContext';
@@ -26,7 +27,7 @@ const NODE_KIND_OPTIONS: Array<{ value: ExplorationNodeKind; label: string }> = 
 ];
 
 interface ManifestedDraftPayload {
-  beatType: 'narration' | 'combat' | 'exploration';
+  beatType: 'narration' | 'combat' | 'exploration' | 'settlement_build';
   preset: string;
   title: string;
   floor: number;
@@ -44,6 +45,7 @@ interface ManifestedDraftPayload {
   treasures: BeatTreasureSpec[];
   newRosterEntries?: unknown;
   exploration?: ExplorationBeatState | null;
+  settlementBuild?: SettlementBuildState | null;
   promptQuestion?: string;
   promptOptions?: string[];
   promptBranches?: StoryPromptBranch[];
@@ -225,7 +227,13 @@ export function DmSessionsTab({
       const floorObj = (state.map?.floors || []).find((f) => Number(f.number) === Number(item.floor || sess.floor));
       const themeId = floorObj?.theme || 'forest';
       const preset =
-        item.beatType === 'exploration' ? 'exploration' : item.beatType === 'combat' ? 'ambush' : 'choice';
+        item.beatType === 'settlement_build'
+          ? 'settlement_build'
+          : item.beatType === 'exploration'
+            ? 'exploration'
+            : item.beatType === 'combat'
+              ? 'ambush'
+              : 'choice';
       const res = await sendAction<{ draft?: ManifestedDraftPayload; usedAi?: boolean }>('story_action', {
         subAction: 'manifest_beat_draft',
         prompt: item.sourceNotes?.trim() || `${item.title}\n${item.summary || ''}`.trim(),
@@ -291,6 +299,7 @@ export function DmSessionsTab({
         treasures: reviewDraft.treasures,
         newRosterEntries: reviewDraft.newRosterEntries,
         ...(reviewDraft.exploration ? { exploration: reviewDraft.exploration } : {}),
+        ...(reviewDraft.settlementBuild ? { settlementBuild: reviewDraft.settlementBuild } : {}),
         ...(reviewDraft.promptQuestion
           ? {
               promptQuestion: reviewDraft.promptQuestion,
@@ -553,10 +562,11 @@ export function DmSessionsTab({
                           value={item.beatType}
                           onChange={(e) =>
                             handleUpdateOutlineItem(selectedSession, item.id, {
-                              beatType: e.target.value as 'narration' | 'combat' | 'exploration',
+                              beatType: e.target.value as 'narration' | 'combat' | 'exploration' | 'settlement_build',
                             })
                           }
                         >
+                          <option value="settlement_build">🏕️ Settlement Build</option>
                           <option value="exploration">🧭 Exploration</option>
                           <option value="combat">⚔️ Combat</option>
                           <option value="narration">💬 Narration</option>
@@ -692,6 +702,28 @@ export function DmSessionsTab({
                               }
                             />
                           </label>
+
+                          {reviewDraft.beatType === 'settlement_build' && reviewDraft.settlementBuild && (
+                            <div className="item-card" style={{ padding: 10 }}>
+                              <div className="item-card-top" style={{ marginBottom: 6 }}>
+                                <strong className="small">🏕️ {reviewDraft.settlementBuild.settlementName}</strong>
+                                <span className="tag tag-gold">
+                                  {reviewDraft.settlementBuild.projects.length} Structures · {reviewDraft.settlementBuild.xpPerAction} XP/action
+                                </span>
+                              </div>
+                              <div className="stack" style={{ gap: 6 }}>
+                                {reviewDraft.settlementBuild.projects.map((proj) => (
+                                  <div key={proj.id} className="row" style={{ gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
+                                    <span className="small">
+                                      <strong>{proj.name}</strong> ({proj.buildingType})
+                                      {proj.requiresDeityChoice ? ' · Deity of Choice' : ''}
+                                    </span>
+                                    <span className="tag tag-outline">{proj.requiredWork} Work</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
 
                           {reviewDraft.beatType === 'exploration' && reviewDraft.exploration && (
                             <div className="dm-tap-node-wrap">

@@ -41,6 +41,7 @@ import { sessionPlanAction } from './sessionPlanActions';
 import { explorationAction } from './explorationActions';
 import { chronicleAction } from './chronicleActions';
 import { settlementAction } from './settlementActions';
+import { settlementBuildAction } from './settlementBuildActions';
 import type { ActionRequestContext, ActionResult } from './types';
 
 const ActionEnvelopeSchema = z.object({
@@ -91,6 +92,7 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
   rest_action: restAction,
   chronicle_action: chronicleAction,
   settlement_action: settlementAction,
+  settlement_build_action: settlementBuildAction,
 };
 
 export async function dispatchAction(ctx: ActionRequestContext, rawBody: unknown): Promise<ActionResult> {

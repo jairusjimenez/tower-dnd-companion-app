@@ -29,8 +29,15 @@ function toReadableTitle(raw: string): string {
   return cleaned;
 }
 
-function inferBeatTypeFromText(text: string): 'narration' | 'combat' | 'exploration' {
+function inferBeatTypeFromText(text: string): 'narration' | 'combat' | 'exploration' | 'settlement_build' {
   const lower = text.toLowerCase();
+  if (
+    /\b(settlement\s+creation|build\s+(a\s+)?settlement|gather\s+materials|circular\s+wall|resting\s+station|religion\s+spot|build\s+camp)\b/.test(
+      lower,
+    )
+  ) {
+    return 'settlement_build';
+  }
   const hasMultiStops =
     /(?:1st|2nd|3rd|4th|\b1[.)]\s|\b2[.)]\s|\bencounters?\s+unlocked)/i.test(text);
   if (
@@ -197,7 +204,7 @@ async function skimOutlineWithGemini(opts: {
       .create({
         model,
         system_instruction:
-          'You are a tabletop RPG Session Planner for "The Tower". Skim the DM\'s pasted session/chapter notes and split them into 2-8 sequential playable beats. Return STRICTLY valid JSON: {"title":"Session Title","outline":[{"title":"Beat Title","beatType":"narration"|"combat"|"exploration","summary":"1 concise sentence","sourceNotes":"Exact relevant bullets/stops/unlocks copied from the DM notes for this beat"}]}. Rules: Use "exploration" for multi-stop area exploration or regional travel; "combat" for boss fights or tactical ambushes; "narration" for town/settlement planning, NPC introductions, or story hooks. Always preserve the DM\'s exact encounter names and unlock notes inside sourceNotes. Always call players "Adventurers" (never "Climbers").',
+          'You are a tabletop RPG Session Planner for "The Tower". Skim the DM\'s pasted session/chapter notes and split them into 2-8 sequential playable beats. Return STRICTLY valid JSON: {"title":"Session Title","outline":[{"title":"Beat Title","beatType":"narration"|"combat"|"exploration"|"settlement_build","summary":"1 concise sentence","sourceNotes":"Exact relevant bullets/stops/unlocks copied from the DM notes for this beat"}]}. Rules: Use "settlement_build" for founding a settlement, gathering materials, or building camp structures (wall, resting station, shrine); "exploration" for multi-stop area exploration or regional travel; "combat" for boss fights or tactical ambushes; "narration" for NPC introductions or story hooks. Always preserve the DM\'s exact encounter names and unlock notes inside sourceNotes. Always call players "Adventurers" (never "Climbers").',
         input: `Floor: ${opts.floor}F${opts.titleHint ? `\nTitle Hint: ${opts.titleHint}` : ''}\n\nDM Notes:\n${opts.rawNotes.slice(0, 6000)}`,
         store: false,
       })
@@ -226,8 +233,11 @@ async function skimOutlineWithGemini(opts: {
     const outline: SessionOutlineItem[] = parsed.outline
       .slice(0, 10)
       .map((item, idx) => {
-        const beatType: 'narration' | 'combat' | 'exploration' =
-          item.beatType === 'exploration' || item.beatType === 'combat' || item.beatType === 'narration'
+        const beatType: 'narration' | 'combat' | 'exploration' | 'settlement_build' =
+          item.beatType === 'exploration' ||
+          item.beatType === 'combat' ||
+          item.beatType === 'narration' ||
+          item.beatType === 'settlement_build'
             ? item.beatType
             : inferBeatTypeFromText(`${item.title || ''} ${item.sourceNotes || ''}`);
         const title = sanitizeAdventurers(String(item.title || `Beat ${idx + 1}`).trim()).slice(0, 72);
@@ -278,8 +288,10 @@ function sanitizeOutlineItems(
     const title = sanitizeAdventurers(String(entry.title ?? prev?.title ?? `Beat ${i + 1}`).trim()).slice(0, 72);
     if (!title) continue;
     const rawType = String(entry.beatType ?? prev?.beatType ?? 'narration');
-    const beatType: 'narration' | 'combat' | 'exploration' =
-      rawType === 'exploration' || rawType === 'combat' || rawType === 'narration' ? rawType : 'narration';
+    const beatType: 'narration' | 'combat' | 'exploration' | 'settlement_build' =
+      rawType === 'exploration' || rawType === 'combat' || rawType === 'narration' || rawType === 'settlement_build'
+        ? rawType
+        : 'narration';
     const floor = Math.max(1, Math.min(100, Math.trunc(Number(entry.floor ?? prev?.floor ?? defaultFloor) || defaultFloor)));
     const summary = sanitizeAdventurers(String(entry.summary ?? prev?.summary ?? '').trim()).slice(0, 220);
     const sourceNotes = sanitizeAdventurers(String(entry.sourceNotes ?? prev?.sourceNotes ?? '').trim()).slice(0, 2000);

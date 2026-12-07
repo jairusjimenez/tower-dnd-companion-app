@@ -21,6 +21,7 @@ import { findClosestNpcInteractCell } from '../../utils/npcInteraction';
 import { TokenIconSvg } from '../common/TokenIconSvg';
 import { ExplorationBeatView } from '../exploration/ExplorationBeatView';
 import { ReturnToJourneyButton } from '../exploration/ReturnToJourneyButton';
+import { SettlementBuildView } from './SettlementBuildView';
 import { BeatArenaCanvas, useBeatPlayerCellAction } from './BeatArenaCanvas';
 import { DmCombatHud } from './DmCombatHud';
 import { PlayerCombatHud } from './PlayerCombatHud';
@@ -101,6 +102,15 @@ export function BeatDetailView() {
   if (beat.beatType === 'exploration') {
     return (
       <ExplorationBeatView
+        beat={beat}
+        isDm={isDm}
+        onClose={() => setActiveBeatDetailId(null)}
+      />
+    );
+  }
+  if (beat.beatType === 'settlement_build') {
+    return (
+      <SettlementBuildView
         beat={beat}
         isDm={isDm}
         onClose={() => setActiveBeatDetailId(null)}

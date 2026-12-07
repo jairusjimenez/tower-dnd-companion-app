@@ -291,6 +291,50 @@ export function StoryBeatFinishedModal() {
                   </div>
                 ))}
               </div>
+            ) : beat.beatType === 'settlement_build' && beat.settlementBuild ? (
+              (() => {
+                const sb = beat.settlementBuild;
+                const built = (sb.projects || []).filter((p) => p.status === 'completed');
+                const shrineProj = (sb.projects || []).find((p) => p.chosenDeityName);
+                const participants = Object.values(sb.participants || {}).sort((a, b) => b.xpEarned - a.xpEarned);
+                return (
+                  <div className="beat-finish-choices">
+                    <div className="beat-finish-q" style={{ justifyContent: 'space-between' }}>
+                      <strong>🏕️ {sb.settlementName} Established!</strong>
+                      {shrineProj?.chosenDeityName && (
+                        <span className="tag tag-cyan small">✨ {shrineProj.chosenDeityName}</span>
+                      )}
+                    </div>
+                    <div className="beat-finish-victory-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+                      <div className="beat-finish-victory-tile">
+                        <span className="beat-finish-victory-k">Structures Built</span>
+                        <strong className="beat-finish-victory-v is-cyan">
+                          {built.length}/{(sb.projects || []).length}
+                        </strong>
+                      </div>
+                      <div className="beat-finish-victory-tile">
+                        <span className="beat-finish-victory-k">Rounds</span>
+                        <strong className="beat-finish-victory-v is-gold">{Math.max(1, sb.round - 1)}</strong>
+                      </div>
+                      <div className="beat-finish-victory-tile">
+                        <span className="beat-finish-victory-k">Camp Integrity</span>
+                        <strong className="beat-finish-victory-v is-purple">
+                          {sb.campIntegrity}/{sb.maxCampIntegrity}
+                        </strong>
+                      </div>
+                    </div>
+                    {participants.length > 0 && (
+                      <div className="beat-finish-ans-list">
+                        {participants.map((p) => (
+                          <div key={p.characterId} className="beat-finish-ans">
+                            <strong>{p.characterName}</strong>: {p.xpEarned} XP ({p.gatherCount}G / {p.buildCount}B / {p.defendCount}D)
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()
             ) : beat.beatType === 'exploration' && beat.exploration ? (
               (() => {
                 const exp = beat.exploration;
@@ -465,7 +509,7 @@ export function StoryBeatFinishedModal() {
             className="btn btn-gold"
             onClick={() => {
               dismiss();
-              if (beat.beatType === 'exploration') {
+              if (beat.beatType === 'exploration' || beat.beatType === 'settlement_build') {
                 setActiveBeatDetailId(null);
               }
             }}

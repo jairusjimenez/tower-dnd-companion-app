@@ -52,7 +52,7 @@ import {
 import { createDefaultBeatArena } from '../store/initialState';
 import type { ActionRequestContext, ActionResult } from './types';
 
-const VALID_BUILDING_TYPES: SettlementBuildingType[] = ['forge', 'alchemy_lab', 'arcane_study', 'inn', 'shrine'];
+const VALID_BUILDING_TYPES: SettlementBuildingType[] = ['wall', 'forge', 'alchemy_lab', 'arcane_study', 'inn', 'shrine'];
 const VALID_ROLES: SettlementNpcRole[] = ['blacksmith', 'alchemist', 'enchanter', 'innkeeper', 'oracle', 'villager'];
 const VALID_DISTRICT_KINDS: CityDistrictKind[] = ['royal_court', 'artisan_quarter', 'market_plaza', 'guild_ward', 'residential'];
 const VALID_ROYALTY_ROLES: CityRoyaltyRole[] = ['monarch', 'noble', 'advisor', 'warlord', 'guildmaster'];
@@ -1554,14 +1554,30 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
       return { status: 400, error: 'An active Sanctuary Inn is required to rest.' };
     }
     const innkeeper = findResidentForRole(settlement, 'innkeeper');
-    if (!innkeeper) {
-      return { status: 400, error: 'Recruit an Innkeeper NPC to run the Sanctuary Inn.' };
-    }
     const restKey = `round-${ctx.state.combat?.round || 1}-beats-${(ctx.state.storyBeats || []).filter((b) => b.status === 'resolved').length}`;
     settlement.restedCharacterIdsByBeat = settlement.restedCharacterIdsByBeat || {};
     const already = settlement.restedCharacterIdsByBeat[restKey] || [];
     if (already.includes(ch.id)) {
       return { status: 400, error: 'You already rested at the Sanctuary Inn since the last resolved beat!' };
+    }
+    if (!innkeeper) {
+      // Camp-tier Resting Station: restore 50% missing HP/MP without requiring an Innkeeper NPC
+      const missingHp = Math.max(0, ch.maxHp - ch.hp);
+      const missingMp = Math.max(0, ch.maxMp - ch.mp);
+      ch.hp = Math.min(ch.maxHp, ch.hp + Math.ceil(missingHp * 0.5));
+      ch.mp = Math.min(ch.maxMp, ch.mp + Math.ceil(missingMp * 0.5));
+      settlement.restedCharacterIdsByBeat[restKey] = [...already, ch.id];
+      recalculateCharacterAcAndDr(ctx.state, ch);
+      syncCharacterDerived(ctx, ch.id);
+      logPlayerHistory(ctx.state, ch.id, 'system', `Camp Rest at ${settlement.name} Resting Station (+50% missing HP/MP)`);
+      recordChronicleEvent(ctx.state, {
+        floor: Math.max(1, Number(ch.currentFloor) || 1),
+        category: 'town',
+        actor: ch.name,
+        summary: `${ch.name} took a Camp Rest at ${settlement.name}'s Resting Station (50% HP/MP recovery).`,
+      });
+      commitState(ctx);
+      return { ok: true, character: ch, settlement, campRest: true };
     }
     ch.hp = ch.maxHp;
     ch.mp = ch.maxMp;
@@ -1593,8 +1609,14 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
       return { status: 400, error: 'Build the Shrine of the Spire first.' };
     }
     const oracle = findResidentForRole(settlement, 'oracle');
-    if (!oracle) {
-      return { status: 400, error: 'Recruit an Oracle NPC to tend the Shrine.' };
+    if (!ch.patronDeityId && settlement.dedicatedDeityId) {
+      ch.patronDeityId = settlement.dedicatedDeityId;
+      logPlayerHistory(
+        ctx.state,
+        ch.id,
+        'system',
+        `Pledged to ${settlement.dedicatedDeityName || settlement.dedicatedDeityId} at ${settlement.name} Shrine`,
+      );
     }
     if (!ch.patronDeityId) {
       return { status: 400, error: 'Pledge to a Patron Deity first before making an offering.' };
@@ -1604,7 +1626,7 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
       return { status: 400, error: 'Need 1 Mana Stone to offer at the Shrine.' };
     }
     ch.currency.manaStones -= stoneCost;
-    const favorGain = shrine.level >= 2 ? 2 : 1;
+    const favorGain = oracle && shrine.level >= 2 ? 2 : 1;
     ch.favor = Number(ch.favor || 0) + favorGain;
     logPlayerHistory(ctx.state, ch.id, 'system', `Offered 1 Mana Stone at Shrine of the Spire (+${favorGain} Favor)`);
     recordChronicleEvent(ctx.state, {

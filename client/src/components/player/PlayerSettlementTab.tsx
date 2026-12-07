@@ -26,7 +26,7 @@ import {
 } from '../common/TownIcons';
 import { TownInspectorModal } from '../modals/TownInspectorModal';
 
-const BUILDING_ORDER: SettlementBuildingType[] = ['forge', 'alchemy_lab', 'arcane_study', 'inn', 'shrine'];
+const BUILDING_ORDER: SettlementBuildingType[] = ['wall', 'forge', 'alchemy_lab', 'arcane_study', 'inn', 'shrine'];
 
 export function PlayerSettlementTab({ ch }: { ch: Character }) {
   const { state, sendAction, pushLocalToast } = useVtt();

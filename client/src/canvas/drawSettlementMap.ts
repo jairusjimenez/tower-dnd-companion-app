@@ -797,6 +797,27 @@ export function drawSettlementMapCanvas({
   }
 
   const buildings = settlement.buildings || [];
+  const wallBuilding = buildings.find((b) => b.type === 'wall' && b.level >= 1);
+  if (!isCity && wallBuilding) {
+    ctx.save();
+    const cx = w / 2;
+    const cy = h / 2;
+    const rx = w * 0.45;
+    const ry = h * 0.44;
+    ctx.strokeStyle = wallBuilding.level >= 2 ? 'rgba(148, 163, 184, 0.72)' : 'rgba(180, 128, 72, 0.78)';
+    ctx.lineWidth = Math.max(4, cellPx * 0.22);
+    ctx.setLineDash([cellPx * 0.45, cellPx * 0.14]);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx - cellPx * 0.12, ry - cellPx * 0.12, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
   for (const plot of Object.values(SETTLEMENT_PLOTS)) {
     const bld = buildings.find((b) => b.type === plot.type);
     const visible = isSettlementPlotVisible(settlement, plot.type, resolvedDistrictId);

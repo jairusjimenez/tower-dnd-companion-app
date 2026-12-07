@@ -468,7 +468,11 @@ export function TownInspectorModal({
 
             <div>
               <h3 style={{ margin: 0, color: theme.color, fontSize: '1.14rem' }}>
-                {isSealedShrine ? '🔒 Ancient Spire Altar — ???' : bp.name}
+                {isSealedShrine
+                  ? '🔒 Ancient Spire Altar — ???'
+                  : activeWorkshop === 'shrine' && settlement.dedicatedDeityName
+                    ? `${bp.name} (${settlement.dedicatedDeityName})`
+                    : bp.name}
               </h3>
               <div className="small muted" style={{ marginTop: '3px', lineHeight: 1.4 }}>
                 {isSealedShrine
@@ -703,11 +707,15 @@ export function TownInspectorModal({
                       type="button"
                       className="btn btn-sm btn-gold"
                       style={{ width: '100%' }}
-                      disabled={isLocked || stones < 1 || !ch.patronDeityId}
+                      disabled={isLocked || stones < 1 || (!ch.patronDeityId && !settlement.dedicatedDeityId)}
                       onClick={onPrayAtShrine}
                     >
                       Offer 1 Mana Stone (+{curLevel >= 2 ? 2 : 1} Deity Favor)
                     </button>
+                  ) : activeWorkshop === 'wall' ? (
+                    <div className="small muted">
+                      🛡️ Circular Wall Level {curLevel} active — shields the settlement perimeter and lowers ambush risk.
+                    </div>
                   ) : null}
                 </div>
               )}

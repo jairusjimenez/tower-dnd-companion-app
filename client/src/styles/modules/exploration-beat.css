@@ -2006,3 +2006,323 @@
     flex-basis: 100%;
   }
 }
+
+/* ==========================================================================
+   Settlement Build Beat View (.sb-*)
+   ========================================================================== */
+
+.sb-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: rgba(9, 14, 28, 0.92);
+}
+
+.sb-header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sb-header-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sb-kicker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.sb-title {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.sb-narration {
+  margin: 0;
+  font-size: 0.9rem;
+  color: rgba(226, 232, 240, 0.9);
+  line-height: 1.45;
+}
+
+.sb-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sb-metric-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.72);
+  font-size: 0.8rem;
+}
+
+.sb-metric-pill strong {
+  font-size: 1rem;
+  color: #f8fafc;
+}
+
+.sb-threat-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.sb-threat-bar,
+.sb-progress-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.9);
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.sb-threat-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #f59e0b, #ef4444);
+  transition: width 0.2s ease;
+}
+
+.sb-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #34d399);
+  transition: width 0.2s ease;
+}
+
+.sb-alert-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(239, 68, 68, 0.55);
+  background: rgba(127, 29, 29, 0.35);
+}
+
+.sb-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sb-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sb-section-head h4 {
+  margin: 0;
+  font-size: 0.96rem;
+}
+
+.sb-projects-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.sb-project-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.72);
+}
+
+.sb-project-card.is-priority {
+  border-color: rgba(250, 204, 21, 0.65);
+  box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.2);
+}
+
+.sb-project-card.is-complete {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(6, 78, 59, 0.2);
+}
+
+.sb-project-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sb-progress-num {
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: #38bdf8;
+}
+
+.sb-project-desc {
+  margin: 0;
+  font-size: 0.8rem;
+  color: rgba(203, 213, 225, 0.82);
+}
+
+.sb-project-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sb-deity-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.24);
+}
+
+.sb-deity-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.8rem;
+}
+
+.sb-deity-select,
+.sb-dm-char-select {
+  font-size: 0.82rem;
+  padding: 6px 8px;
+}
+
+.sb-role-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sb-role-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  padding: 12px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.82);
+  color: #f8fafc;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.1s ease, background 0.15s ease;
+}
+
+.sb-role-btn:hover:not(:disabled) {
+  border-color: rgba(56, 189, 248, 0.7);
+}
+
+.sb-role-btn.is-selected {
+  border-color: #fbbf24;
+  background: rgba(120, 53, 15, 0.35);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.35);
+}
+
+.sb-role-btn span:last-child {
+  font-size: 0.74rem;
+  color: rgba(203, 213, 225, 0.78);
+}
+
+.sb-role-icon {
+  font-size: 1.35rem;
+}
+
+.sb-locked-roster {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sb-dm-bar,
+.sb-adjust-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sb-log-split {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr;
+  gap: 10px;
+}
+
+.sb-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.sb-log-card,
+.sb-xp-board {
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(15, 23, 42, 0.65);
+}
+
+.sb-log-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.82rem;
+  margin-bottom: 4px;
+}
+
+.sb-log-clash {
+  font-size: 0.8rem;
+  color: #fca5a5;
+  margin-bottom: 4px;
+}
+
+.sb-log-entries {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 0.79rem;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sb-xp-board h5 {
+  margin: 0 0 8px 0;
+  font-size: 0.86rem;
+}
+
+.sb-xp-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  font-size: 0.8rem;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+@media (max-width: 640px) {
+  .sb-metrics,
+  .sb-role-grid,
+  .sb-log-split {
+    grid-template-columns: 1fr;
+  }
+}

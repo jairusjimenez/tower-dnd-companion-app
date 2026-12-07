@@ -8,6 +8,12 @@ export interface TownTheme {
 }
 
 export const BUILDING_THEMES: Record<SettlementBuildingType, TownTheme> = {
+  wall: {
+    label: 'Circular Wall',
+    color: '#94a3b8',
+    glow: 'rgba(148, 163, 184, 0.34)',
+    bg: 'rgba(51, 65, 85, 0.32)',
+  },
   forge: {
     label: 'Forge',
     color: '#fb923c',
@@ -59,6 +65,21 @@ export function getResidentRoleTheme(role?: string): { label: string; color: str
 }
 
 export function BuildingSigilSvg({ type, size = 38 }: { type: SettlementBuildingType; size?: number }) {
+  if (type === 'wall') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true">
+        <path
+          d="M10 35V16L16 12L22 16V35M26 35V16L32 12L38 16V35"
+          stroke="#cbd5e1"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <rect x="8" y="23" width="32" height="6" rx="2" fill="rgba(148,163,184,0.35)" stroke="#e2e8f0" strokeWidth="1.4" />
+        <line x1="6" y1="36" x2="42" y2="36" stroke="#94a3b8" strokeWidth="2.2" strokeLinecap="round" />
+      </svg>
+    );
+  }
   if (type === 'forge') {
     return (
       <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true">

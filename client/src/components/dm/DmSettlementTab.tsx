@@ -24,7 +24,7 @@ import {
 import { useVtt } from '../../context/VttContext';
 import { SettlementMapCanvas } from '../common/SettlementMapCanvas';
 
-const BUILDING_ORDER: SettlementBuildingType[] = ['forge', 'alchemy_lab', 'arcane_study', 'inn', 'shrine'];
+const BUILDING_ORDER: SettlementBuildingType[] = ['wall', 'forge', 'alchemy_lab', 'arcane_study', 'inn', 'shrine'];
 const DISPOSITION_ORDER: CityDisposition[] = ['allied', 'friendly', 'neutral', 'hostile'];
 
 interface CityManifestDraft {

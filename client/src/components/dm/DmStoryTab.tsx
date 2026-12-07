@@ -24,6 +24,7 @@ import {
   type ExplorationNodeKind,
   type NpcEntry,
   type NpcIconId,
+  type SettlementBuildState,
   type StoryPromptBranch,
   type TerrainType,
   type TreasureEntry,
@@ -40,8 +41,8 @@ import { StoryFlowchartView } from '../common/StoryFlowchartView';
 import { TokenIconSvg } from '../common/TokenIconSvg';
 import { ExplorationMapSvg } from '../exploration/ExplorationMapSvg';
 
-type BeatPresetId = 'ambush' | 'boss' | 'camp_npc' | 'choice' | 'treasure' | 'exploration';
-type BeatKindType = 'combat' | 'narration' | 'exploration';
+type BeatPresetId = 'ambush' | 'boss' | 'camp_npc' | 'choice' | 'treasure' | 'exploration' | 'settlement_build';
+type BeatKindType = 'combat' | 'narration' | 'exploration' | 'settlement_build';
 type CustomizeSection = 'settings' | 'monsters' | 'npcs' | 'loot' | 'map' | 'questions';
 
 interface PresetOption {
@@ -101,6 +102,14 @@ const BEAT_PRESETS: PresetOption[] = [
     beatType: 'exploration',
     placeholder: 'e.g. Travel from Ashgate City through haunted ruins to Obsidian Gate...',
     getDefaults: (f) => ({ xpReward: 80 + f * 30, maxRounds: 20 }),
+  },
+  {
+    id: 'settlement_build',
+    icon: '🏕️',
+    label: 'Settlement Build',
+    beatType: 'settlement_build',
+    placeholder: 'e.g. Gather Materials & Build Circular Wall, Resting Station, Religion Spot (Deity of Choice)...',
+    getDefaults: (f) => ({ xpReward: 60 + f * 30, maxRounds: 20 }),
   },
 ];
 
@@ -382,6 +391,7 @@ interface ManifestedDraftResponse {
     treasures: BeatTreasureSpec[];
     newRosterEntries?: DraftNewRosterEntries;
     exploration?: ExplorationBeatState | null;
+    settlementBuild?: SettlementBuildState | null;
     promptQuestion?: string;
     promptOptions?: string[];
     promptBranches?: StoryPromptBranch[];
@@ -430,6 +440,7 @@ export function DmStoryTab({
   const [expNodeCountInput, setExpNodeCountInput] = useState('7');
   const [expTrailEdited, setExpTrailEdited] = useState(false);
   const [draftExploration, setDraftExploration] = useState<ExplorationBeatState | null>(null);
+  const [draftSettlementBuild, setDraftSettlementBuild] = useState<SettlementBuildState | null>(null);
   const [selectedExpNodeId, setSelectedExpNodeId] = useState<string | null>(null);
 
   // Core beat fields
@@ -916,6 +927,11 @@ export function DmStoryTab({
         setExpTrailEdited(false);
         setSelectedExpNodeId(null);
       }
+      if (d.settlementBuild) {
+        setDraftSettlementBuild(d.settlementBuild);
+      } else if (d.beatType !== 'settlement_build') {
+        setDraftSettlementBuild(null);
+      }
       const nextNewRoster: DraftNewRosterEntries = {
         monsters: d.newRosterEntries?.monsters || [],
         npcs: d.newRosterEntries?.npcs || [],
@@ -1082,6 +1098,7 @@ export function DmStoryTab({
     setExpNodeCountInput('7');
     setExpTrailEdited(false);
     setDraftExploration(null);
+    setDraftSettlementBuild(null);
     setSelectedExpNodeId(null);
     setStagedMonsters([]);
     setStagedNpcs([]);
@@ -1233,9 +1250,14 @@ export function DmStoryTab({
               nodeCount: clampedNodeCount,
               ...(explorationPayload ? { exploration: explorationPayload } : {}),
             }
-          : {
-              biome: activeFloorTheme,
-            }),
+          : beatType === 'settlement_build'
+            ? {
+                biome: activeFloorTheme,
+                ...(draftSettlementBuild ? { settlementBuild: draftSettlementBuild } : {}),
+              }
+            : {
+                biome: activeFloorTheme,
+              }),
     });
     if (!res) return;
 
@@ -1693,10 +1715,14 @@ export function DmStoryTab({
                     <div className="btn-row mt-xs">
                       <button
                         type="button"
-                        className={`btn btn-xs ${b.beatType === 'exploration' ? 'btn-cyan' : 'btn-gold'}`}
+                        className={`btn btn-xs ${b.beatType === 'exploration' || b.beatType === 'settlement_build' ? 'btn-cyan' : 'btn-gold'}`}
                         onClick={() => setActiveBeatDetailId(b.id)}
                       >
-                        {b.beatType === 'exploration' ? 'Open Trail' : 'View Beat'}
+                        {b.beatType === 'exploration'
+                          ? 'Open Trail'
+                          : b.beatType === 'settlement_build'
+                            ? 'Open Camp'
+                            : 'View Beat'}
                       </button>
                       {isCombatBeat(b) && (
                         <button type="button" className="btn btn-xs btn-outline" onClick={() => setActiveBeatMapId(b.id)}>
@@ -2281,6 +2307,13 @@ export function DmStoryTab({
                         onClick={() => handleSwitchBeatType('exploration')}
                       >
                         🧭 Exploration Trail
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-xs ${beatType === 'settlement_build' ? 'btn-cyan' : 'btn-outline'}`}
+                        onClick={() => handleSwitchBeatType('settlement_build')}
+                      >
+                        🏕️ Settlement Build
                       </button>
                     </div>
                     <div className="dm-grid-compact-2">
@@ -3157,11 +3190,13 @@ export function DmStoryTab({
                 </label>
               )}
               <button type="submit" className="btn btn-gold btn-lg btn-glow-gold">
-                {beatType === 'exploration'
-                  ? 'Create Exploration Beat'
-                  : beatType === 'narration'
-                    ? 'Create Story Beat'
-                    : 'Create Combat Beat'}
+                {beatType === 'settlement_build'
+                  ? 'Create Settlement Build Beat'
+                  : beatType === 'exploration'
+                    ? 'Create Exploration Beat'
+                    : beatType === 'narration'
+                      ? 'Create Story Beat'
+                      : 'Create Combat Beat'}
               </button>
             </div>
           </form>

@@ -84,6 +84,8 @@ import { createDefaultBeatArena, ensureBeatArena } from '../store/initialState';
 import { maskMonsterForRole } from '../store/filterState';
 import { spawnMonsterAction } from './combatActions';
 import { syncLinkedExplorationOnCombatEnd } from './explorationActions';
+import { syncLinkedSettlementBuildOnCombatEnd } from './settlementBuildActions';
+import { craftSettlementBuildState } from '../services/settlementBuildCrafter';
 import type { ActionRequestContext, ActionResult } from './types';
 
 function applyStoryBeatStatusTransition(ctx: ActionRequestContext, beat: StoryBeat, nextStatus: string): void {
@@ -96,6 +98,7 @@ function applyStoryBeatStatusTransition(ctx: ActionRequestContext, beat: StoryBe
     if (prevStatus !== 'resolved') {
       advanceSettlementConstructionOnBeatResolved(ctx, beat.title);
       syncLinkedExplorationOnCombatEnd(ctx, beat, 'resolved');
+      syncLinkedSettlementBuildOnCombatEnd(ctx, beat, 'resolved');
     }
     if (isCombatBeat(beat) && !beat.victorySummary) {
       const log = beat.defeatedLog || [];
@@ -112,6 +115,7 @@ function applyStoryBeatStatusTransition(ctx: ActionRequestContext, beat: StoryBe
     }
   } else if (nextStatus === 'failed' && prevStatus !== 'failed') {
     syncLinkedExplorationOnCombatEnd(ctx, beat, 'failed');
+    syncLinkedSettlementBuildOnCombatEnd(ctx, beat, 'failed');
   }
 }
 
@@ -805,7 +809,10 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
     const themeId = String(payload.themeId || payload.biome || floorObj?.theme || 'forest').trim() || 'forest';
     const preset = typeof payload.preset === 'string' ? (payload.preset as BeatPresetId) : undefined;
     const beatType =
-      payload.beatType === 'combat' || payload.beatType === 'narration' || payload.beatType === 'exploration'
+      payload.beatType === 'combat' ||
+      payload.beatType === 'narration' ||
+      payload.beatType === 'exploration' ||
+      payload.beatType === 'settlement_build'
         ? payload.beatType
         : undefined;
     const draft = await manifestBeatFromPrompt({
@@ -830,12 +837,14 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
   if (sub === 'add_beat') {
     const title = String(payload.title || '').trim();
     if (!title) return { status: 400, error: 'Story beat title is required.' };
-    const beatType =
+    const beatType: 'narration' | 'combat' | 'exploration' | 'settlement_build' =
       payload.beatType === 'narration'
         ? 'narration'
         : payload.beatType === 'exploration'
           ? 'exploration'
-          : 'combat';
+          : payload.beatType === 'settlement_build'
+            ? 'settlement_build'
+            : 'combat';
     const encounters = beatType !== 'combat' ? [] : Array.isArray(payload.encounters) ? (payload.encounters as BeatEncounterSpec[]) : [];
     const treasures = Array.isArray(payload.treasures) ? (payload.treasures as BeatTreasureSpec[]) : [];
     const npcs = Array.isArray(payload.npcs) ? (payload.npcs as Array<Record<string, unknown>>) : [];
@@ -914,11 +923,11 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
         : floorObj?.theme || 'forest',
     );
     const arena =
-      beatType === 'exploration'
+      beatType === 'exploration' || beatType === 'settlement_build'
         ? { cols: gridCols, rows: gridRows, biome: fallbackBiome, terrain: [], tokens: [], chests: [] }
         : createDefaultBeatArena(gridCols, gridRows, ctx.state.characters);
 
-    if (beatType !== 'exploration') {
+    if (beatType !== 'exploration' && beatType !== 'settlement_build') {
       if (typeof payload.biome === 'string' && VALID_FLOOR_THEME_IDS.includes(payload.biome)) {
         arena.biome = payload.biome;
       }
@@ -999,6 +1008,23 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       }
     }
 
+    let settlementBuild = undefined;
+    if (beatType === 'settlement_build') {
+      const rawSb = payload.settlementBuild && typeof payload.settlementBuild === 'object'
+        ? (payload.settlementBuild as Partial<import('../../../shared').SettlementBuildState>)
+        : {};
+      settlementBuild = craftSettlementBuildState({
+        prompt: String(payload.narration || title),
+        floor: beatFloor,
+        settlementName: rawSb.settlementName,
+        projects: rawSb.projects,
+        ambushChancePct: rawSb.ambushChancePct,
+        xpPerAction: rawSb.xpPerAction,
+        mobPresetName: rawSb.mobPresetName,
+        mobPresetId: rawSb.mobPresetId,
+      });
+    }
+
     const rawSessionId =
       typeof payload.sessionId === 'string' && payload.sessionId.trim() ? payload.sessionId.trim() : null;
     const rawOutlineItemId =
@@ -1014,6 +1040,7 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
         ? { returnToBeatId: payload.returnToBeatId.trim() }
         : {}),
       ...(exploration ? { exploration } : {}),
+      ...(settlementBuild ? { settlementBuild } : {}),
       title: title.slice(0, 80),
       narration: String(payload.narration || '').slice(0, 800),
       dmSecret: String(payload.dmSecret || '').slice(0, 500),
@@ -2450,8 +2477,21 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
     }
     if (Array.isArray(payload.encounters)) beat.encounters = payload.encounters as BeatEncounterSpec[];
     if (Array.isArray(payload.treasures)) beat.treasures = payload.treasures as BeatTreasureSpec[];
-    if (payload.beatType === 'narration' || payload.beatType === 'combat' || payload.beatType === 'exploration') {
+    if (
+      payload.beatType === 'narration' ||
+      payload.beatType === 'combat' ||
+      payload.beatType === 'exploration' ||
+      payload.beatType === 'settlement_build'
+    ) {
       beat.beatType = payload.beatType;
+    }
+    if (payload.settlementBuild && typeof payload.settlementBuild === 'object') {
+      const rawSb = payload.settlementBuild as Partial<import('../../../shared').SettlementBuildState>;
+      beat.settlementBuild = {
+        ...craftSettlementBuildState({ floor: beat.floor }),
+        ...beat.settlementBuild,
+        ...rawSb,
+      };
     }
     if (payload.exploration && typeof payload.exploration === 'object') {
       beat.exploration = normalizeExplorationState(

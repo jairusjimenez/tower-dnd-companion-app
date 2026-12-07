@@ -29,6 +29,18 @@ export interface BuildingBlueprint {
 }
 
 export const BUILDING_BLUEPRINTS: Record<SettlementBuildingType, BuildingBlueprint> = {
+  wall: {
+    type: 'wall',
+    name: 'Circular Wall',
+    roleRequired: 'villager',
+    roleLabel: 'Builders',
+    summary: 'Fortified perimeter wall protecting the settlement from night raids and Tower prowlers.',
+    levels: [
+      { level: 1, requiredGold: 35, requiredManaStones: 0, beatsRequired: 1, unlockNote: 'Timber Palisade Perimeter (-15% Ambush Risk)' },
+      { level: 2, requiredGold: 110, requiredManaStones: 2, beatsRequired: 2, unlockNote: 'Reinforced Stone Rampart' },
+      { level: 3, requiredGold: 240, requiredManaStones: 4, beatsRequired: 3, unlockNote: 'Runic Tower Bastion' },
+    ],
+  },
   forge: {
     type: 'forge',
     name: 'Blacksmith Forge',
@@ -580,6 +592,20 @@ export interface SettlementPlotSpec {
 }
 
 export const SETTLEMENT_PLOTS: Record<SettlementBuildingType, SettlementPlotSpec> = {
+  wall: {
+    type: 'wall',
+    x: 6,
+    y: 10,
+    w: 4,
+    h: 1,
+    doorX: 7,
+    doorY: 9,
+    interiorX: 7,
+    interiorY: 9,
+    npcX: 8,
+    npcY: 10,
+    accentColor: '#94a3b8',
+  },
   shrine: {
     type: 'shrine',
     x: 6,

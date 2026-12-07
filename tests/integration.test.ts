@@ -6234,7 +6234,204 @@ async function runTests(): Promise<void> {
     assert.ok(survivingBeat, 'Deleting a planned session must not delete its story beats');
     assert.strictEqual(survivingBeat.sessionId, null, 'Deleting a planned session must unlink beat.sessionId');
 
-    console.log('ALL 43 PRODUCTION TEST SUITES PASSED!');
+    // =========================================================================
+    // SUITE 44: Settlement Build Beat (Gather/Build/Defend, Skirmish & Sync)
+    // =========================================================================
+    console.log('44. Testing Settlement Build Beat, Priority/Deity Votes, Quick Clash, Skirmish & Town Sync...');
+
+    const subChapterNotes = `1st Sub Chapter
+GATHER MATERIALS
+Settlement Creation
+CREATE A CIRCULAR WALL
+CREATE A RESTING STATION
+CREATE A RELIGION SPOT - DEITY OF CHOICE`;
+
+    // 44.1 Session Generator skims Sub Chapter notes into settlement_build + crafts 3 projects
+    const sbSkimRes = await dm.action('session_plan_action', {
+      subAction: 'skim_session_outline',
+      rawNotes: subChapterNotes,
+      floor: 1,
+      skipAi: true,
+    });
+    assert.strictEqual(sbSkimRes.status, 200, 'Settlement Build skim must succeed');
+    const sbOutlineItem = (sbSkimRes.data.session?.outline || []).find(
+      (it: any) => it.beatType === 'settlement_build',
+    );
+    assert.ok(sbOutlineItem, 'Skim must classify 1st Sub Chapter notes as settlement_build');
+
+    const sbManifestRes = await dm.action('story_action', {
+      subAction: 'manifest_beat_draft',
+      prompt: subChapterNotes,
+      preset: 'settlement_build',
+      beatType: 'settlement_build',
+      floor: 1,
+      skipAi: true,
+    });
+    assert.strictEqual(sbManifestRes.status, 200, 'manifest_beat_draft for settlement_build must succeed');
+    const sbDraft = sbManifestRes.data.draft;
+    assert.strictEqual(sbDraft.beatType, 'settlement_build');
+    assert.ok(sbDraft.settlementBuild, 'Draft must include settlementBuild state');
+    assert.strictEqual(sbDraft.settlementBuild.projects.length, 3, 'Must extract Wall, Resting Station, Religion Spot');
+    const shrineProjDraft = sbDraft.settlementBuild.projects.find((p: any) => p.buildingType === 'shrine');
+    assert.ok(shrineProjDraft?.requiresDeityChoice, 'Religion Spot must require Deity of Choice');
+
+    // Create & present the Settlement Build beat
+    const addSbRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      title: sbDraft.title,
+      beatType: 'settlement_build',
+      floor: 1,
+      narration: sbDraft.narration,
+      presentNow: true,
+      settlementBuild: sbDraft.settlementBuild,
+    });
+    assert.strictEqual(addSbRes.status, 200);
+    const sbBeatId = addSbRes.data.beat.id;
+    const sbState0 = addSbRes.data.beat.settlementBuild;
+    const wallProj = sbState0.projects.find((p: any) => p.buildingType === 'wall');
+    const innProj = sbState0.projects.find((p: any) => p.buildingType === 'inn');
+    const shrineProj = sbState0.projects.find((p: any) => p.buildingType === 'shrine');
+    assert.ok(wallProj && innProj && shrineProj, 'All 3 Phase 1 projects must exist on beat');
+
+    // 44.2 Non-DM 403 guard on DM-only settlement_build_action sub-actions
+    const dmBefore44 = await dm.get('/api/state');
+    const heroChar = dmBefore44.data.characters?.[heroCharId] as any;
+    assert.ok(heroChar, 'Must have heroCharId character for Suite 44');
+    await dm.action('update_character', {
+      characterId: heroChar.id,
+      updates: { currency: { gold: Number(heroChar.currency?.gold || 0), manaStones: 2 } },
+      currency: { gold: Number(heroChar.currency?.gold || 0), manaStones: 2 },
+    });
+    const chosenDeity = (dmBefore44.data.deities || [])[0];
+    assert.ok(chosenDeity, 'Must have at least one Deity in state');
+
+    const playerBlockedResolve = await heroPlayer.action('settlement_build_action', {
+      subAction: 'resolve_round',
+      beatId: sbBeatId,
+    });
+    assert.strictEqual(playerBlockedResolve.status, 403, 'Player must get 403 on resolve_round');
+    const playerBlockedComplete = await heroPlayer.action('settlement_build_action', {
+      subAction: 'complete_build',
+      beatId: sbBeatId,
+    });
+    assert.strictEqual(playerBlockedComplete.status, 403, 'Player must get 403 on complete_build');
+
+    // 44.3 Player votes priority + Deity of Choice, and tests no-dead-turn Build when materials === 0
+    const votePriorityRes = await heroPlayer.action('settlement_build_action', {
+      subAction: 'vote_priority',
+      beatId: sbBeatId,
+      projectId: innProj.id,
+      characterId: heroChar.id,
+    });
+    assert.strictEqual(votePriorityRes.status, 200);
+    assert.strictEqual(votePriorityRes.data.settlementBuild.activePriorityProjectId, innProj.id);
+
+    const voteDeityRes = await heroPlayer.action('settlement_build_action', {
+      subAction: 'vote_deity',
+      beatId: sbBeatId,
+      deityId: chosenDeity.id,
+      characterId: heroChar.id,
+    });
+    assert.strictEqual(voteDeityRes.status, 200);
+    const updatedShrineProj = voteDeityRes.data.settlementBuild.projects.find((p: any) => p.id === shrineProj.id);
+    assert.strictEqual(updatedShrineProj.chosenDeityId, chosenDeity.id);
+
+    // Build with 0 materials -> no dead turn, scavenges +1 Material
+    await heroPlayer.action('settlement_build_action', {
+      subAction: 'submit_action',
+      beatId: sbBeatId,
+      role: 'build',
+      characterId: heroChar.id,
+    });
+    const round1Res = await dm.action('settlement_build_action', {
+      subAction: 'resolve_round',
+      beatId: sbBeatId,
+      _testRolls: [12],
+      _testAmbushRoll: 99,
+    });
+    assert.strictEqual(round1Res.status, 200);
+    assert.strictEqual(round1Res.data.settlementBuild.materials, 1, 'Build at 0 mats must scavenge +1 Material');
+    assert.ok(round1Res.data.settlementBuild.participants[heroChar.id].xpEarned >= 15, 'Participation XP must be awarded');
+
+    // 44.4 Gather triggers ambush (forced) & quick clash clamps HP >= 1
+    await heroPlayer.action('settlement_build_action', {
+      subAction: 'submit_action',
+      beatId: sbBeatId,
+      role: 'gather',
+      characterId: heroChar.id,
+    });
+    const round2Res = await dm.action('settlement_build_action', {
+      subAction: 'resolve_round',
+      beatId: sbBeatId,
+      _testRolls: [15],
+      _testAmbushRoll: 1,
+      _testDamageRoll: 4,
+    });
+    assert.strictEqual(round2Res.status, 200);
+    assert.strictEqual(round2Res.data.roundResult.ambushTriggered, true, 'Ambush must trigger when _testAmbushRoll=1');
+    assert.ok(round2Res.data.settlementBuild.pendingSkirmishAlert, 'Pending skirmish alert must be set on ambush');
+    const dmAfterR2 = await dm.get('/api/state');
+    assert.ok(dmAfterR2.data.characters[heroChar.id].hp >= 1, 'Quick clash must clamp HP >= 1');
+
+    // 44.5 Launch Tactical Skirmish & resolve it -> returns to settlement_build beat with +2 Mats and cleared threat
+    const skirmishRes = await dm.action('settlement_build_action', {
+      subAction: 'launch_skirmish',
+      beatId: sbBeatId,
+      count: 1,
+    });
+    assert.strictEqual(skirmishRes.status, 200);
+    const skirmishBeatId = skirmishRes.data.combatBeat.id;
+    assert.strictEqual(skirmishRes.data.combatBeat.returnToBeatId, sbBeatId);
+
+    const resolveSkirmishRes = await dm.action('story_action', {
+      subAction: 'update_beat',
+      beatId: skirmishBeatId,
+      status: 'resolved',
+    });
+    assert.strictEqual(resolveSkirmishRes.status, 200);
+    const dmAfterSkirmish = await dm.get('/api/state');
+    const parentSbAfterSkirmish = dmAfterSkirmish.data.storyBeats.find((b: any) => b.id === sbBeatId);
+    assert.strictEqual(parentSbAfterSkirmish.presented, true, 'Resolving skirmish must re-present settlement_build beat');
+    assert.strictEqual(parentSbAfterSkirmish.settlementBuild.threatLevel, 0, 'Resolving skirmish must reset threat to 0');
+
+    // 44.6 Mark all 3 projects complete and run complete_build -> syncs real Settlement with Wall, Inn, Shrine + Deity
+    for (const p of parentSbAfterSkirmish.settlementBuild.projects) {
+      await dm.action('settlement_build_action', {
+        subAction: 'dm_adjust_state',
+        beatId: sbBeatId,
+        projectId: p.id,
+        projectProgress: p.requiredWork,
+      });
+    }
+    const completeBuildRes = await dm.action('settlement_build_action', {
+      subAction: 'complete_build',
+      beatId: sbBeatId,
+    });
+    assert.strictEqual(completeBuildRes.status, 200);
+    const syncedSett = completeBuildRes.data.settlement;
+    assert.ok(syncedSett, 'complete_build must return synced Settlement');
+    assert.ok(syncedSett.buildings.some((b: any) => b.type === 'wall' && b.level >= 1), 'Synced settlement must have Circular Wall');
+    assert.ok(syncedSett.buildings.some((b: any) => b.type === 'inn' && b.level >= 1), 'Synced settlement must have Resting Station (inn)');
+    assert.ok(syncedSett.buildings.some((b: any) => b.type === 'shrine' && b.level >= 1), 'Synced settlement must have Religion Spot (shrine)');
+    assert.strictEqual(syncedSett.shrineUnlocked, true, 'Synced settlement must have shrineUnlocked=true');
+    assert.strictEqual(syncedSett.dedicatedDeityId, chosenDeity.id, 'Synced settlement must store dedicatedDeityId');
+
+    // Camp-tier rest_at_inn (without Innkeeper) and pray_at_shrine (without Oracle) must work immediately
+    const campRestRes = await heroPlayer.action('settlement_action', {
+      subAction: 'rest_at_inn',
+      settlementId: syncedSett.id,
+      characterId: heroChar.id,
+    });
+    assert.strictEqual(campRestRes.status, 200, 'Camp-tier rest_at_inn must work without an Innkeeper');
+
+    const campPrayRes = await heroPlayer.action('settlement_action', {
+      subAction: 'pray_at_shrine',
+      settlementId: syncedSett.id,
+      characterId: heroChar.id,
+    });
+    assert.strictEqual(campPrayRes.status, 200, `Camp-tier pray_at_shrine must work without an Oracle: ${JSON.stringify(campPrayRes.data)}`);
+
+    console.log('ALL 44 PRODUCTION TEST SUITES PASSED!');
     } finally {
       await t4App.close();
       fs.rmSync(t4TempDir, { recursive: true, force: true });

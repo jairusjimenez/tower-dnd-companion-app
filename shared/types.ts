@@ -1029,11 +1029,104 @@ export interface ExplorationBeatState {
 export interface SessionOutlineItem {
   id: string;
   title: string;
-  beatType: 'narration' | 'combat' | 'exploration';
+  beatType: 'narration' | 'combat' | 'exploration' | 'settlement_build';
   floor: number;
   summary: string;
   sourceNotes: string;
   generatedBeatId?: string | null;
+}
+
+export type SettlementBuildRole = 'gather' | 'build' | 'defend';
+
+export interface SettlementBuildProject {
+  id: string;
+  name: string;
+  buildingType: SettlementBuildingType;
+  description?: string;
+  requiredWork: number;
+  progress: number;
+  status: 'pending' | 'in_progress' | 'completed';
+  requiresDeityChoice?: boolean;
+  chosenDeityId?: string | null;
+  chosenDeityName?: string | null;
+  completedAt?: string;
+}
+
+export interface SettlementBuildParticipant {
+  characterId: string;
+  characterName: string;
+  gatherCount: number;
+  buildCount: number;
+  defendCount: number;
+  skirmishCount: number;
+  totalActions: number;
+  xpEarned: number;
+}
+
+export interface SettlementBuildRoundAction {
+  characterId: string;
+  characterName: string;
+  role: SettlementBuildRole;
+  targetProjectId?: string | null;
+  submittedAt: string;
+}
+
+export interface SettlementBuildRoundResult {
+  round: number;
+  resolvedAt: string;
+  priorityProjectId: string | null;
+  priorityProjectName: string | null;
+  materialsGained: number;
+  materialsSpent: number;
+  buildProgressAdded: number;
+  campDefense: number;
+  ambushTriggered: boolean;
+  raidTriggered: boolean;
+  clashOutcome: 'none' | 'repelled' | 'scratched' | 'breached' | 'skirmish_launched';
+  clashSummary?: string;
+  entries: Array<{
+    characterId: string;
+    characterName: string;
+    role: SettlementBuildRole;
+    stat: 'STR' | 'AGI' | 'VIT' | 'INT' | 'PER';
+    d20: number;
+    mod: number;
+    total: number;
+    dc: number;
+    outcome: 'crit' | 'success' | 'fail';
+    effectSummary: string;
+    xpAwarded: number;
+    hpDelta?: number;
+  }>;
+}
+
+export interface SettlementBuildState {
+  settlementName: string;
+  targetSettlementId?: string | null;
+  round: number;
+  materials: number;
+  campIntegrity: number;
+  maxCampIntegrity: number;
+  threatLevel: number;
+  ambushChancePct: number;
+  mobPresetName: string;
+  mobPresetId?: string | null;
+  xpPerAction: number;
+  projects: SettlementBuildProject[];
+  priorityVotes: Record<string, string>;
+  deityVotes: Record<string, string>;
+  activePriorityProjectId: string | null;
+  pendingActions: Record<string, SettlementBuildRoundAction>;
+  pendingSkirmishAlert?: {
+    reason: string;
+    threatScore: number;
+    triggeredRound: number;
+  } | null;
+  activeSkirmishBeatId?: string | null;
+  participants: Record<string, SettlementBuildParticipant>;
+  roundLog: SettlementBuildRoundResult[];
+  syncedSettlementId?: string | null;
+  completedAt?: string | null;
 }
 
 export interface CampaignSession {
@@ -1052,9 +1145,10 @@ export interface StoryBeat {
   order: number;
   floor: number;
   sessionId?: string | null;
-  beatType?: 'narration' | 'combat' | 'exploration';
+  beatType?: 'narration' | 'combat' | 'exploration' | 'settlement_build';
   returnToBeatId?: string | null;
   exploration?: ExplorationBeatState | null;
+  settlementBuild?: SettlementBuildState | null;
   title: string;
   narration: string;
   dmSecret: string | null;
@@ -1441,7 +1535,7 @@ export interface GameState {
   rollLog: RollLogEntry[];
 }
 
-export type SettlementBuildingType = 'forge' | 'alchemy_lab' | 'arcane_study' | 'inn' | 'shrine';
+export type SettlementBuildingType = 'wall' | 'forge' | 'alchemy_lab' | 'arcane_study' | 'inn' | 'shrine';
 export type SettlementNpcRole = 'blacksmith' | 'alchemist' | 'enchanter' | 'innkeeper' | 'oracle' | 'villager';
 export type SettlementKind = 'camp' | 'city';
 export type CityDistrictKind = 'royal_court' | 'artisan_quarter' | 'market_plaza' | 'guild_ward' | 'residential';
@@ -1573,6 +1667,8 @@ export interface Settlement {
   ownerPartyName: string;
   allowVisitors: boolean;
   shrineUnlocked: boolean;
+  dedicatedDeityId?: string | null;
+  dedicatedDeityName?: string | null;
   kind?: SettlementKind;
   floor?: number;
   biome?: string;
