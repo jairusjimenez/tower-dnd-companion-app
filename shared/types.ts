@@ -1159,9 +1159,23 @@ export interface JobDefinition {
 }
 
 export type HubUnlockReward =
-  | { id: string; kind: 'job'; jobId: string; label: string }
+  | { id: string; kind: 'job'; jobId: string; label: string; flavorText?: string }
   | { id: string; kind: 'npc'; role: SettlementNpcRole; name: string; label: string }
   | { id: string; kind: 'building'; buildingType: SettlementBuildingType; label: string };
+
+export type BeatUnlockReward =
+  | HubUnlockReward
+  | {
+      id: string;
+      kind: 'builder_pact';
+      allyName: string;
+      allyRegion: string;
+      goldDiscountPct: number;
+      beatReduction: number;
+      residentName?: string;
+      targetSettlementId?: string;
+      label: string;
+    };
 
 export interface ExplorationHubZone {
   id: string;
@@ -1231,6 +1245,9 @@ export interface StoryBeat {
   beatType?: 'narration' | 'combat' | 'exploration' | 'settlement_build' | 'exploration_hub';
   returnToBeatId?: string | null;
   hubZoneId?: string | null;
+  linkedSettlementId?: string | null;
+  completionUnlocks?: BeatUnlockReward[];
+  completionUnlocksGranted?: boolean;
   exploration?: ExplorationBeatState | null;
   settlementBuild?: SettlementBuildState | null;
   explorationHub?: ExplorationHubState | null;
@@ -1747,6 +1764,18 @@ export interface SettlementPlayerToken {
   insideBuilding?: SettlementBuildingType | null;
 }
 
+export type SettlementTier = 'camp' | 'outpost' | 'village' | 'founding_city';
+
+export interface SettlementBuilderPact {
+  id: string;
+  allyName: string;
+  allyRegion: string;
+  goldDiscountPct: number;
+  beatReduction: number;
+  sourceBeatId?: string;
+  grantedAt: string;
+}
+
 export interface Settlement {
   id: string;
   name: string;
@@ -1769,6 +1798,10 @@ export interface Settlement {
   buildings: SettlementBuilding[];
   residents: SettlementResident[];
   merchantStock?: MerchantShopItem[];
+  builderPacts?: SettlementBuilderPact[];
+  settlementTier?: SettlementTier;
+  founderNames?: string[];
+  isSpawnCity?: boolean;
   playerPositions?: Record<string, SettlementPlayerToken>;
   restedCharacterIdsByBeat?: Record<string, string[]>;
   createdAt: string;

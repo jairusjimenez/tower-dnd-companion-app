@@ -49,7 +49,7 @@ export const STARTER_JOB_CATALOG: JobDefinition[] = [
     id: 'mage',
     name: 'Mage',
     icon: '🔮',
-    description: 'Arcane channeler weaving Tower mana into focused elemental bolts.',
+    description: 'Elemental channeler attuned with the Spirits of Nature, weaving Fire, Water, Wind, Earth, Light, and Dark mana.',
     statBonuses: { INT: 2 },
     starterSpell: {
       id: 'job-mage-bolt',

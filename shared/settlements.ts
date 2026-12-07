@@ -8,6 +8,7 @@ import type {
   SettlementBuildingType,
   SettlementNpcRole,
   SettlementResident,
+  SettlementTier,
 } from './types';
 
 export interface BuildingLevelSpec {
@@ -1032,4 +1033,86 @@ export function getDistrictEntityPositions(
   }
 
   return { royalties, residents };
+}
+
+export const SETTLEMENT_TIER_META: Record<
+  SettlementTier,
+  { label: string; icon: string; badgeClass: string; summary: string }
+> = {
+  camp: {
+    label: 'Camp',
+    icon: '🏕️',
+    badgeClass: 'settlement-tier-camp',
+    summary: 'Early clearing with basic shelter and campfire.',
+  },
+  outpost: {
+    label: 'Outpost',
+    icon: '🛡️',
+    badgeClass: 'settlement-tier-outpost',
+    summary: 'Fortified frontier outpost with core workshops.',
+  },
+  village: {
+    label: 'Village',
+    icon: '🏘️',
+    badgeClass: 'settlement-tier-village',
+    summary: 'Thriving settlement with allied craftsmen and defenses.',
+  },
+  founding_city: {
+    label: 'Founding City',
+    icon: '👑',
+    badgeClass: 'settlement-tier-founding',
+    summary: 'Established city founded by the pioneering Adventurers.',
+  },
+};
+
+export function computeSettlementConstructionModifiers(
+  settlement?: Partial<Settlement> | null,
+): { totalGoldDiscountPct: number; totalBeatReduction: number } {
+  const pacts = settlement?.builderPacts || [];
+  let rawGoldDiscount = 0;
+  let rawBeatReduction = 0;
+  for (const pact of pacts) {
+    rawGoldDiscount += Math.max(0, Number(pact.goldDiscountPct) || 0);
+    rawBeatReduction += Math.max(0, Number(pact.beatReduction) || 0);
+  }
+  return {
+    totalGoldDiscountPct: Math.max(0, Math.min(50, Math.round(rawGoldDiscount))),
+    totalBeatReduction: Math.max(0, Math.min(2, Math.trunc(rawBeatReduction))),
+  };
+}
+
+export function applyConstructionModifiers(
+  spec: { requiredGold: number; beatsRequired: number },
+  mods: { totalGoldDiscountPct: number; totalBeatReduction: number },
+): { requiredGold: number; beatsRequired: number } {
+  const baseGold = Math.max(0, Number(spec.requiredGold) || 0);
+  const baseBeats = Math.max(0, Math.trunc(Number(spec.beatsRequired) || 0));
+  const clampedGoldPct = Math.max(0, Math.min(50, Number(mods.totalGoldDiscountPct) || 0));
+  const clampedBeatRed = Math.max(0, Math.min(2, Math.trunc(Number(mods.totalBeatReduction) || 0)));
+  const requiredGold = Math.max(0, Math.round(baseGold * (1 - clampedGoldPct / 100)));
+  const beatsRequired = baseBeats <= 0 ? 0 : Math.max(1, baseBeats - clampedBeatRed);
+  return { requiredGold, beatsRequired };
+}
+
+export function computeSettlementTier(settlement?: Partial<Settlement> | null): SettlementTier {
+  if (!settlement) return 'camp';
+  if (settlement.kind === 'city' || settlement.settlementTier === 'founding_city') {
+    return 'founding_city';
+  }
+  const buildings = settlement.buildings || [];
+  const activeBuildings = buildings.filter((b) => Number(b.level) >= 1).length;
+  const hasLv2 = buildings.some((b) => Number(b.level) >= 2);
+  const residentsCount = (settlement.residents || []).length;
+  const pactsCount = (settlement.builderPacts || []).length;
+
+  if (activeBuildings >= 5 && hasLv2 && (pactsCount >= 1 || residentsCount >= 3)) {
+    return 'founding_city';
+  }
+  if (activeBuildings >= 4 && (residentsCount >= 2 || pactsCount >= 1 || hasLv2)) {
+    return 'village';
+  }
+  if (activeBuildings >= 3) {
+    return 'outpost';
+  }
+  return 'camp';
 }
