@@ -45,6 +45,16 @@ function inferBeatTypeFromText(text: string): 'narration' | 'combat' | 'explorat
   }
   const hasMultiStops =
     /(?:1st|2nd|3rd|4th|\b1[.)]\s|\b2[.)]\s|\bencounters?\s+unlocked)/i.test(text);
+  const isBossOrCombat = /\b(boss|defeat|pig\s+king|ambush|fight|battle|combat|raid|slay|attack)\b/.test(lower);
+  if (isBossOrCombat && !hasMultiStops) {
+    return 'combat';
+  }
+  const isRegionArrivalScene =
+    /\b(go\s+to\s+the\s+next\s+region|next\s+region|region\s+of)\b/.test(lower) &&
+    /\b(king|queen|emperor|empress|ruler|race|kingdom|city|tribe|clan|court)\b/.test(lower);
+  if (isRegionArrivalScene && !hasMultiStops) {
+    return 'narration';
+  }
   if (
     hasMultiStops ||
     /\b(explore|surrounding area|next region|region of|journey|travel|trail|expedition|ruins|abandoned mine|wilderness|outskirts)\b/.test(
@@ -53,7 +63,7 @@ function inferBeatTypeFromText(text: string): 'narration' | 'combat' | 'explorat
   ) {
     return 'exploration';
   }
-  if (/\b(boss|defeat|ambush|fight|battle|combat|raid|slay|attack)\b/.test(lower)) {
+  if (isBossOrCombat) {
     return 'combat';
   }
   return 'narration';
@@ -94,7 +104,7 @@ export function parseOutlineFallback(
     const firstLine = allLines[firstNonEmptyIdx].trim();
     if (
       !sessionTitle &&
-      (/^(?:chapter|session|arc|episode|act)\b/i.test(firstLine) ||
+      (/^(?:chapter|session|arc|episode|act|\d+(?:st|nd|rd|th)\s+sub\s*chapter|sub\s*chapter)\b/i.test(firstLine) ||
         /^#\s+/.test(firstLine) ||
         (allLines.length > 2 && firstLine.length <= 80 && firstLine === firstLine.toUpperCase()))
     ) {
@@ -108,7 +118,7 @@ export function parseOutlineFallback(
 
   const bodyLines = allLines.slice(startIdx);
   const sectionHeaderRe =
-    /^\s*(?:option\s+\d+\b|after\s+[a-z0-9\s]+|part\s+\d+\b|act\s+\d+\b|scene\s+\d+\b|chapter\s+\d+\b|##+\s+)/i;
+    /^\s*(?:option\s+\d+\b|after\s+[a-z0-9\s]+|part\s+\d+\b|act\s+\d+\b|scene\s+\d+\b|chapter\s+\d+\b|\d+(?:st|nd|rd|th)\s+sub\s*chapter\b|go\s+to\s+the\s+next\s+region\b|help\s+defeat\b|defeat\s+the\b|boss\s*[:\-]|##+\s+)/i;
 
   const blocks: string[][] = [];
   let current: string[] = [];
@@ -183,6 +193,32 @@ export function parseOutlineFallback(
     });
   }
 
+  // Carry allied settlement-construction reward context from an earlier region/ruler beat onto the subsequent boss beat
+  const allyBuilderSource = outline.find(
+    (item) =>
+      item.beatType === 'narration' &&
+      /\b(construction\s+of\s+(?:the\s+)?settlement|help\s+with\s+(?:the\s+)?construction)\b/i.test(item.sourceNotes),
+  );
+  if (allyBuilderSource) {
+    const bossItem = outline.find(
+      (item) =>
+        item.beatType === 'combat' &&
+        /\b(defeat|boss|king|slay)\b/i.test(`${item.title} ${item.sourceNotes}`),
+    );
+    if (
+      bossItem &&
+      !/\bconstruction\s+of\s+(?:the\s+)?settlement\b/i.test(bossItem.sourceNotes)
+    ) {
+      const allySnippet = allyBuilderSource.sourceNotes
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .slice(0, 3)
+        .join(' | ');
+      bossItem.sourceNotes = `${bossItem.sourceNotes}\n[Allied Reward Context: ${allySnippet}]`.slice(0, 2000);
+    }
+  }
+
   return {
     title: sanitizeAdventurers(sessionTitle).slice(0, 80),
     outline,
@@ -209,7 +245,7 @@ async function skimOutlineWithGemini(opts: {
       .create({
         model,
         system_instruction:
-          'You are a tabletop RPG Session Planner for "The Tower". Skim the DM\'s pasted session/chapter notes and split them into 1-8 sequential playable beats. Return STRICTLY valid JSON: {"title":"Session Title","outline":[{"title":"Beat Title","beatType":"narration"|"combat"|"exploration"|"settlement_build"|"exploration_hub","summary":"1 concise sentence","sourceNotes":"Exact relevant bullets/stops/unlocks copied from the DM notes for this beat"}]}. Rules: Use "settlement_build" for founding a settlement, gathering materials, or building camp structures (wall, resting station, shrine) — keep a single Settlement Creation phase and all of its bulleted structures together inside ONE settlement_build beat rather than splitting them into separate beats; "exploration_hub" for open-order surrounding-area exploration options with UNLOCKED rewards (jobs, merchant, blacksmith, anvil); "exploration" for multi-stop linear trail travel; "combat" for boss fights or tactical ambushes; "narration" for NPC introductions or story hooks. Always preserve the DM\'s exact encounter names and unlock notes inside sourceNotes. Always call players "Adventurers" (never "Climbers").',
+          'You are a tabletop RPG Session Planner for "The Tower". Skim the DM\'s pasted session/chapter notes and split them into 1-8 sequential playable beats. Return STRICTLY valid JSON: {"title":"Session Title","outline":[{"title":"Beat Title","beatType":"narration"|"combat"|"exploration"|"settlement_build"|"exploration_hub","summary":"1 concise sentence","sourceNotes":"Exact relevant bullets/stops/unlocks copied from the DM notes for this beat"}]}. Rules: Use "settlement_build" for founding a settlement, gathering materials, or building camp structures (wall, resting station, shrine) — keep a single Settlement Creation phase and all of its bulleted structures together inside ONE settlement_build beat rather than splitting them into separate beats; "exploration_hub" for open-order surrounding-area exploration options with UNLOCKED rewards (jobs, merchant, blacksmith, anvil); "exploration" for multi-stop linear trail travel; "combat" for boss fights or tactical ambushes; "narration" for region/city arrival scenes, royal audiences, NPC introductions, or story hooks. When notes describe traveling to a named region/ruler AND defeating a named boss (e.g., visiting Radiakins/King Whiskers and defeating Pig King Boardarius), ALWAYS split them into a Region Arrival ("narration") beat followed by a Boss Defeat ("combat") beat, preserving any allied settlement-construction perk and Job UNLOCKED notes inside the Boss beat\'s sourceNotes. Always preserve the DM\'s exact encounter names and unlock notes inside sourceNotes. Always call players "Adventurers" (never "Climbers").',
         input: `Floor: ${opts.floor}F${opts.titleHint ? `\nTitle Hint: ${opts.titleHint}` : ''}\n\nDM Notes:\n${opts.rawNotes.slice(0, 6000)}`,
         store: false,
       })

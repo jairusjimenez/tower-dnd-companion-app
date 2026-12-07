@@ -832,8 +832,13 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       payload.beatType === 'exploration_hub'
         ? payload.beatType
         : undefined;
+    const linkedDraftSession =
+      typeof payload.sessionId === 'string' && payload.sessionId.trim() && Array.isArray(ctx.state.plannedSessions)
+        ? ctx.state.plannedSessions.find((s) => s.id === String(payload.sessionId).trim())
+        : undefined;
     const draft = await manifestBeatFromPrompt({
       prompt: typeof payload.prompt === 'string' ? payload.prompt : '',
+      sessionNotes: linkedDraftSession?.rawNotes,
       preset,
       beatType,
       floor: floorNum,

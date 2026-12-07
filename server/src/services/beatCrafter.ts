@@ -9,6 +9,7 @@ import {
   type ArenaTerrainTile,
   type BeatEncounterSpec,
   type BeatTreasureSpec,
+  type BeatUnlockReward,
   type BestiaryEntry,
   type ChestTier,
   type ChestTierConfig,
@@ -24,6 +25,7 @@ import {
 import { manifestExplorationBeat } from './explorationCrafter';
 import { craftSettlementBuildState } from './settlementBuildCrafter';
 import { craftExplorationHubState } from './explorationHubCrafter';
+import { parseBeatUnlocksFromNotes } from './beatUnlocks';
 
 export type BeatPresetId =
   | 'ambush'
@@ -77,6 +79,7 @@ export interface ManifestedBeatDraft {
   exploration?: ExplorationBeatState | null;
   settlementBuild?: SettlementBuildState | null;
   explorationHub?: ExplorationHubState | null;
+  completionUnlocks?: BeatUnlockReward[];
   promptQuestion?: string;
   promptOptions?: string[];
   promptBranches?: StoryPromptBranch[];
@@ -904,8 +907,49 @@ async function tryGeminiBeatPolish(opts: {
   }
 }
 
+function extractNamedBossFromPrompt(prompt: string): { name: string; iconId: MonsterIconId } | null {
+  const lines = String(prompt || '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || /\bunlocked\b/i.test(line) || /^\[allied reward context/i.test(line)) continue;
+    // Pattern 1: "HELP DEFEAT THE PIG KING - BOARDARIUS" or "DEFEAT THE PIG KING BOARDARIUS"
+    const defeatMatch = line.match(
+      /(?:help\s+)?(?:defeat|slay|vanquish|confront|fight)\s+(?:the\s+)?([A-Za-z][A-Za-z\s'-]{1,36}?)(?:\s*[-—–:]\s*([A-Za-z][A-Za-z\s'-]{1,28}))?$/i,
+    );
+    if (defeatMatch) {
+      const rawA = defeatMatch[1].trim();
+      const firstWordA = rawA.split(/\s+/)[0]?.toLowerCase() || '';
+      if (/^\d/.test(rawA) || WORD_COUNT_MAP[firstWordA] !== undefined) continue;
+      const partA = toTitleCase(rawA.replace(/\b(boss|enemy)\b/gi, '').trim());
+      const partB = defeatMatch[2] ? toTitleCase(defeatMatch[2].trim()) : '';
+      const combined = [partA, partB].filter(Boolean).join(' ').trim();
+      if (combined && combined.length >= 3 && (partB || /\b(king|queen|lord|emperor|empress|overlord|chief|chieftain|warden|guardian|dragon|tyrant)\b/i.test(combined))) {
+        const lower = combined.toLowerCase();
+        const iconId: MonsterIconId = /pig|boar|orc|goblin|ogre|troll|brute/.test(lower)
+          ? 'orc'
+          : /dragon|wyrm|drake/.test(lower)
+            ? 'dragon'
+            : /skeleton|lich|undead|necro/.test(lower)
+              ? 'undead'
+              : 'boss';
+        return { name: combined.slice(0, 56), iconId };
+      }
+    }
+    // Pattern 2: "BOSS: <Name>"
+    const bossTag = line.match(/^boss\s*[:\-—–]\s*([A-Za-z][A-Za-z0-9\s'-]{2,48})$/i);
+    if (bossTag) {
+      const combined = toTitleCase(bossTag[1].trim());
+      const lower = combined.toLowerCase();
+      const iconId: MonsterIconId = /pig|boar|orc|goblin|ogre|troll/.test(lower) ? 'orc' : 'boss';
+      return { name: combined.slice(0, 56), iconId };
+    }
+  }
+  return null;
+}
+
 export async function manifestBeatFromPrompt(opts: {
   prompt?: string;
+  sessionNotes?: string;
   preset?: BeatPresetId;
   beatType?: 'combat' | 'narration' | 'exploration' | 'settlement_build' | 'exploration_hub';
   floor?: number;
@@ -1062,13 +1106,60 @@ export async function manifestBeatFromPrompt(opts: {
   const defaults = getPresetDefaults(preset, floor);
   const baseThemed = generateThemedStoryBeat(floor, themeId);
 
-  // 1. Monsters (Combat beats — multi-group parsing + faithful matching + synthesis)
+  // 1. Monsters (Combat beats — multi-group parsing + named boss detection + faithful matching + synthesis)
   const encounters: BeatEncounterSpec[] = [];
   const newMonsters: BestiaryEntry[] = [];
   const parsedGroups = beatType === 'combat' ? parseMonsterGroups(cleanPrompt, preset) : [];
+  const namedBoss = beatType === 'combat' ? extractNamedBossFromPrompt(cleanPrompt) : null;
 
   if (beatType === 'combat') {
-    if (parsedGroups.length > 0) {
+    if (namedBoss) {
+      const bossBase = {
+        name: namedBoss.name,
+        maxHp: 52,
+        ac: 14,
+        dr: 2,
+        attackFormula: '1d20+6',
+        damageFormula: '2d6+3',
+        rangeSpaces: 1,
+        iconId: namedBoss.iconId,
+        attackArea: 'single' as const,
+        dropsChest: true,
+      };
+      const scaled = scaleMonsterForFloor(bossBase, floor);
+      encounters.push({
+        name: bossBase.name,
+        floor,
+        maxHp: scaled.maxHp,
+        ac: scaled.ac,
+        dr: scaled.dr,
+        rangeSpaces: bossBase.rangeSpaces,
+        iconId: bossBase.iconId,
+        attackArea: bossBase.attackArea,
+        attackFormula: scaled.attackFormula,
+        damageFormula: scaled.damageFormula,
+        dropsChest: true,
+        startX: null,
+        startY: null,
+      });
+      if (!bestiary.some((b) => b.name.toLowerCase() === bossBase.name.toLowerCase())) {
+        newMonsters.push({
+          id: `best-boss-${bossBase.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 28)}`,
+          name: bossBase.name,
+          category: 'Boss',
+          maxHp: scaled.maxHp,
+          ac: scaled.ac,
+          dr: scaled.dr,
+          attackFormula: scaled.attackFormula,
+          damageFormula: scaled.damageFormula,
+          rangeSpaces: 1,
+          iconId: bossBase.iconId,
+          attackArea: 'single',
+          dropsChest: true,
+          notes: `Named Boss encountered on ${floor}F.`,
+        });
+      }
+    } else if (parsedGroups.length > 0) {
       const seenNewNames = new Set<string>();
       for (const grp of parsedGroups) {
         let matched = findFaithfulBestiaryMatch(grp.phrase, bestiary);
@@ -1289,6 +1380,8 @@ export async function manifestBeatFromPrompt(opts: {
     }
   }
 
+  const completionUnlocks = parseBeatUnlocksFromNotes(cleanPrompt, opts.sessionNotes, { beatType });
+
   return {
     beatType,
     preset,
@@ -1311,6 +1404,7 @@ export async function manifestBeatFromPrompt(opts: {
       npcs: newNpcs,
       treasures: newTreasures,
     },
+    ...(completionUnlocks.length > 0 ? { completionUnlocks } : {}),
     ...(promptQuestion ? { promptQuestion, promptOptions, promptBranches } : {}),
     usedAi,
   };
