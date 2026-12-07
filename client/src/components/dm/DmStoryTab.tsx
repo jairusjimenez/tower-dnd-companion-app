@@ -1266,6 +1266,7 @@ export function DmStoryTab({
       narration: narration.trim(),
       dmSecret: dmSecret.trim(),
       presentNow,
+      ...(scenePrompt.trim() ? { sourcePrompt: scenePrompt.trim() } : {}),
       ...(activePlannedSession ? { sessionId: activePlannedSession.id } : {}),
       ...(draftCompletionUnlocks.length > 0 ? { completionUnlocks: draftCompletionUnlocks } : {}),
       encounters,

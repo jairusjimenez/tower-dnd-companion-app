@@ -6800,6 +6800,41 @@ MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
       'No duplicate Radiakins city may be created',
     );
 
+    // 46.2b Gemini-rewritten narration with outlineItemId still auto-links Radiakins, and
+    //       unrelated skirmish combat beats in the same session do NOT inherit Builder Pacts or fake non-job unlocks
+    const polishedArrivalRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      title: 'Timberdam Welcome',
+      beatType: 'narration',
+      floor: 2,
+      narration: 'The Adventurers step into a bustling riverside kingdom of forest builders.',
+      sessionId: sc3Session.id,
+      outlineItemId: sc3Session.outline[0].id,
+      presentNow: false,
+    });
+    assert.strictEqual(polishedArrivalRes.status, 200);
+    assert.strictEqual(
+      polishedArrivalRes.data.beat.linkedSettlementId,
+      radiakinsCity.id,
+      'Polished narration with outlineItemId must still auto-link Radiakins via outline sourceNotes',
+    );
+
+    const skirmishBeatRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      title: 'Forest Wolf Ambush',
+      beatType: 'combat',
+      floor: 2,
+      narration: 'MERCHANT UNLOCKED\nANVIL UNLOCKED\nTwo dire wolves attack on the trail.',
+      sessionId: sc3Session.id,
+      presentNow: false,
+    });
+    assert.strictEqual(skirmishBeatRes.status, 200);
+    assert.strictEqual(
+      (skirmishBeatRes.data.beat.completionUnlocks || []).length,
+      0,
+      'Unrelated skirmish beat must NOT inherit session Builder Pact or synthesize fake Jobs from MERCHANT/ANVIL UNLOCKED',
+    );
+
     // 46.3 Manifest & Create Floor 2 Boss Beat (Pig King Boardarius) -> Boss encounter + Mage + Beaver Builders unlock
     const bossDraftRes = await dm.action('story_action', {
       subAction: 'manifest_beat_draft',

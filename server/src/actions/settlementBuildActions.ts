@@ -30,6 +30,7 @@ import {
 } from '../services/gameHelpers';
 import { createDefaultBeatArena } from '../store/initialState';
 import { spawnMonsterAction } from './combatActions';
+import { grantBeatCompletionUnlocks } from '../services/beatUnlocks';
 import type { ActionRequestContext, ActionResult } from './types';
 
 function rollDie(sides: number, forced?: number): number {
@@ -817,6 +818,7 @@ export function settlementBuildAction(ctx: ActionRequestContext, payload: Record
     const settlement = syncCompletedProjectsToSettlement(ctx, beat, sb);
     sb.completedAt = new Date().toISOString();
     beat.status = 'resolved';
+    grantBeatCompletionUnlocks(ctx, beat);
 
     const builtNames = (sb.projects || [])
       .filter((p) => p.status === 'completed')

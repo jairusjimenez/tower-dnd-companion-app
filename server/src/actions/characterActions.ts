@@ -123,6 +123,15 @@ export function respondCharacterResetOfferAction(
     if (ctx.state.map?.tokens) {
       ctx.state.map.tokens = ctx.state.map.tokens.filter((t) => t.id !== fresh.id);
     }
+    for (const s of ctx.state.settlements || []) {
+      if (s.playerPositions?.[fresh.id]) {
+        s.playerPositions[preservedId] = {
+          ...s.playerPositions[fresh.id],
+          characterId: preservedId,
+        };
+        delete s.playerPositions[fresh.id];
+      }
+    }
   }
 
   const resetChar: Character = {

@@ -26,6 +26,7 @@ import {
 import { craftExplorationHubState } from '../services/explorationHubCrafter';
 import { createDefaultBeatArena } from '../store/initialState';
 import { spawnMonsterAction } from './combatActions';
+import { grantBeatCompletionUnlocks } from '../services/beatUnlocks';
 import type { ActionRequestContext, ActionResult } from './types';
 
 function pushHubLog(
@@ -545,6 +546,7 @@ export function explorationHubAction(
 
     hub.chapterUnlocked = true;
     hubBeat.status = 'resolved';
+    grantBeatCompletionUnlocks(ctx, hubBeat);
     pushHubLog(hub, 'All explorations complete — Next Chapter unlocked!', 'chapter');
     pushSystemToast(ctx, {
       title: 'CHAPTER GATE UNLOCKED!',

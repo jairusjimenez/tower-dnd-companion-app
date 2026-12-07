@@ -67,16 +67,21 @@ function toSentenceCaseIfAllCaps(raw: string): string {
 function extractRegionName(rawText: string): string | null {
   const text = String(rawText || '');
   const patterns: RegExp[] = [
-    /NEXT\s+REGION\s*[:\-]?\s*[“"']?([A-Za-z][A-Za-z0-9\s'-]{1,40}?)[”"']?(?:\s*,|\s+REGION\b|\r?\n|$)/i,
-    /REGION\s*[:\-]\s*[“"']?([A-Za-z][A-Za-z0-9\s'-]{1,40}?)[”"']?(?:\s*,|\s+REGION\b|\r?\n|$)/i,
-    /ARRIVE\s+(?:IN|AT)\s+[“"']?([A-Za-z][A-Za-z0-9\s'-]{1,40}?)[”"']?(?:\s*[—\-:,]|\r?\n|$)/i,
-    /CITY\s+OF\s+[“"']?([A-Za-z][A-Za-z0-9\s'-]{1,40}?)[”"']?(?:\s*[—\-:,]|\r?\n|$)/i,
+    /NEXT\s+REGION\s*[:\-]?\s*[“"']?([A-Za-z][A-Za-z0-9\s'-]{1,40}?)(?=[”"']|\s*[—–:,.\r\n]|\s+REGION\b|$)/i,
+    /REGION\s*[:\-]\s*[“"']?([A-Za-z][A-Za-z0-9\s'-]{1,40}?)(?=[”"']|\s*[—–:,.\r\n]|\s+REGION\b|$)/i,
+    /(?:ARRIVE|ARRIVAL|WELCOME)\s+(?:IN|AT|TO)\s+[“"']?([A-Za-z][A-Za-z0-9\s'-]{1,40}?)(?=[”"']|\s*[—–\-:,.\r\n]|$)/i,
+    /CITY\s+OF\s+[“"']?([A-Za-z][A-Za-z0-9\s'-]{1,40}?)(?=[”"']|\s*[—–\-:,.\r\n]|$)/i,
   ];
   for (const re of patterns) {
     const m = text.match(re);
     if (m?.[1]) {
-      const cleaned = toDisplayCase(m[1].replace(/[“”"']/g, '').trim());
-      if (cleaned && !/^(the|a|an|animals|beasts)$/i.test(cleaned)) {
+      const cleaned = toDisplayCase(
+        m[1]
+          .replace(/[“”"']/g, '')
+          .replace(/^(?:the|a|an)\s+/i, '')
+          .trim(),
+      );
+      if (cleaned && !/^(the|a|an|animals|beasts|tower|floor)$/i.test(cleaned)) {
         return cleaned.slice(0, 50);
       }
     }
@@ -182,6 +187,52 @@ export function parseBeatUnlocksFromNotes(
   const fullContext = `${contextText || ''}\n${src}`;
 
   // 1. Parse "<Job> UNLOCKED" or "UNLOCK <Job>" lines
+  const knownJobAllowlist = new Set<string>([
+    ...STARTER_JOB_CATALOG.map((j) => j.id.toLowerCase()),
+    ...STARTER_JOB_CATALOG.map((j) => j.name.toLowerCase()),
+    'assassin',
+    'berserker',
+    'necromancer',
+    'monk',
+    'bard',
+    'druid',
+    'wizard',
+    'sorcerer',
+    'cleric',
+    'archer',
+    'knight',
+    'summoner',
+  ]);
+  const nonJobUnlockNouns = new Set<string>([
+    'merchant',
+    'blacksmith',
+    'alchemist',
+    'enchanter',
+    'innkeeper',
+    'oracle',
+    'anvil',
+    'forge',
+    'shrine',
+    'encounters',
+    'encounter',
+    'area',
+    'areas',
+    'zone',
+    'zones',
+    'chest',
+    'chests',
+    'gate',
+    'chapter',
+    'shop',
+    'inn',
+    'wall',
+    'settlement',
+    'city',
+    'region',
+    'quest',
+    'quests',
+  ]);
+
   const lines = src.split(/\r?\n/);
   const seenJobIds = new Set<string>();
   for (const rawLine of lines) {
@@ -189,6 +240,7 @@ export function parseBeatUnlocksFromNotes(
     if (!line) continue;
     let jobToken = '';
     let rawFlavor = '';
+    let explicitJobKeyword = /\bjob\b/i.test(line);
 
     const suffixMatch = line.match(
       /^([A-Za-z][A-Za-z\s]{1,24}?)\s+(?:JOB\s+)?UNLOCKED(?:\s*[-—–:]\s*(.+))?$/i,
@@ -206,18 +258,26 @@ export function parseBeatUnlocksFromNotes(
     } else {
       // Inline mention like "MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU"
       const inlineMatch = line.match(
-        /\b(warrior|healer|ranger|mage|rogue|paladin|assassin|berserker|necromancer|monk|bard|druid)\s+(?:job\s+)?unlocked(?:\s*[-—–:]\s*(.+))?/i,
+        /\b(warrior|healer|ranger|mage|rogue|paladin|assassin|berserker|necromancer|monk|bard|druid|wizard|sorcerer|cleric|archer|knight|summoner)\s+(?:job\s+)?unlocked(?:\s*[-—–:]\s*(.+))?/i,
       );
       if (inlineMatch) {
         jobToken = inlineMatch[1].trim();
         rawFlavor = (inlineMatch[2] || '').trim();
+        explicitJobKeyword = true;
       }
     }
 
     if (jobToken) {
       const normalized = jobToken.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const lowerToken = jobToken.toLowerCase();
+      if (nonJobUnlockNouns.has(normalized) || nonJobUnlockNouns.has(lowerToken)) {
+        continue;
+      }
+      if (!explicitJobKeyword && !knownJobAllowlist.has(normalized) && !knownJobAllowlist.has(lowerToken)) {
+        continue;
+      }
       const catalogMatch = STARTER_JOB_CATALOG.find(
-        (j) => j.id === normalized || j.name.toLowerCase() === jobToken.toLowerCase(),
+        (j) => j.id === normalized || j.name.toLowerCase() === lowerToken,
       );
       const def = resolveJobDefinition(catalogMatch ? catalogMatch.id : normalized);
       if (def && !seenJobIds.has(def.id)) {
@@ -245,14 +305,15 @@ export function parseBeatUnlocksFromNotes(
     /\b(?:help\s+(?:with\s+)?(?:the\s+)?construction\s+of\s+(?:the\s+)?settlement|construct(?:ion)?\s+of\s+(?:the\s+)?settlement|builder\s+pact|allied\s+builders?)\b/i;
   const hasConstructionInNotes = constructionRe.test(src);
   const hasConstructionInContext = Boolean(contextText && constructionRe.test(contextText));
-  const isBossOrCombat =
-    opts?.beatType === 'combat' || /\b(defeat|boss|slay|vanquish|pig\s+king)\b/i.test(src);
+  const isNamedBossOrClimax =
+    /\b(defeat|boss|slay|vanquish|pig\s+king|king|queen|overlord)\b/i.test(src) ||
+    /\[Allied Reward Context:/i.test(src);
   const isExplicitBuilderPact = /\bbuilder\s+pact\b/i.test(src);
 
   const shouldAttachBuilderPact =
     isExplicitBuilderPact ||
     (hasConstructionInNotes && opts?.beatType !== 'narration') ||
-    (hasConstructionInContext && isBossOrCombat);
+    (hasConstructionInContext && isNamedBossOrClimax);
 
   if (shouldAttachBuilderPact) {
     const region = extractRegionName(fullContext) || 'Allied Region';

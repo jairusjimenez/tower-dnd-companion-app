@@ -1074,6 +1074,11 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       rawSessionId && Array.isArray(ctx.state.plannedSessions)
         ? ctx.state.plannedSessions.find((s) => s.id === rawSessionId)
         : undefined;
+    const linkedOutlineItem =
+      linkedSession && rawOutlineItemId
+        ? linkedSession.outline.find((it) => it.id === rawOutlineItemId)
+        : undefined;
+    const rawSourcePrompt = typeof payload.sourcePrompt === 'string' ? payload.sourcePrompt.trim() : '';
     const rawNarration = String(payload.narration || '').slice(0, 800);
     const rawDmSecret = String(payload.dmSecret || '').slice(0, 500);
     const explicitLinkedSettlementId =
@@ -1123,7 +1128,16 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       prompts,
     };
     if (!beat.linkedSettlementId && beatType === 'narration') {
-      autoLinkRegionCityForBeat(ctx, beat, `${title}\n${rawNarration}\n${rawDmSecret}`);
+      const regionLinkSource = [
+        title,
+        rawNarration,
+        rawDmSecret,
+        linkedOutlineItem?.sourceNotes || '',
+        rawSourcePrompt,
+      ]
+        .filter(Boolean)
+        .join('\n');
+      autoLinkRegionCityForBeat(ctx, beat, regionLinkSource);
     }
     ctx.state.storyBeats.push(beat);
     if (rawSessionId && rawOutlineItemId && Array.isArray(ctx.state.plannedSessions)) {
@@ -2760,6 +2774,7 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
           category: 'loot',
         });
         advanceSettlementConstructionOnBeatResolved(ctx, beat.title);
+        grantBeatCompletionUnlocks(ctx, beat);
       }
     }
   } else if (sub === 'trigger_prompt_branch') {

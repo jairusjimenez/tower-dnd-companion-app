@@ -309,6 +309,7 @@ export function DmSessionsTab({
         ...(reviewDraft.settlementBuild ? { settlementBuild: reviewDraft.settlementBuild } : {}),
         ...(reviewDraft.explorationHub ? { explorationHub: reviewDraft.explorationHub } : {}),
         ...(reviewDraft.completionUnlocks?.length ? { completionUnlocks: reviewDraft.completionUnlocks } : {}),
+        ...(item.sourceNotes ? { sourcePrompt: item.sourceNotes } : {}),
         ...(reviewDraft.promptQuestion
           ? {
               promptQuestion: reviewDraft.promptQuestion,

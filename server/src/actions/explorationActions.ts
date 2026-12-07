@@ -73,6 +73,7 @@ import {
 import { maskExplorationForRole } from '../store/filterState';
 import { createDefaultBeatArena } from '../store/initialState';
 import { spawnMonsterAction } from './combat/monsterActions';
+import { grantBeatCompletionUnlocks } from '../services/beatUnlocks';
 import type { ActionRequestContext, ActionResult } from './types';
 
 const VALID_PACES = new Set<ExplorationPace>(['cautious', 'normal', 'forced']);
@@ -1551,6 +1552,7 @@ function handleCompleteJourney(
   ctx.state.pendingReactions = [];
   ctx.state.lastResolvedClash = null;
   advanceSettlementConstructionOnBeatResolved(ctx, beat.title);
+  grantBeatCompletionUnlocks(ctx, beat);
 
   pushTravelLog(
     exp,
