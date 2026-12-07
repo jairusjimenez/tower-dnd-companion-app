@@ -3,6 +3,7 @@ import {
   getFloorThemeLabel,
   type BeatEncounterSpec,
   type BeatTreasureSpec,
+  type BeatUnlockReward,
   type CampaignSession,
   type ExplorationBeatState,
   type ExplorationHubState,
@@ -48,6 +49,7 @@ interface ManifestedDraftPayload {
   exploration?: ExplorationBeatState | null;
   settlementBuild?: SettlementBuildState | null;
   explorationHub?: ExplorationHubState | null;
+  completionUnlocks?: BeatUnlockReward[];
   promptQuestion?: string;
   promptOptions?: string[];
   promptBranches?: StoryPromptBranch[];
@@ -241,6 +243,7 @@ export function DmSessionsTab({
       const res = await sendAction<{ draft?: ManifestedDraftPayload; usedAi?: boolean }>('story_action', {
         subAction: 'manifest_beat_draft',
         prompt: item.sourceNotes?.trim() || `${item.title}\n${item.summary || ''}`.trim(),
+        sessionId: sess.id,
         preset,
         beatType: item.beatType,
         floor: item.floor || sess.floor,
@@ -305,6 +308,7 @@ export function DmSessionsTab({
         ...(reviewDraft.exploration ? { exploration: reviewDraft.exploration } : {}),
         ...(reviewDraft.settlementBuild ? { settlementBuild: reviewDraft.settlementBuild } : {}),
         ...(reviewDraft.explorationHub ? { explorationHub: reviewDraft.explorationHub } : {}),
+        ...(reviewDraft.completionUnlocks?.length ? { completionUnlocks: reviewDraft.completionUnlocks } : {}),
         ...(reviewDraft.promptQuestion
           ? {
               promptQuestion: reviewDraft.promptQuestion,

@@ -152,6 +152,8 @@ interface VttContextValue {
   setUnsavedDraft: (key: string, dirty: boolean) => void;
   requestedNavTab: string | null;
   setRequestedNavTab: (tab: string | null) => void;
+  requestedSettlementId: string | null;
+  setRequestedSettlementId: (id: string | null) => void;
 }
 
 const VttContext = createContext<VttContextValue | null>(null);
@@ -233,6 +235,7 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
   const [diceRollModal, setDiceRollModal] = useState<RollLogEntry | null>(null);
   const [tooltip, setTooltip] = useState<{ tok: Partial<MapToken>; x: number; y: number } | null>(null);
   const [requestedNavTab, setRequestedNavTab] = useState<string | null>(null);
+  const [requestedSettlementId, setRequestedSettlementId] = useState<string | null>(null);
 
   const sseRef = useRef<EventSource | null>(null);
   const seenToastIdsRef = useRef<Set<string>>(new Set());
@@ -690,6 +693,8 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
         setUnsavedDraft,
         requestedNavTab,
         setRequestedNavTab,
+        requestedSettlementId,
+        setRequestedSettlementId,
       }}
     >
       {children}

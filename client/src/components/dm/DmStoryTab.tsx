@@ -3,6 +3,7 @@ import {
   CHEST_TIERS,
   FLOOR_THEMES,
   NPC_ICON_IDS,
+  STARTER_JOB_CATALOG,
   TERRAIN_EFFECT_META,
   TOKEN_ICON_META,
   VALID_TERRAIN_TYPES,
@@ -16,6 +17,7 @@ import {
   type ArenaTerrainTile,
   type BeatEncounterSpec,
   type BeatTreasureSpec,
+  type BeatUnlockReward,
   type BestiaryEntry,
   type ChestTier,
   type ExplorationBeatState,
@@ -410,6 +412,7 @@ interface ManifestedDraftResponse {
     exploration?: ExplorationBeatState | null;
     settlementBuild?: SettlementBuildState | null;
     explorationHub?: ExplorationHubState | null;
+    completionUnlocks?: BeatUnlockReward[];
     promptQuestion?: string;
     promptOptions?: string[];
     promptBranches?: StoryPromptBranch[];
@@ -471,6 +474,11 @@ export function DmStoryTab({
   const [narration, setNarration] = useState('');
   const [dmSecret, setDmSecret] = useState('');
   const [presentNow, setPresentNow] = useState(false);
+  const [draftCompletionUnlocks, setDraftCompletionUnlocks] = useState<BeatUnlockReward[]>([]);
+  const [composerUnlockJobId, setComposerUnlockJobId] = useState('mage');
+  const [composerUnlockJobFlavor, setComposerUnlockJobFlavor] = useState('');
+  const [composerPactAlly, setComposerPactAlly] = useState('');
+  const [composerPactRegion, setComposerPactRegion] = useState('');
 
   useEffect(() => {
     if (initialCreateFloor && initialCreateFloor >= 1) {
@@ -909,6 +917,7 @@ export function DmStoryTab({
         floor,
         themeId: activeFloorTheme,
         gridSize,
+        ...(activePlannedSession ? { sessionId: activePlannedSession.id } : {}),
         ...(isExplorationMode
           ? {
               originLabel: expOrigin.trim() || undefined,
@@ -956,6 +965,7 @@ export function DmStoryTab({
       } else if (d.beatType !== 'exploration_hub') {
         setDraftExplorationHub(null);
       }
+      setDraftCompletionUnlocks(Array.isArray(d.completionUnlocks) ? d.completionUnlocks : []);
       const nextNewRoster: DraftNewRosterEntries = {
         monsters: d.newRosterEntries?.monsters || [],
         npcs: d.newRosterEntries?.npcs || [],
@@ -1124,6 +1134,10 @@ export function DmStoryTab({
     setDraftExploration(null);
     setDraftSettlementBuild(null);
     setDraftExplorationHub(null);
+    setDraftCompletionUnlocks([]);
+    setComposerUnlockJobFlavor('');
+    setComposerPactAlly('');
+    setComposerPactRegion('');
     setSelectedExpNodeId(null);
     setStagedMonsters([]);
     setStagedNpcs([]);
@@ -1253,6 +1267,7 @@ export function DmStoryTab({
       dmSecret: dmSecret.trim(),
       presentNow,
       ...(activePlannedSession ? { sessionId: activePlannedSession.id } : {}),
+      ...(draftCompletionUnlocks.length > 0 ? { completionUnlocks: draftCompletionUnlocks } : {}),
       encounters,
       npcs,
       treasures,
@@ -1541,6 +1556,24 @@ export function DmStoryTab({
                     {trSummary && (
                       <div className="small">
                         <span className="tag tag-gold">TREASURE</span> {trSummary}
+                      </div>
+                    )}
+                    {b.linkedSettlementId && (() => {
+                      const city = (state.settlements || []).find((s) => s.id === b.linkedSettlementId);
+                      return city ? (
+                        <div className="small">
+                          <span className="tag tag-cyan">🏰 LINKED CITY</span> {city.name} ({city.floor || 1}F)
+                        </div>
+                      ) : null;
+                    })()}
+                    {b.completionUnlocks && b.completionUnlocks.length > 0 && (
+                      <div className="small" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                        <span className={`tag ${b.completionUnlocksGranted ? 'tag-green' : 'tag-gold'}`}>
+                          {b.completionUnlocksGranted ? '✓ UNLOCKS GRANTED' : '🏆 COMPLETION UNLOCKS'}
+                        </span>
+                        {b.completionUnlocks.map((u) => (
+                          <span key={u.id} className="tag tag-purple">{u.label}</span>
+                        ))}
                       </div>
                     )}
                     {(b.prompts || []).length > 0 && (
@@ -3238,6 +3271,119 @@ export function DmStoryTab({
                 )}
               </div>
             )}
+
+            <details className="sub-details" style={{ marginTop: '10px' }}>
+              <summary>🏆 Completion Unlocks ({draftCompletionUnlocks.length})</summary>
+              <div className="stack-form mt-sm">
+                {draftCompletionUnlocks.length > 0 && (
+                  <div className="list-stack">
+                    {draftCompletionUnlocks.map((u, idx) => (
+                      <div key={`${u.id}-${idx}`} className="item-card">
+                        <div className="item-card-top">
+                          <span>{u.label}</span>
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-danger-outline"
+                            onClick={() => setDraftCompletionUnlocks((prev) => prev.filter((_, i) => i !== idx))}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="grid-2">
+                  <label>
+                    <span>Job Unlock</span>
+                    <select value={composerUnlockJobId} onChange={(e) => setComposerUnlockJobId(e.target.value)}>
+                      {STARTER_JOB_CATALOG.map((j) => (
+                        <option key={j.id} value={j.id}>
+                          {j.icon} {j.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Flavor Lore (opt.)</span>
+                    <input
+                      type="text"
+                      placeholder="With the Spirits of Nature helping you"
+                      value={composerUnlockJobFlavor}
+                      onChange={(e) => setComposerUnlockJobFlavor(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-purple"
+                  onClick={() => {
+                    const def = STARTER_JOB_CATALOG.find((j) => j.id === composerUnlockJobId);
+                    if (!def) return;
+                    const flavor = composerUnlockJobFlavor.trim();
+                    setDraftCompletionUnlocks((prev) => [
+                      ...prev,
+                      {
+                        id: `unlock-job-${def.id}-${Date.now().toString(36)}`,
+                        kind: 'job',
+                        jobId: def.id,
+                        label: `${def.icon} ${def.name} Job${flavor ? ` — ${flavor.slice(0, 60)}` : ''}`,
+                        ...(flavor ? { flavorText: flavor } : {}),
+                      },
+                    ]);
+                    setComposerUnlockJobFlavor('');
+                  }}
+                >
+                  + Add Job Unlock
+                </button>
+                <div className="grid-2 mt-xs">
+                  <label>
+                    <span>Allied Builder Pact</span>
+                    <input
+                      type="text"
+                      placeholder="King Whiskers' Beaver Builders"
+                      value={composerPactAlly}
+                      onChange={(e) => setComposerPactAlly(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>Ally Region</span>
+                    <input
+                      type="text"
+                      placeholder="Radiakins"
+                      value={composerPactRegion}
+                      onChange={(e) => setComposerPactRegion(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-cyan"
+                  onClick={() => {
+                    const allyName = composerPactAlly.trim();
+                    if (!allyName) return;
+                    const allyRegion = composerPactRegion.trim() || 'Allied Region';
+                    setDraftCompletionUnlocks((prev) => [
+                      ...prev,
+                      {
+                        id: `unlock-pact-${Date.now().toString(36)}`,
+                        kind: 'builder_pact',
+                        allyName,
+                        allyRegion,
+                        goldDiscountPct: 30,
+                        beatReduction: 1,
+                        residentName: `${allyRegion} Master Builder`,
+                        label: `🦫 ${allyName} (-30% Gold, -1 Beat)`,
+                      },
+                    ]);
+                    setComposerPactAlly('');
+                    setComposerPactRegion('');
+                  }}
+                >
+                  + Add Allied Builder Pact (-30% Gold, -1 Beat)
+                </button>
+              </div>
+            </details>
 
             <div className="dm-sticky-submit">
               <label className="checkbox-row">

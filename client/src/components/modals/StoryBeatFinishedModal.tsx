@@ -17,6 +17,7 @@ export function StoryBeatFinishedModal() {
     combatClashOpen,
     closeAllGameplayModals,
     setRequestedNavTab,
+    setRequestedSettlementId,
   } = useVtt();
   const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>({});
 
@@ -426,6 +427,29 @@ export function StoryBeatFinishedModal() {
           </div>
         )}
 
+        {/* Granted Story Completion Unlocks */}
+        {beat.completionUnlocks && beat.completionUnlocks.length > 0 && beat.completionUnlocksGranted && (
+          <div id="beat-finish-unlocks-section" className="beat-finish-section">
+            <div className="beat-finish-sec-head">
+              <span>🏆 STORY UNLOCKS GRANTED</span>
+            </div>
+            <div className="beat-finish-loot-list">
+              {beat.completionUnlocks.map((u) => (
+                <div key={u.id} className="beat-finish-loot-item is-green">
+                  <div>
+                    <strong>{u.label}</strong>
+                    {u.kind === 'job' && u.flavorText && (
+                      <div className="small muted" style={{ marginTop: '2px' }}>
+                        {u.flavorText}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Loot & Rewards Summary */}
         <div className="beat-finish-section">
           <div className="beat-finish-sec-head">
@@ -529,13 +553,38 @@ export function StoryBeatFinishedModal() {
               Proceed to Combat: {spawnedCombatPrompt.spawnedCombatBeatTitle || 'Encounter'} &rarr;
             </button>
           )}
-          {beat.beatType === 'settlement_build' && (
+          {beat.completionUnlocksGranted &&
+            (beat.completionUnlocks || []).some((u) => u.kind === 'job') &&
+            session.role === 'player' && (
+              <button
+                type="button"
+                id="btn-beat-finish-job-picker"
+                className="btn btn-purple"
+                onClick={() => {
+                  dismiss();
+                  setActiveBeatDetailId(null);
+                  setRequestedNavTab('job_picker');
+                }}
+              >
+                ⚔️ Open Job Picker
+              </button>
+            )}
+          {(beat.beatType === 'settlement_build' ||
+            (beat.completionUnlocksGranted &&
+              (beat.completionUnlocks || []).some(
+                (u) => u.kind === 'builder_pact' || u.kind === 'npc' || u.kind === 'building',
+              ))) && (
             <button
               type="button"
               id="btn-beat-finish-visit-settlement"
               className="btn btn-cyan"
               onClick={() => {
+                const pact = (beat.completionUnlocks || []).find((u) => u.kind === 'builder_pact');
+                const targetId = pact && pact.kind === 'builder_pact' && pact.targetSettlementId
+                  ? pact.targetSettlementId
+                  : 'settlement-primary';
                 dismiss();
+                setRequestedSettlementId(targetId);
                 setActiveBeatDetailId(null);
                 setRequestedNavTab('settlement');
               }}

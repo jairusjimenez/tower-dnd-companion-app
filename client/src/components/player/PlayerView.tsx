@@ -36,6 +36,9 @@ export function PlayerView() {
     if (requestedNavTab === 'settlement') {
       setActiveTab('settlement');
       setRequestedNavTab(null);
+    } else if (requestedNavTab === 'job_picker') {
+      setJobModalOpen(true);
+      setRequestedNavTab(null);
     }
   }, [requestedNavTab, setRequestedNavTab]);
 

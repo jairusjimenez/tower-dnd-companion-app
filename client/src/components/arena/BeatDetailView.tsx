@@ -49,6 +49,8 @@ export function BeatDetailView() {
     setActivePromptModal,
     setActiveNpcDialogue,
     setPendingConsumableUse,
+    setRequestedNavTab,
+    setRequestedSettlementId,
   } = useVtt();
 
   const handlePlayerBeatCell = useBeatPlayerCellAction();
@@ -129,6 +131,9 @@ export function BeatDetailView() {
   }
 
   const arena = beat.arena || { cols: 20, rows: 20, biome: 'obsidian', terrain: [], tokens: [], chests: [] };
+  const linkedCity = beat.linkedSettlementId
+    ? (state.settlements || []).find((s) => s.id === beat.linkedSettlementId) || null
+    : null;
   const myArenaTok = !isDm && session.characterId ? (arena.tokens || []).find((t) => t.id === session.characterId) : null;
   const me = !isDm && session.characterId ? state.characters?.[session.characterId] : undefined;
 
@@ -791,6 +796,20 @@ export function BeatDetailView() {
           )}
         </div>
         <div className="topbar-right" style={{ gap: '8px' }}>
+          {linkedCity && (
+            <button
+              type="button"
+              id="btn-beat-visit-linked-city"
+              className="btn btn-sm btn-gold"
+              onClick={() => {
+                setRequestedSettlementId(linkedCity.id);
+                setRequestedNavTab('settlement');
+                setActiveBeatDetailId(null);
+              }}
+            >
+              🏰 Visit {linkedCity.name}
+            </button>
+          )}
           <ReturnToJourneyButton beat={beat} isDm={isDm} className="btn btn-sm btn-gold exp-return-journey-btn" />
           {isDm && (
             <>
@@ -853,6 +872,31 @@ export function BeatDetailView() {
               </button>
               <button type="button" className="btn btn-sm btn-outline" onClick={() => resolveBeatReaction('accept')}>Take Hit</button>
             </div>
+          </div>
+        )}
+
+        {beat.completionUnlocks && beat.completionUnlocks.length > 0 && (
+          <div
+            id="beat-completion-unlocks-bar"
+            className="panel"
+            style={{
+              margin: '0 0 12px',
+              padding: '10px 14px',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: '8px',
+              borderColor: beat.completionUnlocksGranted ? 'rgba(52, 211, 153, 0.5)' : 'rgba(251, 191, 36, 0.45)',
+            }}
+          >
+            <strong className="small" style={{ color: beat.completionUnlocksGranted ? '#6ee7b7' : '#fde047' }}>
+              {beat.completionUnlocksGranted ? '✓ UNLOCKS GRANTED:' : '🏆 COMPLETION UNLOCKS:'}
+            </strong>
+            {beat.completionUnlocks.map((u) => (
+              <span key={u.id} className={`tag ${beat.completionUnlocksGranted ? 'tag-green' : 'tag-gold'}`}>
+                {u.label}
+              </span>
+            ))}
           </div>
         )}
 

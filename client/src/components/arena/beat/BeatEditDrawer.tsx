@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   CHEST_TIERS,
   DEFAULT_COMBAT_MAX_ROUNDS,
+  STARTER_JOB_CATALOG,
   generateThemedStoryBeat,
   getChestDefaultsForFloor,
   getFloorThemeLabel,
@@ -9,6 +10,7 @@ import {
   scaleTreasureForFloor,
   type BeatEncounterSpec,
   type BeatTreasureSpec,
+  type BeatUnlockReward,
   type ChestTier,
   type StoryBeat,
 } from '@shared/index';
@@ -80,6 +82,18 @@ export function BeatEditDrawer({ beat, onClose }: BeatEditDrawerProps) {
   const [editChestX, setEditChestX] = useState(10);
   const [editChestY, setEditChestY] = useState(4);
 
+  const [editLinkedSettlementId, setEditLinkedSettlementId] = useState<string>(beat.linkedSettlementId || '');
+  const [editUnlocks, setEditUnlocks] = useState<BeatUnlockReward[]>(() =>
+    JSON.parse(JSON.stringify(beat.completionUnlocks || [])),
+  );
+  const [quickJobId, setQuickJobId] = useState<string>('mage');
+  const [quickJobFlavor, setQuickJobFlavor] = useState<string>('');
+  const [quickPactAlly, setQuickPactAlly] = useState<string>('');
+  const [quickPactRegion, setQuickPactRegion] = useState<string>('');
+  const [quickPactDiscount, setQuickPactDiscount] = useState<number>(30);
+  const [quickPactBeats, setQuickPactBeats] = useState<number>(1);
+  const [quickPactResident, setQuickPactResident] = useState<string>('');
+
   if (!state) return null;
 
   const arena = beat.arena || { cols: 20, rows: 20, biome: 'obsidian', terrain: [], tokens: [], chests: [] };
@@ -145,6 +159,8 @@ export function BeatEditDrawer({ beat, onClose }: BeatEditDrawerProps) {
       presented: editPresentNow,
       encounters: editEncounters,
       treasures: editTreasures,
+      linkedSettlementId: editLinkedSettlementId || null,
+      completionUnlocks: editUnlocks,
     });
     onClose();
     pushLocalToast({ title: 'STORY BEAT UPDATED', message: 'Story beat changes saved!', category: 'info' });
@@ -717,6 +733,168 @@ export function BeatEditDrawer({ beat, onClose }: BeatEditDrawerProps) {
                     }}
                   >
                     + Add Chest to Beat Arena
+                  </button>
+                </div>
+              </details>
+
+              <details className="sub-details">
+                <summary>🏆 Completion Unlocks &amp; Linked City ({editUnlocks.length})</summary>
+                <div className="stack-form mt-sm">
+                  <label>
+                    <span>Linked Biome City (shows &ldquo;🏰 Visit City&rdquo; CTA inside Beat)</span>
+                    <select
+                      value={editLinkedSettlementId}
+                      onChange={(e) => setEditLinkedSettlementId(e.target.value)}
+                    >
+                      <option value="">-- None --</option>
+                      {(state.settlements || []).map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.kind === 'city' ? '🏰' : '🏘️'} {s.name} ({s.floor || 1}F)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {editUnlocks.length > 0 && (
+                    <div className="list-stack">
+                      {editUnlocks.map((u, idx) => (
+                        <div key={`${u.id}-${idx}`} className="item-card">
+                          <div className="item-card-top">
+                            <span>{u.label}</span>
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-danger-outline"
+                              onClick={() => setEditUnlocks((prev) => prev.filter((_, i) => i !== idx))}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="grid-2">
+                    <label>
+                      <span>Quick-Add Job Unlock</span>
+                      <select value={quickJobId} onChange={(e) => setQuickJobId(e.target.value)}>
+                        {STARTER_JOB_CATALOG.map((j) => (
+                          <option key={j.id} value={j.id}>
+                            {j.icon} {j.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      <span>Flavor Lore (opt.)</span>
+                      <input
+                        type="text"
+                        placeholder="e.g. With the Spirits of Nature helping you"
+                        value={quickJobFlavor}
+                        onChange={(e) => setQuickJobFlavor(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-purple"
+                    onClick={() => {
+                      const def = STARTER_JOB_CATALOG.find((j) => j.id === quickJobId);
+                      if (!def) return;
+                      const flavor = quickJobFlavor.trim();
+                      setEditUnlocks((prev) => [
+                        ...prev,
+                        {
+                          id: `unlock-job-${def.id}-${Date.now().toString(36)}`,
+                          kind: 'job',
+                          jobId: def.id,
+                          label: `${def.icon} ${def.name} Job${flavor ? ` — ${flavor.slice(0, 60)}` : ''}`,
+                          ...(flavor ? { flavorText: flavor } : {}),
+                        },
+                      ]);
+                      setQuickJobFlavor('');
+                    }}
+                  >
+                    + Add Job Unlock
+                  </button>
+
+                  <div className="grid-2 mt-xs">
+                    <label>
+                      <span>Allied Builder Pact Name</span>
+                      <input
+                        type="text"
+                        placeholder="e.g. King Whiskers' Beaver Builders"
+                        value={quickPactAlly}
+                        onChange={(e) => setQuickPactAlly(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      <span>Ally Region</span>
+                      <input
+                        type="text"
+                        placeholder="e.g. Radiakins"
+                        value={quickPactRegion}
+                        onChange={(e) => setQuickPactRegion(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <div className="grid-3">
+                    <label>
+                      <span>Gold Discount % (5-50)</span>
+                      <input
+                        type="number"
+                        min={5}
+                        max={50}
+                        value={quickPactDiscount}
+                        onChange={(e) => setQuickPactDiscount(Math.max(5, Math.min(50, Number(e.target.value || 30))))}
+                      />
+                    </label>
+                    <label>
+                      <span>Beat Reduction (0-2)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={2}
+                        value={quickPactBeats}
+                        onChange={(e) => setQuickPactBeats(Math.max(0, Math.min(2, Number(e.target.value || 1))))}
+                      />
+                    </label>
+                    <label>
+                      <span>Builder Resident (opt.)</span>
+                      <input
+                        type="text"
+                        placeholder="Master Timberpaw"
+                        value={quickPactResident}
+                        onChange={(e) => setQuickPactResident(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-cyan"
+                    onClick={() => {
+                      const allyName = quickPactAlly.trim();
+                      if (!allyName) return;
+                      const allyRegion = quickPactRegion.trim() || 'Allied Region';
+                      setEditUnlocks((prev) => [
+                        ...prev,
+                        {
+                          id: `unlock-pact-${Date.now().toString(36)}`,
+                          kind: 'builder_pact',
+                          allyName,
+                          allyRegion,
+                          goldDiscountPct: quickPactDiscount,
+                          beatReduction: quickPactBeats,
+                          ...(quickPactResident.trim() ? { residentName: quickPactResident.trim() } : {}),
+                          label: `🦫 ${allyName} (-${quickPactDiscount}% Gold${quickPactBeats > 0 ? `, -${quickPactBeats} Beat` : ''})`,
+                        },
+                      ]);
+                      setQuickPactAlly('');
+                      setQuickPactRegion('');
+                      setQuickPactResident('');
+                    }}
+                  >
+                    + Add Allied Builder Pact
                   </button>
                 </div>
               </details>
