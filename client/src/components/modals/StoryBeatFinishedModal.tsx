@@ -335,6 +335,42 @@ export function StoryBeatFinishedModal() {
                   </div>
                 );
               })()
+            ) : beat.beatType === 'exploration_hub' && beat.explorationHub ? (
+              (() => {
+                const hub = beat.explorationHub;
+                const zones = hub.zones || [];
+                const cleared = zones.filter((z) => z.status === 'cleared');
+                const rewardLabels = cleared.flatMap((z) => (z.rewards || []).map((r) => r.label));
+                return (
+                  <div className="beat-finish-choices">
+                    <div className="beat-finish-q" style={{ justifyContent: 'space-between' }}>
+                      <strong>🧭 {hub.hubTitle} Completed!</strong>
+                      <span className="tag tag-cyan small">Next Chapter Unlocked</span>
+                    </div>
+                    <div className="beat-finish-victory-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+                      <div className="beat-finish-victory-tile">
+                        <span className="beat-finish-victory-k">Areas Cleared</span>
+                        <strong className="beat-finish-victory-v is-cyan">
+                          {cleared.length}/{zones.length}
+                        </strong>
+                      </div>
+                      <div className="beat-finish-victory-tile">
+                        <span className="beat-finish-victory-k">Unlocks Granted</span>
+                        <strong className="beat-finish-victory-v is-gold">{rewardLabels.length}</strong>
+                      </div>
+                    </div>
+                    {rewardLabels.length > 0 && (
+                      <div className="beat-finish-ans-list">
+                        {rewardLabels.map((lbl, i) => (
+                          <div key={i} className="beat-finish-ans">
+                            🔓 {lbl}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()
             ) : beat.beatType === 'exploration' && beat.exploration ? (
               (() => {
                 const exp = beat.exploration;
@@ -509,7 +545,7 @@ export function StoryBeatFinishedModal() {
             className="btn btn-gold"
             onClick={() => {
               dismiss();
-              if (beat.beatType === 'exploration' || beat.beatType === 'settlement_build') {
+              if (beat.beatType === 'exploration' || beat.beatType === 'settlement_build' || beat.beatType === 'exploration_hub') {
                 setActiveBeatDetailId(null);
               }
             }}

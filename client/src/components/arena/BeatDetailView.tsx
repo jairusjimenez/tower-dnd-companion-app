@@ -22,6 +22,7 @@ import { TokenIconSvg } from '../common/TokenIconSvg';
 import { ExplorationBeatView } from '../exploration/ExplorationBeatView';
 import { ReturnToJourneyButton } from '../exploration/ReturnToJourneyButton';
 import { SettlementBuildView } from './SettlementBuildView';
+import { ExplorationHubView } from './ExplorationHubView';
 import { BeatArenaCanvas, useBeatPlayerCellAction } from './BeatArenaCanvas';
 import { DmCombatHud } from './DmCombatHud';
 import { PlayerCombatHud } from './PlayerCombatHud';
@@ -111,6 +112,15 @@ export function BeatDetailView() {
   if (beat.beatType === 'settlement_build') {
     return (
       <SettlementBuildView
+        beat={beat}
+        isDm={isDm}
+        onClose={() => setActiveBeatDetailId(null)}
+      />
+    );
+  }
+  if (beat.beatType === 'exploration_hub') {
+    return (
+      <ExplorationHubView
         beat={beat}
         isDm={isDm}
         onClose={() => setActiveBeatDetailId(null)}

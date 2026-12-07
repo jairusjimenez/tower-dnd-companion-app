@@ -6,6 +6,7 @@ import { PlayerSettlementTab } from './PlayerSettlementTab';
 import { PlayerSpellsTab } from './PlayerSpellsTab';
 import { PlayerStatsTab } from './PlayerStatsTab';
 import { PlayerTowerTab } from './PlayerTowerTab';
+import { JobPickerModal } from '../modals/JobPickerModal';
 
 type PlayerTab = 'stats' | 'inventory' | 'magic' | 'settlement' | 'map';
 
@@ -27,6 +28,7 @@ export function PlayerView() {
 
   const [activeTab, setActiveTab] = useState<PlayerTab>('stats');
   const [visitedTabs, setVisitedTabs] = useState<Set<PlayerTab>>(() => new Set(['stats']));
+  const [jobModalOpen, setJobModalOpen] = useState(false);
 
   useEffect(() => {
     setVisitedTabs((prev) => {
@@ -95,6 +97,15 @@ export function PlayerView() {
                   <span className="phero-live-dot" aria-hidden="true" />
                   {isLive ? 'Live' : 'Paused'}
                 </span>
+                {(state?.unlockedJobs?.length || 0) > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-gold"
+                    onClick={() => setJobModalOpen(true)}
+                  >
+                    ⚔️ {ch.className || 'Job'} ({state?.unlockedJobs?.length})
+                  </button>
+                )}
               </div>
             </div>
             <div className="phero-actions">
@@ -333,6 +344,7 @@ export function PlayerView() {
           <span>Tower</span>
         </button>
       </nav>
+      <JobPickerModal open={jobModalOpen} onClose={() => setJobModalOpen(false)} />
     </section>
   );
 }

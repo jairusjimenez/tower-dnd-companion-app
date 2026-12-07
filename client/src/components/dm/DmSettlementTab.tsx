@@ -23,6 +23,7 @@ import {
 } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 import { SettlementMapCanvas } from '../common/SettlementMapCanvas';
+import { MerchantShopPanel } from '../common/MerchantShopPanel';
 
 const BUILDING_ORDER: SettlementBuildingType[] = ['wall', 'forge', 'alchemy_lab', 'arcane_study', 'inn', 'shrine'];
 const DISPOSITION_ORDER: CityDisposition[] = ['allied', 'friendly', 'neutral', 'hostile'];
@@ -944,6 +945,7 @@ export function DmSettlementTab() {
                       <option value="enchanter">Enchanter (Arcane Study)</option>
                       <option value="innkeeper">Innkeeper (Sanctuary Inn)</option>
                       <option value="oracle">Oracle (Deity Shrine)</option>
+                      <option value="merchant">Merchant (Camp Shop)</option>
                       <option value="villager">Villager / Citizen</option>
                     </select>
                   </label>
@@ -969,6 +971,7 @@ export function DmSettlementTab() {
               </form>
             </section>
           </div>
+          <MerchantShopPanel settlement={active} isDm />
         </div>
       )}
 

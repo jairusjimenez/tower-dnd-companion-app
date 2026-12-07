@@ -25,6 +25,7 @@ import {
   getResidentRoleTheme,
 } from '../common/TownIcons';
 import { TownInspectorModal } from '../modals/TownInspectorModal';
+import { MerchantShopPanel } from '../common/MerchantShopPanel';
 
 const BUILDING_ORDER: SettlementBuildingType[] = ['wall', 'forge', 'alchemy_lab', 'arcane_study', 'inn', 'shrine'];
 
@@ -476,6 +477,8 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
           )}
         </section>
       )}
+
+      {settlement && <MerchantShopPanel settlement={settlement} character={ch} />}
 
       {/* TAB 2: COURT & PEOPLE / RESIDENTS */}
       {subTab === 'residents' && (

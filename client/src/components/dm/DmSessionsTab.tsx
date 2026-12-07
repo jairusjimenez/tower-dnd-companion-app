@@ -5,6 +5,7 @@ import {
   type BeatTreasureSpec,
   type CampaignSession,
   type ExplorationBeatState,
+  type ExplorationHubState,
   type ExplorationNode,
   type ExplorationNodeKind,
   type SessionOutlineItem,
@@ -27,7 +28,7 @@ const NODE_KIND_OPTIONS: Array<{ value: ExplorationNodeKind; label: string }> = 
 ];
 
 interface ManifestedDraftPayload {
-  beatType: 'narration' | 'combat' | 'exploration' | 'settlement_build';
+  beatType: 'narration' | 'combat' | 'exploration' | 'settlement_build' | 'exploration_hub';
   preset: string;
   title: string;
   floor: number;
@@ -46,6 +47,7 @@ interface ManifestedDraftPayload {
   newRosterEntries?: unknown;
   exploration?: ExplorationBeatState | null;
   settlementBuild?: SettlementBuildState | null;
+  explorationHub?: ExplorationHubState | null;
   promptQuestion?: string;
   promptOptions?: string[];
   promptBranches?: StoryPromptBranch[];
@@ -227,13 +229,15 @@ export function DmSessionsTab({
       const floorObj = (state.map?.floors || []).find((f) => Number(f.number) === Number(item.floor || sess.floor));
       const themeId = floorObj?.theme || 'forest';
       const preset =
-        item.beatType === 'settlement_build'
-          ? 'settlement_build'
-          : item.beatType === 'exploration'
-            ? 'exploration'
-            : item.beatType === 'combat'
-              ? 'ambush'
-              : 'choice';
+        item.beatType === 'exploration_hub'
+          ? 'exploration_hub'
+          : item.beatType === 'settlement_build'
+            ? 'settlement_build'
+            : item.beatType === 'exploration'
+              ? 'exploration'
+              : item.beatType === 'combat'
+                ? 'ambush'
+                : 'choice';
       const res = await sendAction<{ draft?: ManifestedDraftPayload; usedAi?: boolean }>('story_action', {
         subAction: 'manifest_beat_draft',
         prompt: item.sourceNotes?.trim() || `${item.title}\n${item.summary || ''}`.trim(),
@@ -300,6 +304,7 @@ export function DmSessionsTab({
         newRosterEntries: reviewDraft.newRosterEntries,
         ...(reviewDraft.exploration ? { exploration: reviewDraft.exploration } : {}),
         ...(reviewDraft.settlementBuild ? { settlementBuild: reviewDraft.settlementBuild } : {}),
+        ...(reviewDraft.explorationHub ? { explorationHub: reviewDraft.explorationHub } : {}),
         ...(reviewDraft.promptQuestion
           ? {
               promptQuestion: reviewDraft.promptQuestion,
@@ -562,11 +567,17 @@ export function DmSessionsTab({
                           value={item.beatType}
                           onChange={(e) =>
                             handleUpdateOutlineItem(selectedSession, item.id, {
-                              beatType: e.target.value as 'narration' | 'combat' | 'exploration' | 'settlement_build',
+                              beatType: e.target.value as
+                                | 'narration'
+                                | 'combat'
+                                | 'exploration'
+                                | 'settlement_build'
+                                | 'exploration_hub',
                             })
                           }
                         >
                           <option value="settlement_build">🏕️ Settlement Build</option>
+                          <option value="exploration_hub">🗺️ Exploration Hub</option>
                           <option value="exploration">🧭 Exploration</option>
                           <option value="combat">⚔️ Combat</option>
                           <option value="narration">💬 Narration</option>
@@ -719,6 +730,29 @@ export function DmSessionsTab({
                                       {proj.requiresDeityChoice ? ' · Deity of Choice' : ''}
                                     </span>
                                     <span className="tag tag-outline">{proj.requiredWork} Work</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {reviewDraft.beatType === 'exploration_hub' && reviewDraft.explorationHub && (
+                            <div className="item-card" style={{ padding: 10 }}>
+                              <div className="item-card-top" style={{ marginBottom: 6 }}>
+                                <strong className="small">🗺️ {reviewDraft.explorationHub.hubTitle}</strong>
+                                <span className="tag tag-gold">
+                                  {reviewDraft.explorationHub.zones.length} Zones · Any Order
+                                </span>
+                              </div>
+                              <div className="stack" style={{ gap: 6 }}>
+                                {reviewDraft.explorationHub.zones.map((z) => (
+                                  <div key={z.id} className="row" style={{ gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
+                                    <span className="small">
+                                      <strong>{z.icon} {z.title}</strong>
+                                    </span>
+                                    <span className="tag tag-outline">
+                                      {z.rewards.map((r) => r.label).join(', ') || 'Area Clear'}
+                                    </span>
                                   </div>
                                 ))}
                               </div>

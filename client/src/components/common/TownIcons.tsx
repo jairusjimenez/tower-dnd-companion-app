@@ -56,6 +56,7 @@ export const RESIDENT_ROLE_THEMES: Record<string, { label: string; color: string
   enchanter: { label: 'Enchanter', color: '#c084fc', glow: 'rgba(192, 132, 252, 0.34)' },
   innkeeper: { label: 'Innkeeper', color: '#fbbf24', glow: 'rgba(251, 191, 36, 0.32)' },
   oracle: { label: 'Oracle', color: '#38bdf8', glow: 'rgba(56, 189, 248, 0.36)' },
+  merchant: { label: 'Merchant', color: '#f59e0b', glow: 'rgba(245, 158, 11, 0.34)' },
   villager: { label: 'Villager', color: '#94a3b8', glow: 'rgba(148, 163, 184, 0.24)' },
 };
 

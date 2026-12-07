@@ -29,7 +29,7 @@ function toReadableTitle(raw: string): string {
   return cleaned;
 }
 
-function inferBeatTypeFromText(text: string): 'narration' | 'combat' | 'exploration' | 'settlement_build' {
+function inferBeatTypeFromText(text: string): 'narration' | 'combat' | 'exploration' | 'settlement_build' | 'exploration_hub' {
   const lower = text.toLowerCase();
   if (
     /\b(settlement\s+creation|build\s+(a\s+)?settlement|gather\s+materials|circular\s+wall|resting\s+station|religion\s+spot|build\s+camp)\b/.test(
@@ -37,6 +37,11 @@ function inferBeatTypeFromText(text: string): 'narration' | 'combat' | 'explorat
     )
   ) {
     return 'settlement_build';
+  }
+  const hasHubZones =
+    /(?:1st|2nd|3rd|4th)\s+(?:exploration|area|zone)/i.test(text) && /\bunlocked\b/i.test(text);
+  if (hasHubZones || /\bexploration\s+hub\b/.test(lower)) {
+    return 'exploration_hub';
   }
   const hasMultiStops =
     /(?:1st|2nd|3rd|4th|\b1[.)]\s|\b2[.)]\s|\bencounters?\s+unlocked)/i.test(text);
@@ -204,7 +209,7 @@ async function skimOutlineWithGemini(opts: {
       .create({
         model,
         system_instruction:
-          'You are a tabletop RPG Session Planner for "The Tower". Skim the DM\'s pasted session/chapter notes and split them into 2-8 sequential playable beats. Return STRICTLY valid JSON: {"title":"Session Title","outline":[{"title":"Beat Title","beatType":"narration"|"combat"|"exploration"|"settlement_build","summary":"1 concise sentence","sourceNotes":"Exact relevant bullets/stops/unlocks copied from the DM notes for this beat"}]}. Rules: Use "settlement_build" for founding a settlement, gathering materials, or building camp structures (wall, resting station, shrine); "exploration" for multi-stop area exploration or regional travel; "combat" for boss fights or tactical ambushes; "narration" for NPC introductions or story hooks. Always preserve the DM\'s exact encounter names and unlock notes inside sourceNotes. Always call players "Adventurers" (never "Climbers").',
+          'You are a tabletop RPG Session Planner for "The Tower". Skim the DM\'s pasted session/chapter notes and split them into 2-8 sequential playable beats. Return STRICTLY valid JSON: {"title":"Session Title","outline":[{"title":"Beat Title","beatType":"narration"|"combat"|"exploration"|"settlement_build"|"exploration_hub","summary":"1 concise sentence","sourceNotes":"Exact relevant bullets/stops/unlocks copied from the DM notes for this beat"}]}. Rules: Use "settlement_build" for founding a settlement, gathering materials, or building camp structures (wall, resting station, shrine); "exploration_hub" for open-order surrounding-area exploration options with UNLOCKED rewards (jobs, merchant, blacksmith, anvil); "exploration" for multi-stop linear trail travel; "combat" for boss fights or tactical ambushes; "narration" for NPC introductions or story hooks. Always preserve the DM\'s exact encounter names and unlock notes inside sourceNotes. Always call players "Adventurers" (never "Climbers").',
         input: `Floor: ${opts.floor}F${opts.titleHint ? `\nTitle Hint: ${opts.titleHint}` : ''}\n\nDM Notes:\n${opts.rawNotes.slice(0, 6000)}`,
         store: false,
       })
@@ -233,11 +238,12 @@ async function skimOutlineWithGemini(opts: {
     const outline: SessionOutlineItem[] = parsed.outline
       .slice(0, 10)
       .map((item, idx) => {
-        const beatType: 'narration' | 'combat' | 'exploration' | 'settlement_build' =
+        const beatType: 'narration' | 'combat' | 'exploration' | 'settlement_build' | 'exploration_hub' =
           item.beatType === 'exploration' ||
           item.beatType === 'combat' ||
           item.beatType === 'narration' ||
-          item.beatType === 'settlement_build'
+          item.beatType === 'settlement_build' ||
+          item.beatType === 'exploration_hub'
             ? item.beatType
             : inferBeatTypeFromText(`${item.title || ''} ${item.sourceNotes || ''}`);
         const title = sanitizeAdventurers(String(item.title || `Beat ${idx + 1}`).trim()).slice(0, 72);
@@ -288,8 +294,12 @@ function sanitizeOutlineItems(
     const title = sanitizeAdventurers(String(entry.title ?? prev?.title ?? `Beat ${i + 1}`).trim()).slice(0, 72);
     if (!title) continue;
     const rawType = String(entry.beatType ?? prev?.beatType ?? 'narration');
-    const beatType: 'narration' | 'combat' | 'exploration' | 'settlement_build' =
-      rawType === 'exploration' || rawType === 'combat' || rawType === 'narration' || rawType === 'settlement_build'
+    const beatType: 'narration' | 'combat' | 'exploration' | 'settlement_build' | 'exploration_hub' =
+      rawType === 'exploration' ||
+      rawType === 'combat' ||
+      rawType === 'narration' ||
+      rawType === 'settlement_build' ||
+      rawType === 'exploration_hub'
         ? rawType
         : 'narration';
     const floor = Math.max(1, Math.min(100, Math.trunc(Number(entry.floor ?? prev?.floor ?? defaultFloor) || defaultFloor)));

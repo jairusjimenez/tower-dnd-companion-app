@@ -1,0 +1,305 @@
+import { useMemo, useState } from 'react';
+import type { ExplorationHubZone, StoryBeat } from '@shared/index';
+import { useVtt } from '../../context/VttContext';
+import { JobPickerModal } from '../modals/JobPickerModal';
+
+interface ExplorationHubViewProps {
+  beat: StoryBeat;
+  isDm: boolean;
+  onClose: () => void;
+}
+
+export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewProps) {
+  const { state, session, sendAction, pushLocalToast } = useVtt();
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [jobModalOpen, setJobModalOpen] = useState(false);
+  const [showLog, setShowLog] = useState(true);
+
+  const hub = beat.explorationHub;
+  const zones = useMemo(() => hub?.zones || [], [hub?.zones]);
+  const clearedCount = useMemo(
+    () => zones.filter((z) => z.status === 'cleared').length,
+    [zones],
+  );
+  const allCleared = zones.length > 0 && clearedCount === zones.length;
+  const unlockedJobs = state?.unlockedJobs || [];
+  const partyChars = useMemo(
+    () =>
+      Object.values(state?.characters || {}).filter(
+        (c) => Number(c.hp ?? 1) > 0 && !c.name.toLowerCase().includes('test'),
+      ),
+    [state?.characters],
+  );
+  const actingCharId = !isDm ? session?.characterId || '' : partyChars[0]?.id || '';
+  const myVoteZoneId = actingCharId ? hub?.votes?.[actingCharId] : undefined;
+
+  const votesByZone = useMemo(() => {
+    const map: Record<string, string[]> = {};
+    for (const [charId, zoneId] of Object.entries(hub?.votes || {})) {
+      const charName = state?.characters?.[charId]?.name || 'Adventurer';
+      if (!map[zoneId]) map[zoneId] = [];
+      map[zoneId].push(charName);
+    }
+    return map;
+  }, [hub?.votes, state?.characters]);
+
+  if (!hub) {
+    return (
+      <div className="panel card-glow-gold" style={{ padding: 16 }}>
+        <div className="panel-head">
+          <h3>{beat.title}</h3>
+          <button type="button" className="btn-outline btn-xs" onClick={onClose}>
+            Back
+          </button>
+        </div>
+        <p className="muted">Exploration Hub data is missing for this beat.</p>
+      </div>
+    );
+  }
+
+  const runHubAction = async (key: string, payload: Record<string, unknown>, okMsg?: string) => {
+    setBusyKey(key);
+    try {
+      const res = await sendAction('exploration_hub_action', { beatId: beat.id, ...payload });
+      if (!res?.error && okMsg) {
+        pushLocalToast?.({ title: 'EXPLORATION HUB', message: okMsg, category: 'info' });
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const progressPct = zones.length > 0 ? Math.round((clearedCount / zones.length) * 100) : 0;
+
+  return (
+    <div className="eh-shell">
+      <div className="eh-header card-glow-gold">
+        <div className="eh-header-top">
+          <div>
+            <div className="eh-eyebrow">EXPLORATION HUB · ANY ORDER</div>
+            <h2 style={{ margin: '2px 0 4px' }}>{beat.title}</h2>
+            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+              {beat.narration || 'Explore the surrounding areas in any order. Clear all zones to unlock the next chapter.'}
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span className={`eh-pill ${allCleared ? 'eh-pill-green' : 'eh-pill-gold'}`}>
+              {clearedCount} / {zones.length} Cleared
+            </span>
+            <button type="button" className="btn-outline btn-xs" onClick={onClose}>
+              Close
+            </button>
+          </div>
+        </div>
+
+        <div className="eh-progress-track">
+          <div className="eh-progress-fill" style={{ width: `${progressPct}%` }} />
+        </div>
+
+        {unlockedJobs.length > 0 && (
+          <div className="eh-unlock-banner">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <strong style={{ fontSize: 13 }}>Unlocked Jobs:</strong>
+              {unlockedJobs.map((job) => (
+                <span key={job.id} className="eh-pill eh-pill-cyan">
+                  {job.icon} {job.name}
+                </span>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="btn-gold btn-xs"
+              onClick={() => setJobModalOpen(true)}
+            >
+              Awaken / Switch Job
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="eh-grid">
+        {zones.map((zone: ExplorationHubZone) => {
+          const voters = votesByZone[zone.id] || [];
+          const isVoted = myVoteZoneId === zone.id;
+          const isCleared = zone.status === 'cleared';
+          const isInProgress = zone.status === 'in_progress';
+
+          return (
+            <div
+              key={zone.id}
+              className={`eh-zone-card ${isCleared ? 'eh-zone-cleared' : ''} ${isInProgress ? 'eh-zone-active' : ''}`}
+            >
+              <div className="eh-zone-head">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="eh-zone-icon">{zone.icon || '🧭'}</span>
+                  <div>
+                    <div className="eh-zone-order">Area {zone.order}</div>
+                    <h4 style={{ margin: 0 }}>{zone.title}</h4>
+                  </div>
+                </div>
+                <span
+                  className={`eh-pill ${
+                    isCleared ? 'eh-pill-green' : isInProgress ? 'eh-pill-cyan' : 'eh-pill-muted'
+                  }`}
+                >
+                  {isCleared ? 'Cleared ✓' : isInProgress ? 'In Progress' : 'Available'}
+                </span>
+              </div>
+
+              <p className="muted" style={{ fontSize: 12, margin: '8px 0' }}>
+                {zone.summary}
+              </p>
+
+              {zone.encounters && zone.encounters.length > 0 && (
+                <div className="eh-zone-meta">
+                  ⚔️ {zone.encounters.length} Enemy Unit{zone.encounters.length === 1 ? '' : 's'}
+                  {zone.treasures && zone.treasures.length > 0 ? ' · 📦 Guarded Chest' : ''}
+                </div>
+              )}
+
+              {zone.rewards && zone.rewards.length > 0 && (
+                <div className="eh-rewards-row">
+                  {zone.rewards.map((rew) => (
+                    <span key={rew.id} className="eh-reward-badge">
+                      🔓 {rew.label}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {!isCleared && voters.length > 0 && (
+                <div className="eh-votes-row">
+                  🗳️ {voters.length} vote{voters.length === 1 ? '' : 's'}: {voters.join(', ')}
+                </div>
+              )}
+
+              <div className="eh-zone-actions">
+                {!isCleared && actingCharId && (
+                  <button
+                    type="button"
+                    className={isVoted ? 'btn-gold btn-xs' : 'btn-outline btn-xs'}
+                    disabled={busyKey === `vote-${zone.id}`}
+                    onClick={() =>
+                      runHubAction(`vote-${zone.id}`, {
+                        action: 'vote_zone',
+                        zoneId: zone.id,
+                        characterId: actingCharId,
+                      })
+                    }
+                  >
+                    {isVoted ? 'Voted Next ✓' : 'Vote Next'}
+                  </button>
+                )}
+
+                {isDm && !isCleared && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-gold btn-xs"
+                      disabled={busyKey === `launch-${zone.id}`}
+                      onClick={() =>
+                        runHubAction(`launch-${zone.id}`, {
+                          action: 'launch_zone',
+                          zoneId: zone.id,
+                        })
+                      }
+                    >
+                      {isInProgress ? 'Resume Area' : 'Launch Area'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-outline btn-xs"
+                      disabled={busyKey === `clear-${zone.id}`}
+                      onClick={() =>
+                        runHubAction(
+                          `clear-${zone.id}`,
+                          { action: 'dm_set_zone_status', zoneId: zone.id, status: 'cleared' },
+                          `Marked ${zone.title} cleared!`,
+                        )
+                      }
+                    >
+                      Mark Cleared
+                    </button>
+                  </>
+                )}
+
+                {isDm && isCleared && (
+                  <button
+                    type="button"
+                    className="btn-outline btn-xs"
+                    disabled={busyKey === `reset-${zone.id}`}
+                    onClick={() =>
+                      runHubAction(`reset-${zone.id}`, {
+                        action: 'dm_set_zone_status',
+                        zoneId: zone.id,
+                        status: 'available',
+                      })
+                    }
+                  >
+                    Reopen
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {isDm && (
+        <div className="eh-gate-bar">
+          <div>
+            <strong>Chapter Progression Gate:</strong>{' '}
+            <span className="muted" style={{ fontSize: 12 }}>
+              {allCleared
+                ? 'All surrounding areas cleared! Ready to advance.'
+                : `Clear all ${zones.length} areas (${clearedCount}/${zones.length}) or use DM Override.`}
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={allCleared ? 'btn-gold btn-sm' : 'btn-outline btn-sm'}
+              disabled={busyKey === 'complete-hub' || hub.chapterUnlocked}
+              onClick={() =>
+                runHubAction(
+                  'complete-hub',
+                  { action: 'complete_hub', force: !allCleared },
+                  'Next Chapter unlocked!',
+                )
+              }
+            >
+              {hub.chapterUnlocked
+                ? 'Chapter Unlocked ✓'
+                : allCleared
+                  ? hub.chapterGateLabel || 'Continue to Next Chapter'
+                  : 'DM Override: Unlock Chapter'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {hub.log && hub.log.length > 0 && (
+        <div className="eh-log-box">
+          <div
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}
+            onClick={() => setShowLog((v) => !v)}
+          >
+            <strong style={{ fontSize: 12 }}>Hub Chronicle ({hub.log.length})</strong>
+            <span className="muted" style={{ fontSize: 11 }}>{showLog ? 'Hide' : 'Show'}</span>
+          </div>
+          {showLog && (
+            <div className="eh-log-list">
+              {[...hub.log].reverse().slice(0, 10).map((entry) => (
+                <div key={entry.id} className={`eh-log-item eh-log-${entry.tone}`}>
+                  {entry.text}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <JobPickerModal open={jobModalOpen} onClose={() => setJobModalOpen(false)} />
+    </div>
+  );
+}

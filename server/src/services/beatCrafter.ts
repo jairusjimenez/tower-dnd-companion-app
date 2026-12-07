@@ -14,6 +14,7 @@ import {
   type ChestTierConfig,
   type EquipmentSlot,
   type ExplorationBeatState,
+  type ExplorationHubState,
   type MonsterIconId,
   type NpcEntry,
   type SettlementBuildState,
@@ -22,11 +23,20 @@ import {
 } from '../../../shared';
 import { manifestExplorationBeat } from './explorationCrafter';
 import { craftSettlementBuildState } from './settlementBuildCrafter';
+import { craftExplorationHubState } from './explorationHubCrafter';
 
-export type BeatPresetId = 'ambush' | 'boss' | 'camp_npc' | 'choice' | 'treasure' | 'exploration' | 'settlement_build';
+export type BeatPresetId =
+  | 'ambush'
+  | 'boss'
+  | 'camp_npc'
+  | 'choice'
+  | 'treasure'
+  | 'exploration'
+  | 'settlement_build'
+  | 'exploration_hub';
 
 export interface ManifestedBeatDraft {
-  beatType: 'combat' | 'narration' | 'exploration' | 'settlement_build';
+  beatType: 'combat' | 'narration' | 'exploration' | 'settlement_build' | 'exploration_hub';
   preset: BeatPresetId;
   title: string;
   floor: number;
@@ -66,13 +76,23 @@ export interface ManifestedBeatDraft {
   };
   exploration?: ExplorationBeatState | null;
   settlementBuild?: SettlementBuildState | null;
+  explorationHub?: ExplorationHubState | null;
   promptQuestion?: string;
   promptOptions?: string[];
   promptBranches?: StoryPromptBranch[];
   usedAi: boolean;
 }
 
-const VALID_PRESETS: BeatPresetId[] = ['ambush', 'boss', 'camp_npc', 'choice', 'treasure', 'exploration', 'settlement_build'];
+const VALID_PRESETS: BeatPresetId[] = [
+  'ambush',
+  'boss',
+  'camp_npc',
+  'choice',
+  'treasure',
+  'exploration',
+  'settlement_build',
+  'exploration_hub',
+];
 
 const WORD_COUNT_MAP: Record<string, number> = {
   one: 1,
@@ -101,19 +121,27 @@ function sanitizeAdventurersText(text: string): string {
 function resolvePresetAndBeatType(opts: {
   prompt: string;
   preset?: BeatPresetId;
-  beatType?: 'combat' | 'narration' | 'exploration' | 'settlement_build';
-}): { preset: BeatPresetId; beatType: 'combat' | 'narration' | 'exploration' | 'settlement_build' } {
+  beatType?: 'combat' | 'narration' | 'exploration' | 'settlement_build' | 'exploration_hub';
+}): { preset: BeatPresetId; beatType: 'combat' | 'narration' | 'exploration' | 'settlement_build' | 'exploration_hub' } {
   const p = opts.prompt.toLowerCase();
   const hasExplicitPreset = Boolean(opts.preset && VALID_PRESETS.includes(opts.preset));
   let preset: BeatPresetId = hasExplicitPreset ? (opts.preset as BeatPresetId) : 'ambush';
 
-  if (!hasExplicitPreset && opts.beatType === 'settlement_build') {
+  if (!hasExplicitPreset && opts.beatType === 'exploration_hub') {
+    preset = 'exploration_hub';
+  } else if (!hasExplicitPreset && opts.beatType === 'settlement_build') {
     preset = 'settlement_build';
   } else if (!hasExplicitPreset && opts.beatType === 'exploration') {
     preset = 'exploration';
   } else if (!hasExplicitPreset && p) {
     if (/\b(settlement\s+creation|build\s+(a\s+)?settlement|gather\s+materials|circular\s+wall|resting\s+station|religion\s+spot)\b/.test(p)) {
       preset = 'settlement_build';
+    } else if (
+      (/\b(explore\s+the\s+surrounding\s+area|exploration\s+hub)\b/.test(p) ||
+        (/\b1st\s+(?:exploration|encounter)\b/.test(p) && /\b2nd\s+(?:exploration|encounter)\b/.test(p))) &&
+      /\bunlocked\b/i.test(p)
+    ) {
+      preset = 'exploration_hub';
     } else if (/\b(explor(?:e|ation)|point-crawl|expedition|trailhead|journey\s+from|travel\s+from)\b/.test(p)) {
       preset = 'exploration';
     } else if (/boss|guardian|overlord|dragon|king|commander|queen/.test(p)) preset = 'boss';
@@ -122,20 +150,23 @@ function resolvePresetAndBeatType(opts: {
     else if (/treasure|vault|relic|hoard/.test(p) && !/ambush|goblin|orc|wolf|spider|bandit|attack/.test(p)) preset = 'treasure';
   }
 
-  let beatType: 'combat' | 'narration' | 'exploration' | 'settlement_build' =
-    preset === 'settlement_build'
-      ? 'settlement_build'
-      : preset === 'exploration'
-        ? 'exploration'
-        : preset === 'camp_npc' || preset === 'choice'
-          ? 'narration'
-          : 'combat';
+  let beatType: 'combat' | 'narration' | 'exploration' | 'settlement_build' | 'exploration_hub' =
+    preset === 'exploration_hub'
+      ? 'exploration_hub'
+      : preset === 'settlement_build'
+        ? 'settlement_build'
+        : preset === 'exploration'
+          ? 'exploration'
+          : preset === 'camp_npc' || preset === 'choice'
+            ? 'narration'
+            : 'combat';
 
   if (
     opts.beatType === 'combat' ||
     opts.beatType === 'narration' ||
     opts.beatType === 'exploration' ||
-    opts.beatType === 'settlement_build'
+    opts.beatType === 'settlement_build' ||
+    opts.beatType === 'exploration_hub'
   ) {
     beatType = opts.beatType;
   } else if (!hasExplicitPreset && !opts.beatType && p) {
@@ -161,6 +192,8 @@ function getPresetDefaults(preset: BeatPresetId, floor: number): { xpReward: num
       return { xpReward: 80 + floor * 40, maxRounds: 20 };
     case 'settlement_build':
       return { xpReward: 60 + floor * 30, maxRounds: 20 };
+    case 'exploration_hub':
+      return { xpReward: 80 + floor * 40, maxRounds: 20 };
     case 'ambush':
     default:
       return { xpReward: 60 + floor * 40, maxRounds: 20 };
@@ -809,6 +842,7 @@ function buildTitleFromPrompt(
     treasure: 'Treasure Vault',
     exploration: 'Exploration Trail',
     settlement_build: 'Settlement Build',
+    exploration_hub: 'Exploration Hub',
   };
   return `${floor}F • ${presetTag[preset]}`;
 }
@@ -873,7 +907,7 @@ async function tryGeminiBeatPolish(opts: {
 export async function manifestBeatFromPrompt(opts: {
   prompt?: string;
   preset?: BeatPresetId;
-  beatType?: 'combat' | 'narration' | 'exploration' | 'settlement_build';
+  beatType?: 'combat' | 'narration' | 'exploration' | 'settlement_build' | 'exploration_hub';
   floor?: number;
   themeId?: string;
   gridSize?: number;
@@ -943,6 +977,43 @@ export async function manifestBeatFromPrompt(opts: {
         treasures: [],
       },
       settlementBuild,
+      usedAi: false,
+    };
+  }
+
+  if (preset === 'exploration_hub' || beatType === 'exploration_hub') {
+    const explorationHub = craftExplorationHubState({
+      prompt: cleanPrompt,
+      floor,
+    });
+    const zoneNames = explorationHub.zones.map((z) => z.title).join(', ');
+    return {
+      beatType: 'exploration_hub',
+      preset: 'exploration_hub',
+      title: sanitizeAdventurersText(`${floor}F • Explore the Surrounding Area`),
+      floor,
+      xpReward: 80 + floor * 40,
+      maxRounds: 20,
+      gridSize,
+      narration: sanitizeAdventurersText(
+        `The settlement perimeter is set. Adventurers may now explore the surrounding areas in any order (${zoneNames}). Complete every area to unlock the path to the next chapter.`,
+      ),
+      dmSecret: sanitizeAdventurersText(
+        `Exploration Hub: ${explorationHub.zones.length} open-order zones. Clearing each zone grants its Job, NPC, or Settlement Station unlock.`,
+      ),
+      biome: themeId,
+      terrainPrompt: '',
+      terrain: [],
+      encounters: [],
+      npcs: [],
+      chests: [],
+      treasures: [],
+      newRosterEntries: {
+        monsters: [],
+        npcs: [],
+        treasures: [],
+      },
+      explorationHub,
       usedAi: false,
     };
   }

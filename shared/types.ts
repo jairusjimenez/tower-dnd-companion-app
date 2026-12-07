@@ -375,6 +375,8 @@ export interface Character {
   name: string;
   race: string;
   className: string;
+  awakenedJobId?: string | null;
+  appliedJobBonuses?: Record<string, number>;
   rank: string;
   level: number;
   xp: number;
@@ -1029,7 +1031,7 @@ export interface ExplorationBeatState {
 export interface SessionOutlineItem {
   id: string;
   title: string;
-  beatType: 'narration' | 'combat' | 'exploration' | 'settlement_build';
+  beatType: 'narration' | 'combat' | 'exploration' | 'settlement_build' | 'exploration_hub';
   floor: number;
   summary: string;
   sourceNotes: string;
@@ -1129,6 +1131,86 @@ export interface SettlementBuildState {
   completedAt?: string | null;
 }
 
+export interface JobDefinition {
+  id: string;
+  name: string;
+  icon: string;
+  description: string;
+  statBonuses: Record<string, number>;
+  starterSkill?: {
+    id: string;
+    name: string;
+    description: string;
+    mpCost?: number;
+    diceFormula?: string;
+  };
+  starterSpell?: {
+    id: string;
+    name: string;
+    element: SpellElement;
+    mpCost: number;
+    power: string;
+    description: string;
+    kind?: 'attack' | 'heal' | 'buff';
+  };
+  unlockedAt?: string;
+  sourceBeatTitle?: string;
+}
+
+export type HubUnlockReward =
+  | { id: string; kind: 'job'; jobId: string; label: string }
+  | { id: string; kind: 'npc'; role: SettlementNpcRole; name: string; label: string }
+  | { id: string; kind: 'building'; buildingType: SettlementBuildingType; label: string };
+
+export interface ExplorationHubZone {
+  id: string;
+  order: number;
+  title: string;
+  summary: string;
+  icon: string;
+  zoneKind: 'combat' | 'scene';
+  status: 'available' | 'in_progress' | 'cleared';
+  linkedBeatId?: string | null;
+  encounters?: BeatEncounterSpec[];
+  treasures?: BeatTreasureSpec[];
+  prompts?: StoryBeatPrompt[];
+  rewards: HubUnlockReward[];
+  xpReward?: number;
+  clearedAt?: string | null;
+  unlocksGranted?: boolean;
+}
+
+export interface ExplorationHubLogEntry {
+  id: string;
+  timestamp: string;
+  text: string;
+  tone: 'info' | 'unlock' | 'combat' | 'chapter';
+}
+
+export interface ExplorationHubState {
+  hubTitle: string;
+  chapterGateLabel: string;
+  requireAllCleared: boolean;
+  chapterUnlocked: boolean;
+  zones: ExplorationHubZone[];
+  votes: Record<string, string>;
+  log: ExplorationHubLogEntry[];
+}
+
+export interface MerchantShopItem {
+  id: string;
+  name: string;
+  category: 'consumable' | 'weapon' | 'armor' | 'gear';
+  priceGold: number;
+  description: string;
+  slot?: EquipmentSlot;
+  acBonus?: number;
+  damageFormula?: string;
+  healAmount?: number;
+  mpRestore?: number;
+  stock?: number | null;
+}
+
 export interface CampaignSession {
   id: string;
   title: string;
@@ -1145,10 +1227,12 @@ export interface StoryBeat {
   order: number;
   floor: number;
   sessionId?: string | null;
-  beatType?: 'narration' | 'combat' | 'exploration' | 'settlement_build';
+  beatType?: 'narration' | 'combat' | 'exploration' | 'settlement_build' | 'exploration_hub';
   returnToBeatId?: string | null;
+  hubZoneId?: string | null;
   exploration?: ExplorationBeatState | null;
   settlementBuild?: SettlementBuildState | null;
+  explorationHub?: ExplorationHubState | null;
   title: string;
   narration: string;
   dmSecret: string | null;
@@ -1532,11 +1616,12 @@ export interface GameState {
   sessionRecaps?: SessionRecapRecord[];
   chronicleIntegrations?: ChronicleIntegrationStatus;
   settlements?: Settlement[];
+  unlockedJobs?: JobDefinition[];
   rollLog: RollLogEntry[];
 }
 
 export type SettlementBuildingType = 'wall' | 'forge' | 'alchemy_lab' | 'arcane_study' | 'inn' | 'shrine';
-export type SettlementNpcRole = 'blacksmith' | 'alchemist' | 'enchanter' | 'innkeeper' | 'oracle' | 'villager';
+export type SettlementNpcRole = 'blacksmith' | 'alchemist' | 'enchanter' | 'innkeeper' | 'oracle' | 'merchant' | 'villager';
 export type SettlementKind = 'camp' | 'city';
 export type CityDistrictKind = 'royal_court' | 'artisan_quarter' | 'market_plaza' | 'guild_ward' | 'residential';
 export type CityRoyaltyRole = 'monarch' | 'noble' | 'advisor' | 'warlord' | 'guildmaster';
@@ -1682,6 +1767,7 @@ export interface Settlement {
   quests?: CityQuest[];
   buildings: SettlementBuilding[];
   residents: SettlementResident[];
+  merchantStock?: MerchantShopItem[];
   playerPositions?: Record<string, SettlementPlayerToken>;
   restedCharacterIdsByBeat?: Record<string, string[]>;
   createdAt: string;
@@ -1779,6 +1865,7 @@ export interface FilteredGameState {
   sessionRecaps?: SessionRecapRecord[];
   chronicleIntegrations?: ChronicleIntegrationStatus;
   settlements?: Settlement[];
+  unlockedJobs?: JobDefinition[];
   rollLog: RollLogEntry[];
 }
 

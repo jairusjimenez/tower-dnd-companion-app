@@ -86,6 +86,8 @@ import { spawnMonsterAction } from './combatActions';
 import { syncLinkedExplorationOnCombatEnd } from './explorationActions';
 import { syncLinkedSettlementBuildOnCombatEnd } from './settlementBuildActions';
 import { craftSettlementBuildState } from '../services/settlementBuildCrafter';
+import { syncLinkedExplorationHubOnBeatEnd } from './explorationHubActions';
+import { craftExplorationHubState } from '../services/explorationHubCrafter';
 import type { ActionRequestContext, ActionResult } from './types';
 
 function applyStoryBeatStatusTransition(ctx: ActionRequestContext, beat: StoryBeat, nextStatus: string): void {
@@ -99,6 +101,7 @@ function applyStoryBeatStatusTransition(ctx: ActionRequestContext, beat: StoryBe
       advanceSettlementConstructionOnBeatResolved(ctx, beat.title);
       syncLinkedExplorationOnCombatEnd(ctx, beat, 'resolved');
       syncLinkedSettlementBuildOnCombatEnd(ctx, beat, 'resolved');
+      syncLinkedExplorationHubOnBeatEnd(ctx, beat, 'resolved');
     }
     if (isCombatBeat(beat) && !beat.victorySummary) {
       const log = beat.defeatedLog || [];
@@ -116,6 +119,7 @@ function applyStoryBeatStatusTransition(ctx: ActionRequestContext, beat: StoryBe
   } else if (nextStatus === 'failed' && prevStatus !== 'failed') {
     syncLinkedExplorationOnCombatEnd(ctx, beat, 'failed');
     syncLinkedSettlementBuildOnCombatEnd(ctx, beat, 'failed');
+    syncLinkedExplorationHubOnBeatEnd(ctx, beat, 'failed');
   }
 }
 
@@ -566,6 +570,8 @@ function executePromptBranchSideEffects(
       order: (ctx.state.storyBeats?.length || 0) + 1,
       floor,
       beatType: 'combat',
+      ...(beat.returnToBeatId ? { returnToBeatId: beat.returnToBeatId } : {}),
+      ...(beat.hubZoneId ? { hubZoneId: beat.hubZoneId } : {}),
       title: combatTitle,
       narration: `${matchedBranch.scenario} — Hostiles emerge on ${floor}F!`,
       dmSecret: matchedBranch.dmNote || themed.dmSecret,
@@ -690,6 +696,7 @@ function executePromptBranchSideEffects(
     }
   } else if (beat.beatType === 'narration' && !matchedBranch.endsInCombat && !matchedBranch.nextQuestion) {
     beat.status = 'resolved';
+    syncLinkedExplorationHubOnBeatEnd(ctx, beat, 'resolved');
     pushSystemToast(ctx, {
       title: 'STORY BEAT CONCLUDED',
       message: `"${beat.title}" has reached its conclusion!`,
@@ -812,7 +819,8 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       payload.beatType === 'combat' ||
       payload.beatType === 'narration' ||
       payload.beatType === 'exploration' ||
-      payload.beatType === 'settlement_build'
+      payload.beatType === 'settlement_build' ||
+      payload.beatType === 'exploration_hub'
         ? payload.beatType
         : undefined;
     const draft = await manifestBeatFromPrompt({
@@ -837,14 +845,16 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
   if (sub === 'add_beat') {
     const title = String(payload.title || '').trim();
     if (!title) return { status: 400, error: 'Story beat title is required.' };
-    const beatType: 'narration' | 'combat' | 'exploration' | 'settlement_build' =
+    const beatType: 'narration' | 'combat' | 'exploration' | 'settlement_build' | 'exploration_hub' =
       payload.beatType === 'narration'
         ? 'narration'
         : payload.beatType === 'exploration'
           ? 'exploration'
           : payload.beatType === 'settlement_build'
             ? 'settlement_build'
-            : 'combat';
+            : payload.beatType === 'exploration_hub'
+              ? 'exploration_hub'
+              : 'combat';
     const encounters = beatType !== 'combat' ? [] : Array.isArray(payload.encounters) ? (payload.encounters as BeatEncounterSpec[]) : [];
     const treasures = Array.isArray(payload.treasures) ? (payload.treasures as BeatTreasureSpec[]) : [];
     const npcs = Array.isArray(payload.npcs) ? (payload.npcs as Array<Record<string, unknown>>) : [];
@@ -923,11 +933,11 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
         : floorObj?.theme || 'forest',
     );
     const arena =
-      beatType === 'exploration' || beatType === 'settlement_build'
+      beatType === 'exploration' || beatType === 'settlement_build' || beatType === 'exploration_hub'
         ? { cols: gridCols, rows: gridRows, biome: fallbackBiome, terrain: [], tokens: [], chests: [] }
         : createDefaultBeatArena(gridCols, gridRows, ctx.state.characters);
 
-    if (beatType !== 'exploration' && beatType !== 'settlement_build') {
+    if (beatType !== 'exploration' && beatType !== 'settlement_build' && beatType !== 'exploration_hub') {
       if (typeof payload.biome === 'string' && VALID_FLOOR_THEME_IDS.includes(payload.biome)) {
         arena.biome = payload.biome;
       }
@@ -1025,6 +1035,23 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       });
     }
 
+    let explorationHub = undefined;
+    if (beatType === 'exploration_hub') {
+      const rawHub = payload.explorationHub && typeof payload.explorationHub === 'object'
+        ? (payload.explorationHub as Partial<import('../../../shared').ExplorationHubState>)
+        : {};
+      const crafted = craftExplorationHubState({
+        prompt: String(payload.narration || title),
+        floor: beatFloor,
+        title: rawHub.hubTitle || title,
+      });
+      explorationHub = {
+        ...crafted,
+        ...rawHub,
+        zones: Array.isArray(rawHub.zones) && rawHub.zones.length > 0 ? rawHub.zones : crafted.zones,
+      };
+    }
+
     const rawSessionId =
       typeof payload.sessionId === 'string' && payload.sessionId.trim() ? payload.sessionId.trim() : null;
     const rawOutlineItemId =
@@ -1039,8 +1066,12 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       ...(typeof payload.returnToBeatId === 'string' && payload.returnToBeatId.trim()
         ? { returnToBeatId: payload.returnToBeatId.trim() }
         : {}),
+      ...(typeof payload.hubZoneId === 'string' && payload.hubZoneId.trim()
+        ? { hubZoneId: payload.hubZoneId.trim() }
+        : {}),
       ...(exploration ? { exploration } : {}),
       ...(settlementBuild ? { settlementBuild } : {}),
+      ...(explorationHub ? { explorationHub } : {}),
       title: title.slice(0, 80),
       narration: String(payload.narration || '').slice(0, 800),
       dmSecret: String(payload.dmSecret || '').slice(0, 500),
@@ -2481,9 +2512,18 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       payload.beatType === 'narration' ||
       payload.beatType === 'combat' ||
       payload.beatType === 'exploration' ||
-      payload.beatType === 'settlement_build'
+      payload.beatType === 'settlement_build' ||
+      payload.beatType === 'exploration_hub'
     ) {
       beat.beatType = payload.beatType;
+    }
+    if (payload.explorationHub && typeof payload.explorationHub === 'object') {
+      const rawHub = payload.explorationHub as Partial<import('../../../shared').ExplorationHubState>;
+      beat.explorationHub = {
+        ...craftExplorationHubState({ floor: beat.floor, title: beat.title }),
+        ...beat.explorationHub,
+        ...rawHub,
+      };
     }
     if (payload.settlementBuild && typeof payload.settlementBuild === 'object') {
       const rawSb = payload.settlementBuild as Partial<import('../../../shared').SettlementBuildState>;

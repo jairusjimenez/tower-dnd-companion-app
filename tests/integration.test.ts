@@ -6431,7 +6431,213 @@ CREATE A RELIGION SPOT - DEITY OF CHOICE`;
     });
     assert.strictEqual(campPrayRes.status, 200, `Camp-tier pray_at_shrine must work without an Oracle: ${JSON.stringify(campPrayRes.data)}`);
 
-    console.log('ALL 44 PRODUCTION TEST SUITES PASSED!');
+    // =========================================================================
+    // SUITE 45: Exploration Hub Beat, Job Awakening, Merchant Shop & Chapter Gate
+    // =========================================================================
+    console.log('Running Suite 45: Exploration Hub, Job Awakening & Merchant Shop...');
+
+    // 45.1 Skim user's Chapter 1 Part 2 notes -> detects exploration_hub
+    const hubNotes = [
+      'Explore the surrounding area',
+      '1st exploration: 4 GOBLINS and 1 GOBLIN ARCHER GUARDING A TREASURE CHEST',
+      'WARRIOR JOB UNLOCKED',
+      '2nd exploration: SAVE THE CARAVAN',
+      'MERCHANT UNLOCKED',
+      '3rd exploration: EXPLORE THE RUINS',
+      'HEALER JOB UNLOCKED',
+      '4th exploration: EXPLORE THE ABANDONED MINE',
+      'BLACKSMITH UNLOCKED',
+      'ANVIL UNLOCKED',
+    ].join('\n');
+
+    const hubSkimRes = await dm.action('session_plan_action', {
+      subAction: 'skim_session_outline',
+      title: 'Chapter 1 - Surroundings',
+      floor: 1,
+      rawNotes: hubNotes,
+      skipAi: true,
+    });
+    assert.strictEqual(hubSkimRes.status, 200);
+    const hubOutline = hubSkimRes.data.session.outline.find((o: any) => o.beatType === 'exploration_hub');
+    assert.ok(hubOutline, 'Skimming 4-option notes with UNLOCKED rewards must classify as exploration_hub');
+
+    const hubManifestRes = await dm.action('story_action', {
+      subAction: 'manifest_beat_draft',
+      prompt: hubNotes,
+      beatType: 'exploration_hub',
+      floor: 1,
+      skipAi: true,
+    });
+    assert.strictEqual(hubManifestRes.status, 200);
+    assert.strictEqual(hubManifestRes.data.draft.beatType, 'exploration_hub');
+    assert.strictEqual(hubManifestRes.data.draft.explorationHub.zones.length, 4, 'Must craft all 4 exploration zones');
+
+    const addHubRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      title: '1F • Explore the Surrounding Area',
+      beatType: 'exploration_hub',
+      floor: 1,
+      narration: 'Choose which surrounding area to explore next.',
+      presentNow: true,
+      explorationHub: hubManifestRes.data.draft.explorationHub,
+    });
+    assert.strictEqual(addHubRes.status, 200);
+    const hubBeatId = addHubRes.data.beat.id;
+    const zones = addHubRes.data.beat.explorationHub.zones;
+    assert.strictEqual(zones[0].encounters.length, 5, 'Zone 1 must have 4 Goblins + 1 Goblin Archer');
+    assert.ok(zones[0].rewards.some((r: any) => r.kind === 'job' && r.jobId === 'warrior'));
+    assert.ok(zones[1].rewards.some((r: any) => r.kind === 'npc' && r.role === 'merchant'));
+    assert.ok(zones[2].rewards.some((r: any) => r.kind === 'job' && r.jobId === 'healer'));
+    assert.ok(zones[3].rewards.some((r: any) => r.kind === 'npc' && r.role === 'blacksmith'));
+    assert.ok(zones[3].rewards.some((r: any) => r.kind === 'building' && r.buildingType === 'forge'));
+
+    // 45.2 Player votes on Zone 1; DM-only actions return 403 for players
+    const voteZoneRes = await heroPlayer.action('exploration_hub_action', {
+      action: 'vote_zone',
+      beatId: hubBeatId,
+      zoneId: zones[0].id,
+      characterId: heroChar.id,
+    });
+    assert.strictEqual(voteZoneRes.status, 200);
+    assert.strictEqual(voteZoneRes.data.explorationHub.votes[heroChar.id], zones[0].id);
+
+    const playerLaunchBlocked = await heroPlayer.action('exploration_hub_action', {
+      action: 'launch_zone',
+      beatId: hubBeatId,
+      zoneId: zones[0].id,
+    });
+    assert.strictEqual(playerLaunchBlocked.status, 403, 'Player must not be allowed to launch_zone');
+
+    // Complete Hub must fail before all 4 zones are cleared (without force)
+    const earlyCompleteRes = await dm.action('exploration_hub_action', {
+      action: 'complete_hub',
+      beatId: hubBeatId,
+    });
+    assert.strictEqual(earlyCompleteRes.status, 400, 'complete_hub must reject when zones remain');
+
+    // 45.3 DM launches Zone 1 (Goblins + Chest) -> resolve linked beat -> Zone 1 cleared, Warrior Job unlocked
+    const launchZ1Res = await dm.action('exploration_hub_action', {
+      action: 'launch_zone',
+      beatId: hubBeatId,
+      zoneId: zones[0].id,
+    });
+    assert.strictEqual(launchZ1Res.status, 200);
+    const z1BeatId = launchZ1Res.data.linkedBeat.id;
+    assert.strictEqual(launchZ1Res.data.linkedBeat.returnToBeatId, hubBeatId);
+
+    const resolveZ1Res = await dm.action('story_action', {
+      subAction: 'update_beat',
+      beatId: z1BeatId,
+      status: 'resolved',
+    });
+    assert.strictEqual(resolveZ1Res.status, 200);
+
+    const afterZ1State = await heroPlayer.get('/api/state');
+    assert.ok(
+      afterZ1State.data.unlockedJobs.some((j: any) => j.id === 'warrior'),
+      'Clearing Zone 1 must unlock Warrior Job in filtered player state',
+    );
+    const hubAfterZ1 = afterZ1State.data.storyBeats.find((b: any) => b.id === hubBeatId);
+    assert.strictEqual(hubAfterZ1.explorationHub.zones[0].status, 'cleared');
+    assert.strictEqual(hubAfterZ1.status, 'active', 'Resolving linked zone beat must return focus to Hub');
+
+    // 45.4 Player awakens Warrior Job, then clears Zone 3 (Ruins) -> switches to Healer cleanly without stat stacking
+    const preAwakenStr = Number(afterZ1State.data.characters[heroChar.id].stats.STR || 10);
+    const preAwakenInt = Number(afterZ1State.data.characters[heroChar.id].stats.INT || 10);
+
+    const awakenWarriorRes = await heroPlayer.action('awaken_job', {
+      jobId: 'warrior',
+      characterId: heroChar.id,
+    });
+    assert.strictEqual(awakenWarriorRes.status, 200);
+    assert.strictEqual(awakenWarriorRes.data.character.className, 'Warrior');
+    assert.strictEqual(awakenWarriorRes.data.character.stats.STR, preAwakenStr + 1);
+    assert.ok(awakenWarriorRes.data.character.skills.some((s: any) => s.id === 'job-warrior-cleave'));
+
+    // Clear Zone 3 (Explore the Ruins -> Healer Job)
+    const clearZ3Res = await dm.action('exploration_hub_action', {
+      action: 'dm_set_zone_status',
+      beatId: hubBeatId,
+      zoneId: zones[2].id,
+      status: 'cleared',
+    });
+    assert.strictEqual(clearZ3Res.status, 200);
+
+    const awakenHealerRes = await heroPlayer.action('awaken_job', {
+      jobId: 'healer',
+      characterId: heroChar.id,
+    });
+    assert.strictEqual(awakenHealerRes.status, 200);
+    assert.strictEqual(awakenHealerRes.data.character.className, 'Healer');
+    assert.strictEqual(awakenHealerRes.data.character.stats.STR, preAwakenStr, 'Switching jobs must revert Warrior STR bonus');
+    assert.strictEqual(awakenHealerRes.data.character.stats.INT, preAwakenInt + 1, 'Switching to Healer must apply +1 INT');
+    assert.ok(!awakenHealerRes.data.character.skills.some((s: any) => s.id === 'job-warrior-cleave'));
+    assert.ok(awakenHealerRes.data.character.spells.some((sp: any) => sp.id === 'job-healer-mend'));
+
+    // 45.5 Clear Zone 2 (Save the Caravan -> Merchant) -> Merchant Shop Buy & Sell
+    const clearZ2Res = await dm.action('exploration_hub_action', {
+      action: 'dm_set_zone_status',
+      beatId: hubBeatId,
+      zoneId: zones[1].id,
+      status: 'cleared',
+    });
+    assert.strictEqual(clearZ2Res.status, 200);
+
+    const afterZ2State = await dm.get('/api/state');
+    const merchantSett = afterZ2State.data.settlements.find((s: any) =>
+      (s.residents || []).some((r: any) => r.role === 'merchant'),
+    );
+    assert.ok(merchantSett, 'Clearing Caravan zone must recruit a Merchant into a Settlement');
+
+    await dm.action('update_character', {
+      characterId: heroChar.id,
+      updates: { currency: { gold: 100, manaStones: 2 } },
+    });
+
+    const buyRes = await heroPlayer.action('settlement_action', {
+      subAction: 'buy_from_merchant',
+      settlementId: merchantSett.id,
+      characterId: heroChar.id,
+      itemId: 'shop-healing-potion',
+    });
+    assert.strictEqual(buyRes.status, 200, `buy_from_merchant must succeed: ${JSON.stringify(buyRes.data)}`);
+    assert.strictEqual(buyRes.data.character.currency.gold, 85);
+    const boughtPotion = buyRes.data.character.inventory.find((it: any) => it.name === 'Healing Potion');
+    assert.ok(boughtPotion, 'Bought Healing Potion must appear in inventory');
+
+    const sellRes = await heroPlayer.action('settlement_action', {
+      subAction: 'sell_to_merchant',
+      settlementId: merchantSett.id,
+      characterId: heroChar.id,
+      itemId: boughtPotion.id,
+    });
+    assert.strictEqual(sellRes.status, 200);
+    assert.strictEqual(sellRes.data.character.currency.gold, 92, 'Selling 15g potion at 50% grants 7g (85 + 7 = 92)');
+
+    // 45.6 Clear Zone 4 (Abandoned Mine -> Blacksmith + Forge/Anvil) & Complete Hub
+    const clearZ4Res = await dm.action('exploration_hub_action', {
+      action: 'dm_set_zone_status',
+      beatId: hubBeatId,
+      zoneId: zones[3].id,
+      status: 'cleared',
+    });
+    assert.strictEqual(clearZ4Res.status, 200);
+
+    const completeHubRes = await dm.action('exploration_hub_action', {
+      action: 'complete_hub',
+      beatId: hubBeatId,
+    });
+    assert.strictEqual(completeHubRes.status, 200);
+    assert.strictEqual(completeHubRes.data.explorationHub.chapterUnlocked, true);
+    assert.strictEqual(completeHubRes.data.beat.status, 'resolved');
+
+    const finalHubState = await dm.get('/api/state');
+    const finalSett = finalHubState.data.settlements.find((s: any) => s.id === merchantSett.id);
+    assert.ok(finalSett.residents.some((r: any) => r.role === 'merchant'), 'Settlement must have Merchant resident');
+    assert.ok(finalSett.residents.some((r: any) => r.role === 'blacksmith'), 'Settlement must have Blacksmith resident');
+    assert.ok(finalSett.buildings.some((b: any) => b.type === 'forge' && b.level >= 1), 'Settlement must have Lv1 Forge/Anvil');
+
+    console.log('ALL 45 PRODUCTION TEST SUITES PASSED!');
     } finally {
       await t4App.close();
       fs.rmSync(t4TempDir, { recursive: true, force: true });

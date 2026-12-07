@@ -20,6 +20,7 @@ import {
   type ChestTier,
   type ExplorationBeatState,
   type ExplorationEdge,
+  type ExplorationHubState,
   type ExplorationNode,
   type ExplorationNodeKind,
   type NpcEntry,
@@ -41,8 +42,16 @@ import { StoryFlowchartView } from '../common/StoryFlowchartView';
 import { TokenIconSvg } from '../common/TokenIconSvg';
 import { ExplorationMapSvg } from '../exploration/ExplorationMapSvg';
 
-type BeatPresetId = 'ambush' | 'boss' | 'camp_npc' | 'choice' | 'treasure' | 'exploration' | 'settlement_build';
-type BeatKindType = 'combat' | 'narration' | 'exploration' | 'settlement_build';
+type BeatPresetId =
+  | 'ambush'
+  | 'boss'
+  | 'camp_npc'
+  | 'choice'
+  | 'treasure'
+  | 'exploration'
+  | 'settlement_build'
+  | 'exploration_hub';
+type BeatKindType = 'combat' | 'narration' | 'exploration' | 'settlement_build' | 'exploration_hub';
 type CustomizeSection = 'settings' | 'monsters' | 'npcs' | 'loot' | 'map' | 'questions';
 
 interface PresetOption {
@@ -110,6 +119,14 @@ const BEAT_PRESETS: PresetOption[] = [
     beatType: 'settlement_build',
     placeholder: 'e.g. Gather Materials & Build Circular Wall, Resting Station, Religion Spot (Deity of Choice)...',
     getDefaults: (f) => ({ xpReward: 60 + f * 30, maxRounds: 20 }),
+  },
+  {
+    id: 'exploration_hub',
+    icon: '🗺️',
+    label: 'Exploration Hub',
+    beatType: 'exploration_hub',
+    placeholder: 'e.g. Explore the surrounding area: 1st Goblins (Warrior Job), 2nd Caravan (Merchant), 3rd Ruins (Healer Job), 4th Mine (Blacksmith + Anvil)...',
+    getDefaults: (f) => ({ xpReward: 80 + f * 40, maxRounds: 20 }),
   },
 ];
 
@@ -392,6 +409,7 @@ interface ManifestedDraftResponse {
     newRosterEntries?: DraftNewRosterEntries;
     exploration?: ExplorationBeatState | null;
     settlementBuild?: SettlementBuildState | null;
+    explorationHub?: ExplorationHubState | null;
     promptQuestion?: string;
     promptOptions?: string[];
     promptBranches?: StoryPromptBranch[];
@@ -441,6 +459,7 @@ export function DmStoryTab({
   const [expTrailEdited, setExpTrailEdited] = useState(false);
   const [draftExploration, setDraftExploration] = useState<ExplorationBeatState | null>(null);
   const [draftSettlementBuild, setDraftSettlementBuild] = useState<SettlementBuildState | null>(null);
+  const [draftExplorationHub, setDraftExplorationHub] = useState<ExplorationHubState | null>(null);
   const [selectedExpNodeId, setSelectedExpNodeId] = useState<string | null>(null);
 
   // Core beat fields
@@ -932,6 +951,11 @@ export function DmStoryTab({
       } else if (d.beatType !== 'settlement_build') {
         setDraftSettlementBuild(null);
       }
+      if (d.explorationHub) {
+        setDraftExplorationHub(d.explorationHub);
+      } else if (d.beatType !== 'exploration_hub') {
+        setDraftExplorationHub(null);
+      }
       const nextNewRoster: DraftNewRosterEntries = {
         monsters: d.newRosterEntries?.monsters || [],
         npcs: d.newRosterEntries?.npcs || [],
@@ -1099,6 +1123,7 @@ export function DmStoryTab({
     setExpTrailEdited(false);
     setDraftExploration(null);
     setDraftSettlementBuild(null);
+    setDraftExplorationHub(null);
     setSelectedExpNodeId(null);
     setStagedMonsters([]);
     setStagedNpcs([]);
@@ -1255,9 +1280,14 @@ export function DmStoryTab({
                 biome: activeFloorTheme,
                 ...(draftSettlementBuild ? { settlementBuild: draftSettlementBuild } : {}),
               }
-            : {
-                biome: activeFloorTheme,
-              }),
+            : beatType === 'exploration_hub'
+              ? {
+                  biome: activeFloorTheme,
+                  ...(draftExplorationHub ? { explorationHub: draftExplorationHub } : {}),
+                }
+              : {
+                  biome: activeFloorTheme,
+                }),
     });
     if (!res) return;
 
@@ -1715,14 +1745,20 @@ export function DmStoryTab({
                     <div className="btn-row mt-xs">
                       <button
                         type="button"
-                        className={`btn btn-xs ${b.beatType === 'exploration' || b.beatType === 'settlement_build' ? 'btn-cyan' : 'btn-gold'}`}
+                        className={`btn btn-xs ${
+                          b.beatType === 'exploration' || b.beatType === 'settlement_build' || b.beatType === 'exploration_hub'
+                            ? 'btn-cyan'
+                            : 'btn-gold'
+                        }`}
                         onClick={() => setActiveBeatDetailId(b.id)}
                       >
                         {b.beatType === 'exploration'
                           ? 'Open Trail'
                           : b.beatType === 'settlement_build'
                             ? 'Open Camp'
-                            : 'View Beat'}
+                            : b.beatType === 'exploration_hub'
+                              ? 'Open Hub'
+                              : 'View Beat'}
                       </button>
                       {isCombatBeat(b) && (
                         <button type="button" className="btn btn-xs btn-outline" onClick={() => setActiveBeatMapId(b.id)}>
@@ -2314,6 +2350,13 @@ export function DmStoryTab({
                         onClick={() => handleSwitchBeatType('settlement_build')}
                       >
                         🏕️ Settlement Build
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-xs ${beatType === 'exploration_hub' ? 'btn-cyan' : 'btn-outline'}`}
+                        onClick={() => handleSwitchBeatType('exploration_hub')}
+                      >
+                        🗺️ Exploration Hub
                       </button>
                     </div>
                     <div className="dm-grid-compact-2">
@@ -3192,11 +3235,13 @@ export function DmStoryTab({
               <button type="submit" className="btn btn-gold btn-lg btn-glow-gold">
                 {beatType === 'settlement_build'
                   ? 'Create Settlement Build Beat'
-                  : beatType === 'exploration'
-                    ? 'Create Exploration Beat'
-                    : beatType === 'narration'
-                      ? 'Create Story Beat'
-                      : 'Create Combat Beat'}
+                  : beatType === 'exploration_hub'
+                    ? 'Create Exploration Hub Beat'
+                    : beatType === 'exploration'
+                      ? 'Create Exploration Beat'
+                      : beatType === 'narration'
+                        ? 'Create Story Beat'
+                        : 'Create Combat Beat'}
               </button>
             </div>
           </form>

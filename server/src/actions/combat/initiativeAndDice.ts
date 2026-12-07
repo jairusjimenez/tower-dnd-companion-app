@@ -45,6 +45,7 @@ import { awardMonsterDefeatLoot } from './combatVictory';
 import { inflictDamageAction } from './damageAndReactions';
 import { monsterAttackAction } from './monsterActions';
 import { syncLinkedExplorationOnCombatEnd } from '../explorationActions';
+import { syncLinkedExplorationHubOnBeatEnd } from '../explorationHubActions';
 
 export function rollDiceAction(ctx: ActionRequestContext, payload: Record<string, unknown>): ActionResult {
   const isDm = ctx.role === 'dm';
@@ -174,6 +175,7 @@ function handleCombatRoundAdvance(ctx: ActionRequestContext): boolean {
     ctx.state.combat.turnIndex = 0;
     ctx.state.combat.round = 1;
     syncLinkedExplorationOnCombatEnd(ctx, beat, 'failed');
+    syncLinkedExplorationHubOnBeatEnd(ctx, beat, 'failed');
 
     const penaltySummary = penalties.length
       ? penalties.map((p) => `${p.characterName}: -${p.hpLost} HP, -${p.mpLost} MP, -${p.goldLost}G, -${p.xpLost} XP`).join(' | ')

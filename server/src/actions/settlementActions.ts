@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import {
   BUILDING_BLUEPRINTS,
   CRAFTING_RECIPES,
+  DEFAULT_MERCHANT_STOCK,
   SETTLEMENT_CAMPFIRE_SPOTS,
   SETTLEMENT_MAP_COLS,
   SETTLEMENT_MAP_ROWS,
@@ -53,7 +54,7 @@ import { createDefaultBeatArena } from '../store/initialState';
 import type { ActionRequestContext, ActionResult } from './types';
 
 const VALID_BUILDING_TYPES: SettlementBuildingType[] = ['wall', 'forge', 'alchemy_lab', 'arcane_study', 'inn', 'shrine'];
-const VALID_ROLES: SettlementNpcRole[] = ['blacksmith', 'alchemist', 'enchanter', 'innkeeper', 'oracle', 'villager'];
+const VALID_ROLES: SettlementNpcRole[] = ['blacksmith', 'alchemist', 'enchanter', 'innkeeper', 'oracle', 'merchant', 'villager'];
 const VALID_DISTRICT_KINDS: CityDistrictKind[] = ['royal_court', 'artisan_quarter', 'market_plaza', 'guild_ward', 'residential'];
 const VALID_ROYALTY_ROLES: CityRoyaltyRole[] = ['monarch', 'noble', 'advisor', 'warlord', 'guildmaster'];
 const VALID_DISPOSITIONS: CityDisposition[] = ['allied', 'friendly', 'neutral', 'hostile'];
@@ -1636,6 +1637,99 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
     });
     commitState(ctx);
     return { ok: true, character: ch, settlement };
+  }
+
+  if (sub === 'buy_from_merchant') {
+    const merchant = findResidentForRole(settlement, 'merchant');
+    if (!merchant) {
+      return { status: 400, error: 'Unlock or recruit a Merchant to this settlement first!' };
+    }
+    if (!settlement.merchantStock || settlement.merchantStock.length === 0) {
+      settlement.merchantStock = DEFAULT_MERCHANT_STOCK.map((item) => ({ ...item }));
+    }
+    const itemId = String(payload.itemId || '').trim();
+    const shopItem = (settlement.merchantStock || []).find((item) => item.id === itemId);
+    if (!shopItem) {
+      return { status: 404, error: 'Merchant item not found.' };
+    }
+    if (shopItem.stock !== null && shopItem.stock !== undefined && shopItem.stock <= 0) {
+      return { status: 400, error: `${shopItem.name} is sold out!` };
+    }
+    const price = Math.max(1, Math.trunc(Number(shopItem.priceGold || 10)));
+    if (Number(ch.currency.gold || 0) < price) {
+      return { status: 400, error: `Need ${price} Gold to buy ${shopItem.name}.` };
+    }
+
+    ch.currency.gold -= price;
+    if (shopItem.stock !== null && shopItem.stock !== undefined) {
+      shopItem.stock -= 1;
+    }
+
+    ch.inventory = ch.inventory || [];
+    const invItem = createInventoryItem({
+      name: shopItem.name,
+      category: shopItem.category === 'gear' ? 'relic' : shopItem.category,
+      notes: shopItem.description,
+      qty: 1,
+      ...(shopItem.slot ? { slot: shopItem.slot } : {}),
+      ...(shopItem.acBonus ? { acBonus: shopItem.acBonus } : {}),
+      ...(shopItem.damageFormula ? { damageDice: shopItem.damageFormula } : {}),
+      ...(shopItem.healAmount ? { healHp: shopItem.healAmount } : {}),
+      ...(shopItem.mpRestore ? { healMp: shopItem.mpRestore } : {}),
+    });
+    const existingInv = ch.inventory.find(
+      (it) => it.name.toLowerCase() === invItem.name.toLowerCase() && it.category === invItem.category,
+    );
+    if (existingInv && shopItem.category !== 'weapon' && shopItem.category !== 'armor') {
+      existingInv.qty = Number(existingInv.qty || 1) + 1;
+    } else {
+      ch.inventory.push(invItem);
+    }
+
+    logPlayerHistory(ctx.state, ch.id, 'loot', `Bought ${shopItem.name} from ${merchant.name} for ${price}g`);
+    pushSystemToast(ctx, {
+      title: 'MERCHANT PURCHASE',
+      message: `${ch.name} bought ${shopItem.name} for ${price} Gold.`,
+      category: 'loot',
+      target: ch.id,
+    });
+    commitState(ctx);
+    return { ok: true, character: ch, settlement, purchased: shopItem };
+  }
+
+  if (sub === 'sell_to_merchant') {
+    const merchant = findResidentForRole(settlement, 'merchant');
+    if (!merchant) {
+      return { status: 400, error: 'Unlock or recruit a Merchant to this settlement first!' };
+    }
+    const itemId = String(payload.itemId || '').trim();
+    ch.inventory = ch.inventory || [];
+    const idx = ch.inventory.findIndex((it) => it.id === itemId);
+    if (idx < 0) {
+      return { status: 404, error: 'Item not found in inventory.' };
+    }
+    const item = ch.inventory[idx];
+    const matchedStock = (settlement.merchantStock || []).find(
+      (s) => s.name.toLowerCase() === item.name.toLowerCase(),
+    );
+    const baseValue = matchedStock ? matchedStock.priceGold : 20;
+    const sellPrice = Math.max(1, Math.floor(baseValue * 0.5));
+    if (Number(item.qty || 1) > 1) {
+      item.qty = Number(item.qty) - 1;
+    } else {
+      ch.inventory.splice(idx, 1);
+    }
+    ch.currency.gold = Number(ch.currency.gold || 0) + sellPrice;
+
+    logPlayerHistory(ctx.state, ch.id, 'loot', `Sold ${item.name} to ${merchant.name} for ${sellPrice}g`);
+    pushSystemToast(ctx, {
+      title: 'ITEM SOLD',
+      message: `${ch.name} sold ${item.name} for ${sellPrice} Gold.`,
+      category: 'loot',
+      target: ch.id,
+    });
+    commitState(ctx);
+    return { ok: true, character: ch, settlement, goldGained: sellPrice };
   }
 
   return { status: 400, error: `Unknown settlement subAction: ${sub}` };

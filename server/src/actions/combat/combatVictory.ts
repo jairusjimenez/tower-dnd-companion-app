@@ -26,6 +26,7 @@ import {
   syncCharacterDerived,
 } from '../../services/gameHelpers';
 import { syncLinkedExplorationOnCombatEnd } from '../explorationActions';
+import { syncLinkedExplorationHubOnBeatEnd } from '../explorationHubActions';
 import { type ActionRequestContext } from '../types';
 
 export function checkAndTriggerBeatVictory(ctx: ActionRequestContext, beat: StoryBeat | null | undefined): boolean {
@@ -61,6 +62,7 @@ export function checkAndTriggerBeatVictory(ctx: ActionRequestContext, beat: Stor
   });
   advanceSettlementConstructionOnBeatResolved(ctx, beat.title);
   syncLinkedExplorationOnCombatEnd(ctx, beat, 'resolved');
+  syncLinkedExplorationHubOnBeatEnd(ctx, beat, 'resolved');
   return true;
 }
 
