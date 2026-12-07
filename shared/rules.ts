@@ -148,12 +148,16 @@ export function formatSpellScalingHint(sp: Partial<Spell>): string | null {
   return 'Scales w/ Lv (+1 potency / 3 Lv, +1t at Lv 7)';
 }
 
+export function isJobGrantedSpell(sp: Partial<Spell> | null | undefined): boolean {
+  return String(sp?.id || '').startsWith('job-');
+}
+
 export function validateStarterSpellSlot(
   ch: { level?: number; spells?: Spell[] },
   candidate: Partial<Spell>,
 ): string | null {
   const maxSpells = getMaxSpellsForLevel(Number(ch.level || 1));
-  const known = ch.spells || [];
+  const known = (ch.spells || []).filter((s) => !isJobGrantedSpell(s));
   if (known.length >= maxSpells) {
     const nextLv = getNextSpellSlotLevel(Number(ch.level || 1));
     return maxSpells >= 10

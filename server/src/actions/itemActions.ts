@@ -12,6 +12,7 @@ import {
   getPartyFloor,
   getSpellCategory,
   isCombatBeat,
+  isJobGrantedSpell,
   isStatsAndEquipmentLocked,
   normalizeSpellElement,
   resolveConsumableEffects,
@@ -66,8 +67,9 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
     }
     const maxSpells = getMaxSpellsForLevel(authChar.level);
     authChar.spells = authChar.spells || [];
-    if (!isDm && authChar.spells.length >= maxSpells) {
-      return { status: 400, error: `Spellbook is full (${authChar.spells.length}/${maxSpells}). Forget a spell first to manifest a new one.` };
+    const slotSpells = authChar.spells.filter((s) => !isJobGrantedSpell(s));
+    if (!isDm && slotSpells.length >= maxSpells) {
+      return { status: 400, error: `Spellbook is full (${slotSpells.length}/${maxSpells}). Forget a spell first to manifest a new one.` };
     }
 
     authChar.currency = authChar.currency || { gold: 0, manaStones: 0 };
@@ -77,8 +79,8 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
       return { status: 400, error: 'Re-forging another custom spell requires 1 Mana Stone.' };
     }
 
-    const damageCount = authChar.spells.filter((s) => getSpellCategory(s) === 'damage').length;
-    const utilityCount = authChar.spells.filter((s) => getSpellCategory(s) === 'utility').length;
+    const damageCount = slotSpells.filter((s) => getSpellCategory(s) === 'damage').length;
+    const utilityCount = slotSpells.filter((s) => getSpellCategory(s) === 'utility').length;
     const forceUtility = !isDm && maxSpells === 2 && damageCount >= 1 && utilityCount === 0;
     const forceDamage = !isDm && maxSpells === 2 && utilityCount >= 1 && damageCount === 0;
     const floorLevel = Math.max(1, Number(authChar.currentFloor) || getPartyFloor(ctx.state));

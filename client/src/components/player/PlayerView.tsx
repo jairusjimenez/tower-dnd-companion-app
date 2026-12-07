@@ -24,11 +24,20 @@ export function PlayerView() {
     lastAutoOpenedBeatId,
     setLastAutoOpenedBeatId,
     setActiveBeatMapId,
+    requestedNavTab,
+    setRequestedNavTab,
   } = useVtt();
 
   const [activeTab, setActiveTab] = useState<PlayerTab>('stats');
   const [visitedTabs, setVisitedTabs] = useState<Set<PlayerTab>>(() => new Set(['stats']));
   const [jobModalOpen, setJobModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (requestedNavTab === 'settlement') {
+      setActiveTab('settlement');
+      setRequestedNavTab(null);
+    }
+  }, [requestedNavTab, setRequestedNavTab]);
 
   useEffect(() => {
     setVisitedTabs((prev) => {
@@ -44,7 +53,6 @@ export function PlayerView() {
 
   const activeBeat = state
     ? (state.storyBeats || []).slice().reverse().find((b) => b.presented && b.status === 'active')
-      || (state.storyBeats || []).slice().reverse().find((b) => b.presented)
     : undefined;
 
   useEffect(() => {

@@ -296,12 +296,18 @@
 }
 
 .beat-finish-footer {
+  position: sticky;
+  bottom: -1px;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
-  padding-top: 4px;
+  margin-top: 6px;
+  padding: 10px 0 4px;
+  background: linear-gradient(180deg, rgba(11, 18, 32, 0.86) 0%, rgba(11, 18, 32, 0.98) 28%);
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
 }
 
 /* Dark Souls Player Death Graphic & Red Atmospheric Lockout */

@@ -138,28 +138,32 @@ export function MerchantShopPanel({ settlement, character, isDm = false }: Merch
         </div>
       ) : (
         <div className="eh-shop-grid">
-          {inventory.map((it) => (
-            <div key={it.id} className="eh-shop-item">
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                <strong style={{ fontSize: 13 }}>
-                  {it.name} {Number(it.qty || 1) > 1 ? `×${it.qty}` : ''}
-                </strong>
-                <span className="tag tag-outline">{it.category}</span>
+          {inventory.map((it) => {
+            const matchedStock = stock.find((s) => s.name.toLowerCase() === it.name.toLowerCase());
+            const sellPrice = Math.max(1, Math.floor((matchedStock ? matchedStock.priceGold : 20) * 0.5));
+            return (
+              <div key={it.id} className="eh-shop-item">
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <strong style={{ fontSize: 13 }}>
+                    {it.name} {Number(it.qty || 1) > 1 ? `×${it.qty}` : ''}
+                  </strong>
+                  <span className="tag tag-outline">{it.category}</span>
+                </div>
+                <div className="muted" style={{ fontSize: 11, margin: '4px 0 8px' }}>
+                  {it.notes || 'Camp loot item'}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-outline"
+                  disabled={busyId === it.id}
+                  onClick={() => handleSell(it.id)}
+                  style={{ width: '100%' }}
+                >
+                  Sell 1 (+{sellPrice}g)
+                </button>
               </div>
-              <div className="muted" style={{ fontSize: 11, margin: '4px 0 8px' }}>
-                {it.notes || 'Camp loot item'}
-              </div>
-              <button
-                type="button"
-                className="btn btn-xs btn-outline"
-                disabled={busyId === it.id}
-                onClick={() => handleSell(it.id)}
-                style={{ width: '100%' }}
-              >
-                Sell 1 for Gold
-              </button>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </section>

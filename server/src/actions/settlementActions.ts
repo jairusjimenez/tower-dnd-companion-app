@@ -1666,22 +1666,34 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
     }
 
     ch.inventory = ch.inventory || [];
+    const invCategory = shopItem.category === 'gear' ? 'relic' : shopItem.category;
     const invItem = createInventoryItem({
       name: shopItem.name,
-      category: shopItem.category === 'gear' ? 'relic' : shopItem.category,
+      category: invCategory,
       notes: shopItem.description,
       qty: 1,
-      ...(shopItem.slot ? { slot: shopItem.slot } : {}),
+      ...(shopItem.slot ? { slot: shopItem.slot } : invCategory === 'consumable' ? { slot: '' } : {}),
       ...(shopItem.acBonus ? { acBonus: shopItem.acBonus } : {}),
       ...(shopItem.damageFormula ? { damageDice: shopItem.damageFormula } : {}),
       ...(shopItem.healAmount ? { healHp: shopItem.healAmount } : {}),
       ...(shopItem.mpRestore ? { healMp: shopItem.mpRestore } : {}),
     });
-    const existingInv = ch.inventory.find(
-      (it) => it.name.toLowerCase() === invItem.name.toLowerCase() && it.category === invItem.category,
-    );
-    if (existingInv && shopItem.category !== 'weapon' && shopItem.category !== 'armor') {
+    const normStackCat = (cat?: string) => {
+      const c = String(cat || '').trim().toLowerCase();
+      return c === 'potion' || c === 'consumable' || c === 'item' ? 'consumable' : c;
+    };
+    const isStackable = shopItem.category !== 'weapon' && shopItem.category !== 'armor';
+    const existingInv = isStackable
+      ? ch.inventory.find(
+          (it) =>
+            it.name.trim().toLowerCase() === invItem.name.trim().toLowerCase() &&
+            normStackCat(it.category) === normStackCat(invItem.category),
+        )
+      : undefined;
+    if (existingInv) {
       existingInv.qty = Number(existingInv.qty || 1) + 1;
+      if (invItem.healHp && !existingInv.healHp) existingInv.healHp = invItem.healHp;
+      if (invItem.healMp && !existingInv.healMp) existingInv.healMp = invItem.healMp;
     } else {
       ch.inventory.push(invItem);
     }

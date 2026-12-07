@@ -696,6 +696,7 @@ function executePromptBranchSideEffects(
     }
   } else if (beat.beatType === 'narration' && !matchedBranch.endsInCombat && !matchedBranch.nextQuestion) {
     beat.status = 'resolved';
+    syncLinkedSettlementBuildOnCombatEnd(ctx, beat, 'resolved');
     syncLinkedExplorationHubOnBeatEnd(ctx, beat, 'resolved');
     pushSystemToast(ctx, {
       title: 'STORY BEAT CONCLUDED',

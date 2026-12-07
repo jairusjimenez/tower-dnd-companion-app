@@ -1125,6 +1125,7 @@ export interface SettlementBuildState {
     triggeredRound: number;
   } | null;
   activeSkirmishBeatId?: string | null;
+  clearedSkirmishBeatIds?: string[];
   participants: Record<string, SettlementBuildParticipant>;
   roundLog: SettlementBuildRoundResult[];
   syncedSettlementId?: string | null;

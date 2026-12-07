@@ -33,12 +33,25 @@ export function App() {
   const activeBeatExists = Boolean(
     activeBeatDetailId && state?.storyBeats?.some((b) => b.id === activeBeatDetailId),
   );
+  const activeChildBeat = activeBeatDetailId
+    ? state?.storyBeats?.find(
+        (b) =>
+          b.returnToBeatId === activeBeatDetailId &&
+          b.status === 'active' &&
+          b.presented &&
+          b.id !== activeBeatDetailId,
+      )
+    : undefined;
 
   useEffect(() => {
     if (activeBeatDetailId && state && !activeBeatExists) {
-      setActiveBeatDetailId(null);
+      if (activeChildBeat) {
+        setActiveBeatDetailId(activeChildBeat.id);
+      } else {
+        setActiveBeatDetailId(null);
+      }
     }
-  }, [activeBeatDetailId, activeBeatExists, setActiveBeatDetailId, state]);
+  }, [activeBeatDetailId, activeBeatExists, activeChildBeat, setActiveBeatDetailId, state]);
 
   let primaryView = <LoginView />;
   if (authLoading) {

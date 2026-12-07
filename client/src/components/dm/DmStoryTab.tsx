@@ -1469,16 +1469,24 @@ export function DmStoryTab({
                           className={`tag ${
                             isExpBeat
                               ? 'tag-green'
-                              : b.beatType === 'narration'
-                                ? 'tag-purple'
-                                : 'tag-crimson'
+                              : b.beatType === 'settlement_build'
+                                ? 'tag-gold'
+                                : b.beatType === 'exploration_hub'
+                                  ? 'tag-cyan'
+                                  : b.beatType === 'narration'
+                                    ? 'tag-purple'
+                                    : 'tag-crimson'
                           }`}
                         >
                           {isExpBeat
                             ? 'EXPLORATION BEAT'
-                            : b.beatType === 'narration'
-                              ? 'NARRATION BEAT'
-                              : 'COMBAT BEAT'}
+                            : b.beatType === 'settlement_build'
+                              ? 'SETTLEMENT BUILD'
+                              : b.beatType === 'exploration_hub'
+                                ? 'EXPLORATION HUB'
+                                : b.beatType === 'narration'
+                                  ? 'NARRATION BEAT'
+                                  : 'COMBAT BEAT'}
                         </span>
                         {isExpBeat && b.exploration && (
                           <span className="tag tag-cyan">
@@ -1488,8 +1496,24 @@ export function DmStoryTab({
                         {isCombatBeat(b) && (
                           <span className="tag tag-gold">MAX {b.maxRounds || 20} ROUNDS</span>
                         )}
-                        <span className={`tag ${b.status === 'failed' ? 'tag-crimson' : b.presented ? 'tag-cyan' : 'tag-gold'}`}>
-                          {b.status === 'failed' ? 'FAILED' : b.presented ? 'PRESENTED' : String(b.status || 'upcoming').toUpperCase()}
+                        <span
+                          className={`tag ${
+                            b.status === 'failed'
+                              ? 'tag-crimson'
+                              : b.status === 'resolved'
+                                ? 'tag-green'
+                                : b.presented
+                                  ? 'tag-cyan'
+                                  : 'tag-gold'
+                          }`}
+                        >
+                          {b.status === 'failed'
+                            ? 'FAILED'
+                            : b.status === 'resolved'
+                              ? 'RESOLVED'
+                              : b.presented
+                                ? 'PRESENTED'
+                                : String(b.status || 'upcoming').toUpperCase()}
                         </span>
                       </div>
                     </div>

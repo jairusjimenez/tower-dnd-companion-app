@@ -1,4 +1,4 @@
-# The Tower — DnD Companion App (`v1.0`)
+# The Tower — DnD Companion App (`v1.1`)
 
 A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** virtual tabletop and companion app built with **Full-Stack TypeScript, React 18 (Vite), and Fastify**, synchronized live across Dungeon Masters and Adventurers via **Server-Sent Events (SSE)**.
 
@@ -40,7 +40,7 @@ A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** vi
 
 ---
 
-## What's Implemented (`Version 1.0`)
+## What's Implemented (`Version 1.1`)
 
 ### 1. Security, Signed Cookie Sessions & RBAC Onboarding
 - **Two-Step Authentication (`The Tower — DnD Companion App`)**: Clean glassmorphic **Username or Email -> Password** login flow with **no mock accounts or demo quick-login shortcuts**.
@@ -158,6 +158,20 @@ A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** vi
   - 3-tab mobile hub (`Chronicle`, `Invites`, `Broadcast & Log`) with tagged Table-Talk notes, **1-Tap Session MVP Awards** (`+XP / +Gold / +Favor` synced into Narrator Director's Notes), **Copy Invite Link**, inline **Character Reassignment**, **1-Tap Broadcast Presets**, and a **Unified Searchable Log** (`Activity`, `Chronicle`, `Dice Rolls`).
 - **Session Gateway Control Deck (`DmSessionModal`)**: Glowing Live/Paused readiness card, **Copy Join Link**, **1-Tap Pause Banner Presets**, sleek session-increment toggle switch, and **Save Title & Banner** without disrupting live/paused state.
 
+### 16. Settlement Build Beat, Exploration Hub, Job Awakening & Camp Merchant (`Version 1.1`)
+- **Planned Sessions & Multi-Beat Session Generator (`DmSessionsTab`, `sessionPlanActions.ts`)**: Paste raw DM session notes to manifest ordered multi-beat sessions (`combat`, `scene`, `exploration`, `settlement_build`, `exploration_hub`) with deterministic fallbacks and 1-click live presentation.
+- **Settlement Build Beat (`settlement_build`, `SettlementBuildView`)**:
+  - Collaborative camp-founding mini-game with party voting on **Core Structures** (**Circular Wall**, **Resting Station**, **Religion Spot / Deity of Choice**) and per-turn **Gather Materials**, **Build**, or **Defend** choices.
+  - Floor 1 mob ambushes can be resolved via **Quick Clash** or escalated into a **Full Tactical Skirmish** beat that auto-navigates both DM and Adventurers, awards participation XP & materials on return, and syncs all completed structures + chosen Deity directly into the unified **Floor 1 Settlement** (with camp-tier Inn rest, Shrine offerings, and Wall defense active immediately).
+- **Exploration Hub & Linked Beat Round-Trips (`exploration_hub`, `ExplorationHubView`, `explorationHubCrafter.ts`)**:
+  - Parses numbered exploration notes (`1st exploration:` … `4th exploration:` + `UNLOCKED` lines) into an interactive multi-zone hub where Adventurers vote on areas in any order.
+  - Launching a zone auto-navigates both DM and Adventurers into a linked Combat or Scene child beat (`returnToBeatId` + `hubZoneId`), automatically marks the zone cleared with **idempotent** unlocks, returns the party cleanly to the Hub, and unlocks the **Next Chapter Gate** once all zones are cleared.
+- **Campaign Job Registry & Awakening (`shared/jobs.ts`, `JobPickerModal`)**:
+  - Clearing zones unlocks Jobs party-wide (e.g., *Warrior*, *Healer*), accessible from both the Hub banner and the Player header (`⚔️ Class (N)`).
+  - Switching Jobs cleanly reverts previous stat bonuses, starter skills, and starter spells with zero stacking, and job-granted starter spells (`job-*`) do not consume Arcane Grimoire starter slot caps.
+- **Camp Merchant & Unified Floor 1 Settlement Sync (`MerchantShopPanel`)**:
+  - Rescuing the Caravan recruits the **Merchant NPC** and unlocks the **Camp Shop** (`buy_from_merchant` / `sell_to_merchant` with normalized consumable stacking and exact sell-payout buttons); clearing the Abandoned Mine recruits the **Blacksmith** and activates **Anvil / Forge Lv 1** in the exact same Floor 1 Settlement.
+
 ---
 
 ## Tech Stack & Project Structure
@@ -177,6 +191,8 @@ dnd-vtt/
 │   ├── terrain.ts              # Deterministic seeded arena terrain generator
 │   ├── balance.ts              # Tower-Hard Ascent tuning, effect modifiers & round limits
 │   ├── tokenIcons.ts           # Monster & NPC vector icon registry & archetype matching
+│   ├── settlements.ts          # Building blueprints, 2D clearing/city plots & crafting recipes
+│   ├── jobs.ts                 # Campaign Job registry, starter skills/spells & default merchant stock
 │   └── index.ts
 ├── server/src/                 # Fastify backend
 │   ├── index.ts / app.ts / config.ts
@@ -199,7 +215,7 @@ dnd-vtt/
 │       ├── components/         # auth/, onboarding/, player/, dm/, arena/ (PlayerCombatHud, DmCombatHud), modals/, common/
 │       └── styles/             # base.css, login.css, layout.css, game.css, modules/ (dm-mobile.css, combat-modals.css, ...)
 ├── tests/
-│   └── integration.test.ts     # 39 unit, persistence, RBAC, Biome Cities, Forges, Special Chests & Constellation suites
+│   └── integration.test.ts     # 45 unit, persistence, RBAC, Biome Cities, Forges, Chests, Settlement Build & Exploration Hub suites
 ├── package.json / tsconfig.base.json / tsconfig.server.json
 ├── Dockerfile                  # Multi-stage Node 20 Alpine production build
 ├── render.yaml                 # Render Web Service blueprint
@@ -252,7 +268,7 @@ npm run dev:client
 npm run typecheck
 npm test
 ```
-(`npm test` runs `tsx tests/integration.test.ts` across all 39 suites: shared rules/determinism, `JsonStateRepository` atomic persistence & backup recovery, HttpOnly cookie RBAC & security headers, per-player Observe masking, tactical terrain & elemental combos, Biome Cities & politics, DM Forges, 6 Special Dungeon Chests, Tower Laws & Constellations, and Session Chronicle MVP Studio.)
+(`npm test` runs `tsx tests/integration.test.ts` across all 45 suites: shared rules/determinism, `JsonStateRepository` atomic persistence & backup recovery, HttpOnly cookie RBAC & security headers, per-player Observe masking, tactical terrain & elemental combos, Biome Cities & politics, DM Forges, 6 Special Dungeon Chests, Tower Laws & Constellations, Session Chronicle MVP Studio, Combat Integrity, Session Generator, Settlement Build Beat, and Exploration Hub / Job Awakening / Camp Merchant.)
 
 ---
 

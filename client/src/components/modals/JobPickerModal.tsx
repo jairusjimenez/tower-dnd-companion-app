@@ -30,17 +30,10 @@ export function JobPickerModal({ open, onClose, defaultCharacterId }: JobPickerM
     }
     setBusyJobId(job.id);
     try {
-      const res = await sendAction('awaken_job', {
+      await sendAction('awaken_job', {
         jobId: job.id,
         characterId: targetCharId,
       });
-      if (!res?.error) {
-        pushLocalToast?.({
-          title: 'JOB AWAKENED',
-          message: `${targetChar?.name || 'Adventurer'} awakened as ${job.icon} ${job.name}!`,
-          category: 'loot',
-        });
-      }
     } finally {
       setBusyJobId(null);
     }
@@ -92,9 +85,7 @@ export function JobPickerModal({ open, onClose, defaultCharacterId }: JobPickerM
           <div className="eh-job-grid">
             {unlockedJobs.map((job) => {
               const isActive =
-                targetChar?.awakenedJobId?.toLowerCase() === job.id.toLowerCase() ||
-                (!targetChar?.awakenedJobId &&
-                  targetChar?.className?.toLowerCase() === job.name.toLowerCase());
+                targetChar?.awakenedJobId?.toLowerCase() === job.id.toLowerCase();
               const bonusText = Object.entries(job.statBonuses || {})
                 .map(([stat, val]) => `+${val} ${stat}`)
                 .join(' · ');
@@ -133,7 +124,7 @@ export function JobPickerModal({ open, onClose, defaultCharacterId }: JobPickerM
                     <button
                       type="button"
                       className={isActive ? 'btn-outline btn-sm' : 'btn-gold btn-sm'}
-                      disabled={busyJobId === job.id || isActive}
+                      disabled={busyJobId !== null || isActive}
                       onClick={() => handleAwaken(job)}
                       style={{ width: '100%' }}
                     >

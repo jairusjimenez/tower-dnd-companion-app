@@ -25,11 +25,27 @@ const SECONDARY_DM_TABS: Array<{ id: DmTab; label: string; sub: string }> = [
 ];
 
 export function DmView() {
-  const { state, logout, sendAction, setDmSessionModalOpen, setActiveBeatDetailId, pushLocalToast } = useVtt();
+  const {
+    state,
+    logout,
+    sendAction,
+    setDmSessionModalOpen,
+    setActiveBeatDetailId,
+    pushLocalToast,
+    requestedNavTab,
+    setRequestedNavTab,
+  } = useVtt();
   const [activeTab, setActiveTab] = useState<DmTab>('story');
   const [visitedTabs, setVisitedTabs] = useState<Set<DmTab>>(() => new Set(['story']));
   const [moreOpen, setMoreOpen] = useState(false);
   const [pendingCreateBeatFloor, setPendingCreateBeatFloor] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (requestedNavTab === 'settlement') {
+      setActiveTab('settlement');
+      setRequestedNavTab(null);
+    }
+  }, [requestedNavTab, setRequestedNavTab]);
 
   useEffect(() => {
     setVisitedTabs((prev) => {
@@ -53,9 +69,10 @@ export function DmView() {
   if (!state) return null;
 
   const isLive = state.session?.status === 'active';
-  const activePresentedBeat =
-    (state.storyBeats || []).find((b) => b.presented && b.status !== 'completed') ||
-    (state.storyBeats || []).find((b) => b.presented);
+  const activePresentedBeat = (state.storyBeats || [])
+    .slice()
+    .reverse()
+    .find((b) => b.presented && b.status === 'active');
   const isSecondaryActive = SECONDARY_DM_TABS.some((t) => t.id === activeTab);
 
   const selectTab = (tab: DmTab) => {

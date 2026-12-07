@@ -16,6 +16,7 @@ export function StoryBeatFinishedModal() {
     attackRollRequest,
     combatClashOpen,
     closeAllGameplayModals,
+    setRequestedNavTab,
   } = useVtt();
   const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>({});
 
@@ -70,7 +71,7 @@ export function StoryBeatFinishedModal() {
       });
     }
   }
-  if (beat.xpReward > 0 && !isCombatVictory) {
+  if (beat.xpReward > 0 && (!isCombatVictory || (victory?.totalXpGained ?? 0) === 0)) {
     lootEntries.push({ label: `Beat Completion: +${beat.xpReward} XP`, tone: 'cyan' });
   }
   for (const pr of prompts) {
@@ -327,7 +328,7 @@ export function StoryBeatFinishedModal() {
                       <div className="beat-finish-ans-list">
                         {participants.map((p) => (
                           <div key={p.characterId} className="beat-finish-ans">
-                            <strong>{p.characterName}</strong>: {p.xpEarned} XP ({p.gatherCount}G / {p.buildCount}B / {p.defendCount}D)
+                            <strong>{p.characterName}</strong>: {p.xpEarned} XP ({p.gatherCount}G / {p.buildCount}B / {p.defendCount}D{p.skirmishCount > 0 ? ` / ${p.skirmishCount}S` : ''})
                           </div>
                         ))}
                       </div>
@@ -526,6 +527,20 @@ export function StoryBeatFinishedModal() {
               }}
             >
               Proceed to Combat: {spawnedCombatPrompt.spawnedCombatBeatTitle || 'Encounter'} &rarr;
+            </button>
+          )}
+          {beat.beatType === 'settlement_build' && (
+            <button
+              type="button"
+              id="btn-beat-finish-visit-settlement"
+              className="btn btn-cyan"
+              onClick={() => {
+                dismiss();
+                setActiveBeatDetailId(null);
+                setRequestedNavTab('settlement');
+              }}
+            >
+              🏘️ Visit Settlement
             </button>
           )}
           <button

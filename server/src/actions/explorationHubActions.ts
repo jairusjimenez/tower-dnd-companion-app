@@ -16,6 +16,7 @@ import {
 } from '../../../shared/index';
 import {
   commitState,
+  findOrCreatePartyFloorSettlement,
   logPlayerHistory,
   pushSystemToast,
   recordChronicleEvent,
@@ -45,26 +46,7 @@ function pushHubLog(
 }
 
 function findOrCreateFloorSettlement(ctx: ActionRequestContext, floor: number): Settlement {
-  ctx.state.settlements = ctx.state.settlements || [];
-  let settlement =
-    ctx.state.settlements.find((s) => Number(s.floor || 1) === Number(floor || 1)) || ctx.state.settlements[0];
-  if (!settlement) {
-    settlement = {
-      id: `settle-${Date.now().toString(36)}`,
-      name: `Floor ${floor} Haven`,
-      ownerPartyName: 'Adventurers Guild',
-      allowVisitors: true,
-      shrineUnlocked: false,
-      kind: 'camp',
-      floor,
-      buildings: [],
-      residents: [],
-      merchantStock: [],
-      createdAt: new Date().toISOString(),
-    };
-    ctx.state.settlements.push(settlement);
-  }
-  return settlement;
+  return findOrCreatePartyFloorSettlement(ctx.state, floor);
 }
 
 export function grantZoneUnlocks(
@@ -225,13 +207,14 @@ function spawnZoneBeatMonsters(
     const y = Math.max(1, Math.min(rows - 2, 2 + mCounter * 2));
     const res = spawnMonsterAction(ctx, {
       name: baseName,
-      hp: scaled.maxHp,
+      floor: beat.floor || 1,
+      maxHp: scaled.maxHp,
       ac: scaled.ac,
       dr: scaled.dr,
       attackFormula: scaled.attackFormula,
       damageFormula: scaled.damageFormula,
-      xp: scaled.loot.xp,
-      gold: scaled.loot.gold,
+      skills: scaled.skills,
+      loot: scaled.loot,
       iconId: scaled.iconId || enc.iconId || 'goblin',
       x,
       y,
@@ -359,7 +342,7 @@ export function explorationHubAction(
     return { ok: true, beat: hubBeat, explorationHub: hub };
   }
 
-  if (!isDm) {
+  if (!isDm && action !== 'return_to_hub') {
     return { status: 403, error: 'Only the Dungeon Master can perform this Exploration Hub action.' };
   }
 
@@ -368,15 +351,12 @@ export function explorationHubAction(
     const zone = hub.zones.find((z) => z.id === zoneId);
     if (!zone) return { status: 404, error: 'Exploration zone not found.' };
 
-    for (const b of ctx.state.storyBeats || []) {
-      if (b.status === 'active' && b.id !== zone.linkedBeatId) {
-        b.status = 'upcoming';
-      }
-    }
-
     let linkedBeat = zone.linkedBeatId
       ? (ctx.state.storyBeats || []).find((b) => b.id === zone.linkedBeatId)
       : undefined;
+    const wasInProgress =
+      zone.status === 'in_progress' &&
+      Boolean(linkedBeat && linkedBeat.status !== 'resolved' && linkedBeat.status !== 'failed');
 
     if (!linkedBeat || linkedBeat.status === 'resolved' || linkedBeat.status === 'failed') {
       const floor = hubBeat.floor || 1;
@@ -411,7 +391,7 @@ export function explorationHubAction(
               {
                 id: `prompt-${Date.now().toString(36)}`,
                 question: `How do the Adventurers investigate "${zone.title}"?`,
-                target: 'party',
+                target: 'all',
                 targetName: 'All Players (Group)',
                 options: [
                   'Search carefully for relics and clues',
@@ -470,13 +450,26 @@ export function explorationHubAction(
       linkedBeat.presented = true;
     }
 
+    for (const b of ctx.state.storyBeats || []) {
+      if (b.id !== linkedBeat.id) {
+        b.presented = false;
+        if (b.status === 'active') {
+          b.status = 'upcoming';
+        }
+      }
+    }
+    linkedBeat.status = 'active';
+    linkedBeat.presented = true;
+
     zone.status = 'in_progress';
-    pushHubLog(hub, `Party headed out to "${zone.title}".`, 'combat');
-    pushSystemToast(ctx, {
-      title: 'EXPLORATION LAUNCHED',
-      message: `Now entering: ${zone.title}`,
-      category: 'story',
-    });
+    if (!wasInProgress) {
+      pushHubLog(hub, `Party headed out to "${zone.title}".`, 'combat');
+      pushSystemToast(ctx, {
+        title: 'EXPLORATION LAUNCHED',
+        message: `Now entering: ${zone.title}`,
+        category: 'story',
+      });
+    }
 
     commitState(ctx);
     return { ok: true, beat: hubBeat, linkedBeat, explorationHub: hub };
@@ -504,9 +497,22 @@ export function explorationHubAction(
   }
 
   if (action === 'return_to_hub') {
+    const childBeatId = String(payload.childBeatId || '').trim();
+    const childBeat = childBeatId
+      ? (ctx.state.storyBeats || []).find((b) => b.id === childBeatId && b.returnToBeatId === hubBeat.id)
+      : (ctx.state.storyBeats || []).find((b) => b.returnToBeatId === hubBeat.id && b.presented);
+    const childConcluded = Boolean(
+      childBeat && (childBeat.status === 'resolved' || childBeat.status === 'failed'),
+    );
+    if (!isDm && !childConcluded) {
+      return { status: 403, error: 'Only the Dungeon Master can return the party before this area concludes.' };
+    }
     for (const b of ctx.state.storyBeats || []) {
-      if (b.status === 'active' && b.id !== hubBeat.id) {
-        b.status = 'upcoming';
+      if (b.id !== hubBeat.id) {
+        b.presented = false;
+        if (b.status === 'active') {
+          b.status = 'upcoming';
+        }
       }
     }
     if (ctx.state.combat?.active) {

@@ -24,6 +24,7 @@ import {
   type InventoryItem,
   type Monster,
   type SessionChronicleEntry,
+  type Settlement,
   type StoryBeat,
   type ToastMessage,
   type UnitEffectSpec,
@@ -122,7 +123,14 @@ export function resolveAuthorizedCharacter(
 
 export function createInventoryItem(spec: Partial<InventoryItem> & { name: string }): InventoryItem {
   const category = String(spec.category || 'relic');
-  const defaultSlot: EquipmentSlot = category === 'weapon' ? 'mainHand' : category === 'armor' ? 'body' : 'relic';
+  const defaultSlot: EquipmentSlot | '' =
+    category === 'weapon'
+      ? 'mainHand'
+      : category === 'armor'
+        ? 'body'
+        : category === 'consumable' || category === 'material'
+          ? ''
+          : 'relic';
   return {
     id: `inv-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
     name: String(spec.name).slice(0, 80),
@@ -1142,6 +1150,81 @@ export function advanceSettlementConstructionOnBeatResolved(
     }
   }
   return completed;
+}
+
+export function findOrCreatePartyFloorSettlement(
+  state: GameState,
+  floor: number,
+  opts?: {
+    targetSettlementId?: string | null;
+    preferredName?: string | null;
+    biome?: string | null;
+    ownerPartyName?: string | null;
+  },
+): Settlement {
+  const safeFloor = Math.max(1, Math.trunc(Number(floor) || 1));
+  state.settlements = state.settlements || [];
+  const camps = state.settlements.filter((s) => s.kind !== 'city');
+
+  let settlement: Settlement | undefined;
+
+  if (opts?.targetSettlementId) {
+    settlement = state.settlements.find((s) => s.id === opts.targetSettlementId);
+  }
+
+  if (!settlement) {
+    const syncedId = (state.storyBeats || []).find(
+      (b) =>
+        b.beatType === 'settlement_build' &&
+        Math.max(1, Math.trunc(Number(b.floor) || 1)) === safeFloor &&
+        b.settlementBuild?.syncedSettlementId,
+    )?.settlementBuild?.syncedSettlementId;
+    if (syncedId) {
+      settlement = state.settlements.find((s) => s.id === syncedId);
+    }
+  }
+
+  if (!settlement && safeFloor === 1) {
+    settlement =
+      camps.find((s) => s.id === 'settlement-primary') ||
+      camps.find((s) => Math.max(1, Math.trunc(Number(s.floor) || 1)) === 1) ||
+      camps[0];
+  }
+
+  if (!settlement) {
+    settlement = camps.find((s) => Math.max(1, Math.trunc(Number(s.floor) || 1)) === safeFloor);
+  }
+
+  if (settlement) {
+    if (!settlement.floor) settlement.floor = safeFloor;
+    if (
+      opts?.preferredName &&
+      settlement.id === 'settlement-primary' &&
+      /^camp\s+zero\b/i.test(settlement.name)
+    ) {
+      settlement.name = opts.preferredName;
+    }
+    return settlement;
+  }
+
+  const created: Settlement = {
+    id: `sett-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+    name: opts?.preferredName || `Floor ${safeFloor} Sanctuary`,
+    ownerPartyName: opts?.ownerPartyName || state.session?.title || 'Adventurers Guild',
+    allowVisitors: true,
+    shrineUnlocked: false,
+    kind: 'camp',
+    floor: safeFloor,
+    biome: opts?.biome || 'forest',
+    buildings: [],
+    residents: [],
+    merchantStock: [],
+    playerPositions: {},
+    restedCharacterIdsByBeat: {},
+    createdAt: new Date().toISOString(),
+  };
+  state.settlements.push(created);
+  return created;
 }
 
 export { VALID_BIOME_THEMES };

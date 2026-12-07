@@ -10,7 +10,7 @@ interface ExplorationHubViewProps {
 }
 
 export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewProps) {
-  const { state, session, sendAction, pushLocalToast } = useVtt();
+  const { state, session, sendAction, pushLocalToast, setActiveBeatDetailId } = useVtt();
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [jobModalOpen, setJobModalOpen] = useState(false);
   const [showLog, setShowLog] = useState(true);
@@ -60,10 +60,14 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
   const runHubAction = async (key: string, payload: Record<string, unknown>, okMsg?: string) => {
     setBusyKey(key);
     try {
-      const res = await sendAction('exploration_hub_action', { beatId: beat.id, ...payload });
-      if (!res?.error && okMsg) {
+      const res = await sendAction<{ ok?: boolean; linkedBeat?: { id?: string } }>('exploration_hub_action', {
+        beatId: beat.id,
+        ...payload,
+      });
+      if (res?.ok && okMsg) {
         pushLocalToast?.({ title: 'EXPLORATION HUB', message: okMsg, category: 'info' });
       }
+      return res;
     } finally {
       setBusyKey(null);
     }
@@ -197,12 +201,15 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
                       type="button"
                       className="btn-gold btn-xs"
                       disabled={busyKey === `launch-${zone.id}`}
-                      onClick={() =>
-                        runHubAction(`launch-${zone.id}`, {
+                      onClick={async () => {
+                        const res = await runHubAction(`launch-${zone.id}`, {
                           action: 'launch_zone',
                           zoneId: zone.id,
-                        })
-                      }
+                        });
+                        if (res?.linkedBeat?.id) {
+                          setActiveBeatDetailId(res.linkedBeat.id);
+                        }
+                      }}
                     >
                       {isInProgress ? 'Resume Area' : 'Launch Area'}
                     </button>
@@ -245,7 +252,7 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
         })}
       </div>
 
-      {isDm && (
+      {isDm ? (
         <div className="eh-gate-bar">
           <div>
             <strong>Chapter Progression Gate:</strong>{' '}
@@ -274,6 +281,19 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
                   ? hub.chapterGateLabel || 'Continue to Next Chapter'
                   : 'DM Override: Unlock Chapter'}
             </button>
+          </div>
+        </div>
+      ) : (
+        <div className="eh-gate-bar">
+          <div>
+            <strong>{allCleared ? '✨ Next Chapter Ready!' : '🔒 Chapter Progression Gate'}</strong>{' '}
+            <span className="muted" style={{ fontSize: 12 }}>
+              {hub.chapterUnlocked
+                ? 'Next Chapter unlocked by the Dungeon Master!'
+                : allCleared
+                  ? `All ${zones.length} areas cleared — awaiting Dungeon Master to advance.`
+                  : `Clear all ${zones.length} areas (${clearedCount}/${zones.length}) to unlock the Next Chapter.`}
+            </span>
           </div>
         </div>
       )}

@@ -20,6 +20,7 @@ import {
 import { craftSettlementBuildState } from '../services/settlementBuildCrafter';
 import {
   commitState,
+  findOrCreatePartyFloorSettlement,
   grantXpToCharacter,
   logPlayerHistory,
   pushSystemToast,
@@ -171,29 +172,13 @@ function resolveSettlementBuildBeat(
 }
 
 function syncCompletedProjectsToSettlement(ctx: ActionRequestContext, beat: StoryBeat, sb: SettlementBuildState): Settlement {
-  ctx.state.settlements = ctx.state.settlements || [];
-  let settlement: Settlement | undefined = sb.targetSettlementId
-    ? ctx.state.settlements.find((s) => s.id === sb.targetSettlementId)
-    : ctx.state.settlements.find((s) => s.name.toLowerCase() === sb.settlementName.toLowerCase());
-
-  if (!settlement) {
-    settlement = {
-      id: `sett-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
-      name: sb.settlementName || `Floor ${beat.floor || 1} Sanctuary`,
-      ownerPartyName: ctx.state.session?.title || 'Adventurers',
-      allowVisitors: true,
-      shrineUnlocked: false,
-      kind: 'camp',
-      floor: Math.max(1, Number(beat.floor) || 1),
-      biome: beat.arena?.biome || 'forest',
-      buildings: [],
-      residents: [],
-      playerPositions: {},
-      restedCharacterIdsByBeat: {},
-      createdAt: new Date().toISOString(),
-    };
-    ctx.state.settlements.push(settlement);
-  }
+  const floor = Math.max(1, Number(beat.floor) || 1);
+  const settlement = findOrCreatePartyFloorSettlement(ctx.state, floor, {
+    targetSettlementId: sb.targetSettlementId,
+    preferredName: sb.settlementName || `Floor ${floor} Sanctuary`,
+    biome: beat.arena?.biome || 'forest',
+    ownerPartyName: ctx.state.session?.title || 'Adventurers',
+  });
 
   settlement.buildings = settlement.buildings || [];
   const nowIso = new Date().toISOString();
@@ -252,30 +237,41 @@ export function syncLinkedSettlementBuildOnCombatEnd(
   if (!parentBeat || parentBeat.beatType !== 'settlement_build' || !parentBeat.settlementBuild) return;
 
   const sb = parentBeat.settlementBuild;
+  sb.clearedSkirmishBeatIds = sb.clearedSkirmishBeatIds || [];
+  if (outcome === 'resolved' && sb.clearedSkirmishBeatIds.includes(combatBeat.id)) {
+    return;
+  }
+
   sb.activeSkirmishBeatId = null;
   sb.pendingSkirmishAlert = null;
-
-  for (const b of ctx.state.storyBeats || []) {
-    b.presented = b.id === parentBeat.id;
-  }
   parentBeat.presented = true;
   if (parentBeat.status === 'upcoming') parentBeat.status = 'active';
 
   if (outcome === 'resolved') {
+    sb.clearedSkirmishBeatIds.push(combatBeat.id);
     sb.threatLevel = 0;
     sb.materials = Math.max(0, Number(sb.materials || 0)) + 2;
 
     const participantsInCombat = (combatBeat.arena?.tokens || []).filter((t) => t.type === 'player');
-    for (const tok of participantsInCombat) {
-      const ch = ctx.state.characters?.[tok.id];
+    const charIds =
+      participantsInCombat.length > 0
+        ? participantsInCombat.map((t) => t.id)
+        : Object.keys(ctx.state.characters || {}).filter((id) => Number(ctx.state.characters?.[id]?.hp ?? 0) > 0);
+    const skirmishXp = Math.max(5, Number(sb.xpPerAction || 15));
+    for (const cid of charIds) {
+      const ch = ctx.state.characters?.[cid];
       if (!ch) continue;
       const part = ensureParticipant(sb, ch.id, ch.name);
       part.skirmishCount += 1;
+      part.totalActions += 1;
+      grantXpToCharacter(ctx.state, ch, skirmishXp);
+      part.xpEarned += skirmishXp;
+      syncCharacterDerived(ctx, ch.id);
     }
 
     pushSystemToast(ctx, {
       title: 'CAMP SKIRMISH CLEARED!',
-      message: `Adventurers drove off "${combatBeat.title}" (+2 Building Materials scavenged, Threat reset to 0%).`,
+      message: `Adventurers drove off "${combatBeat.title}" (+2 Building Materials scavenged, +${skirmishXp} XP, Threat reset to 0%).`,
       category: 'loot',
     });
     recordChronicleEvent(ctx.state, {
@@ -283,7 +279,7 @@ export function syncLinkedSettlementBuildOnCombatEnd(
       beatId: parentBeat.id,
       beatTitle: parentBeat.title,
       category: 'story',
-      summary: `Skirmish "${combatBeat.title}" cleared; Adventurers returned to ${sb.settlementName} (+2 Materials).`,
+      summary: `Skirmish "${combatBeat.title}" cleared; Adventurers returned to ${sb.settlementName} (+2 Materials, +${skirmishXp} XP).`,
     });
   } else {
     sb.threatLevel = Math.max(0, Number(sb.threatLevel || 0) - 20);
@@ -300,13 +296,39 @@ export function settlementBuildAction(ctx: ActionRequestContext, payload: Record
   const isDm = ctx.role === 'dm';
 
   if (sub === 'return_to_settlement_build') {
-    if (!isDm) return { status: 403, error: 'DM only.' };
     const { beat, sb, error } = resolveSettlementBuildBeat(ctx.state, payload.beatId, ctx.role);
     if (error || !beat || !sb) return error!;
+    const skirmishBeat = sb.activeSkirmishBeatId
+      ? (ctx.state.storyBeats || []).find((b) => b.id === sb.activeSkirmishBeatId)
+      : (ctx.state.storyBeats || []).find(
+          (b) => b.returnToBeatId === beat.id && (b.status === 'active' || b.status === 'resolved' || b.status === 'failed'),
+        );
+    const skirmishConcluded = Boolean(
+      skirmishBeat && (skirmishBeat.status === 'resolved' || skirmishBeat.status === 'failed'),
+    );
+    if (!isDm && !skirmishConcluded) {
+      return { status: 403, error: 'Only the DM can end an active skirmish early.' };
+    }
+    if (skirmishBeat) {
+      const allMonstersDead = (skirmishBeat.arena?.tokens || [])
+        .filter((t) => t.type === 'monster')
+        .every((t) => {
+          const mon = (ctx.state.monsters || []).find((m) => m.id === t.id);
+          return (mon ? Number(mon.hp ?? 0) : Number(t.hp ?? 0)) <= 0;
+        });
+      if (skirmishBeat.status === 'resolved' || allMonstersDead) {
+        if (skirmishBeat.status !== 'resolved') skirmishBeat.status = 'resolved';
+        syncLinkedSettlementBuildOnCombatEnd(ctx, skirmishBeat, 'resolved');
+      }
+    }
     sb.activeSkirmishBeatId = null;
+    if (ctx.state.combat?.active) {
+      ctx.state.combat.active = false;
+    }
     for (const b of ctx.state.storyBeats || []) {
       b.presented = b.id === beat.id;
     }
+    beat.status = 'active';
     beat.presented = true;
     commitState(ctx);
     return { ok: true, beat, settlementBuild: sb };
@@ -682,6 +704,7 @@ export function settlementBuildAction(ctx: ActionRequestContext, payload: Record
     const encounters: BeatEncounterSpec[] = [];
     const combatBeatId = `beat-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`;
 
+    ctx.state.monsters = [];
     const startX = Math.max(1, Math.floor(combatArena.cols / 2) - 1);
     for (let i = 0; i < count; i++) {
       const scaled = preset ? scaleMonsterForFloor(preset, floor) : null;
@@ -740,10 +763,45 @@ export function settlementBuildAction(ctx: ActionRequestContext, payload: Record
 
     for (const b of ctx.state.storyBeats || []) {
       b.presented = false;
+      if (b.status === 'active') b.status = 'upcoming';
     }
     ctx.state.storyBeats.push(combatBeat);
     sb.activeSkirmishBeatId = combatBeat.id;
     sb.pendingSkirmishAlert = null;
+
+    ctx.state.map.tokens = [...(combatArena.tokens || [])];
+    ctx.state.combat = {
+      active: true,
+      round: 1,
+      turnIndex: 0,
+      activeBeatId: combatBeat.id,
+      combatants: [
+        ...Object.values(ctx.state.characters || {})
+          .filter((c) => Number(c.hp ?? 1) > 0)
+          .map((c) => ({
+            id: c.id,
+            name: c.name,
+            type: 'player' as const,
+            initiative: 12,
+            initMod: 2,
+            hp: Number(c.hp ?? 1),
+            maxHp: Number(c.maxHp ?? 10),
+            ac: Number(c.ac ?? 10),
+            hiddenFromPlayers: false,
+          })),
+        ...(ctx.state.monsters || []).map((m) => ({
+          id: m.id,
+          name: m.name,
+          type: 'monster' as const,
+          initiative: 10,
+          initMod: 1,
+          hp: Number(m.hp ?? m.maxHp ?? 10),
+          maxHp: Number(m.maxHp ?? 10),
+          ac: Number(m.ac ?? 10),
+          hiddenFromPlayers: false,
+        })),
+      ],
+    };
 
     pushSystemToast(ctx, {
       title: 'TACTICAL SKIRMISH LAUNCHED!',

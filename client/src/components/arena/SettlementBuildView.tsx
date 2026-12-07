@@ -39,7 +39,7 @@ const ROLE_CARDS: Array<{
 ];
 
 export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildViewProps) {
-  const { state, session, sendAction, pushLocalToast } = useVtt();
+  const { state, session, sendAction, pushLocalToast, setActiveBeatDetailId } = useVtt();
   const [busy, setBusy] = useState(false);
   const [dmCharId, setDmCharId] = useState<string>('');
   const [showLog, setShowLog] = useState(true);
@@ -164,7 +164,11 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
               type="button"
               className="btn btn-sm btn-danger"
               disabled={busy}
-              onClick={() => runSbAction('launch_skirmish', { count: 2 })}
+              onClick={async () => {
+                const res = await runSbAction('launch_skirmish', { count: 2 });
+                const combatBeat = (res as { combatBeat?: { id?: string } } | undefined)?.combatBeat;
+                if (combatBeat?.id) setActiveBeatDetailId(combatBeat.id);
+              }}
             >
               ⚔️ Launch Tactical Skirmish
             </button>
@@ -323,6 +327,10 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
           <div className="sb-role-grid">
             {ROLE_CARDS.map((card) => {
               const selected = myPendingAction?.role === card.role;
+              const subText =
+                card.role === 'build' && sb.materials === 0
+                  ? '0 Mats → scavenges +1 Mat'
+                  : card.sub;
               return (
                 <button
                   key={card.role}
@@ -338,7 +346,7 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
                 >
                   <span className="sb-role-icon">{card.icon}</span>
                   <strong>{card.label}</strong>
-                  <span>{card.sub}</span>
+                  <span>{subText}</span>
                 </button>
               );
             })}
@@ -379,7 +387,11 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
                 type="button"
                 className="btn btn-sm btn-outline"
                 disabled={busy}
-                onClick={() => runSbAction('launch_skirmish', { count: 2 })}
+                onClick={async () => {
+                  const res = await runSbAction('launch_skirmish', { count: 2 });
+                  const combatBeat = (res as { combatBeat?: { id?: string } } | undefined)?.combatBeat;
+                  if (combatBeat?.id) setActiveBeatDetailId(combatBeat.id);
+                }}
               >
                 ⚔️ Launch Skirmish
               </button>
@@ -486,7 +498,7 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
                 {participantList.map((p) => (
                   <div key={p.characterId} className="sb-xp-row">
                     <span>
-                      <strong>{p.characterName}</strong> ({p.gatherCount}G / {p.buildCount}B / {p.defendCount}D)
+                      <strong>{p.characterName}</strong> ({p.gatherCount}G / {p.buildCount}B / {p.defendCount}D{p.skirmishCount > 0 ? ` / ${p.skirmishCount}S` : ''})
                     </span>
                     <span className="tag tag-gold">{p.xpEarned} XP</span>
                   </div>

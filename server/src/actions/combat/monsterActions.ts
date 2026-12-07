@@ -67,7 +67,7 @@ export function spawnMonsterAction(ctx: ActionRequestContext, payload: Record<st
     : requestedFloor > maxFloorNum
       ? maxFloorNum
       : minFloorNum;
-  const maxHp = Math.max(1, Number(payload.maxHp || 30));
+  const maxHp = Math.max(1, Number(payload.maxHp ?? payload.hp ?? 30));
   const ac = Number(payload.ac || 14);
   const dr = Number(payload.dr || 0);
   const hidden = Boolean(payload.hiddenFromPlayers);

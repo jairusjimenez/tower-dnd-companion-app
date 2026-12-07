@@ -733,7 +733,8 @@ function drawPlotBuilding(
   ctx.arc(dx, dy, cellPx * 0.62, 0, Math.PI * 2);
   ctx.fill();
 
-  const labelY = plot.y <= 2 ? Math.max(14, py - 8) : py + ph + 12;
+  // Place wall plaque above the gatehouse so it never overlaps visitors spawning at SETTLEMENT_VISITOR_GATE (8, 10)
+  const labelY = plot.y <= 2 || plot.type === 'wall' ? Math.max(14, py - 11) : py + ph + 12;
   drawPlaque(ctx, `${bp.name} • Lv ${bld.level}`, px + pw / 2, labelY, cellPx, plot.accentColor);
   ctx.restore();
 }

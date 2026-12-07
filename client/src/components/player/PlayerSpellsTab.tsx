@@ -9,6 +9,7 @@ import {
   getNextSpellSlotLevel,
   getSpellCategory,
   getSpellCraftLimits,
+  isJobGrantedSpell,
   normalizeSpellElement,
   scaleSpellForLevel,
   validateStarterSpellSlot,
@@ -46,11 +47,14 @@ export function PlayerSpellsTab({ ch }: { ch: Character }) {
   const isSessionLocked = state.session?.status !== 'active';
   const pendingReaction = (state.pendingReactions || []).find((r) => r.targetCharacterId === ch.id);
   const maxSpells = getMaxSpellsForLevel(ch.level);
-  const spellCount = (ch.spells || []).length;
+  const allSpells = ch.spells || [];
+  const slotSpells = allSpells.filter((s) => !isJobGrantedSpell(s));
+  const spellCount = slotSpells.length;
+  const totalSpellCount = allSpells.length;
   const atSpellCap = spellCount >= maxSpells;
   const nextSpellLevel = getNextSpellSlotLevel(ch.level);
-  const damageCount = (ch.spells || []).filter((s) => getSpellCategory(s) === 'damage').length;
-  const utilityCount = (ch.spells || []).filter((s) => getSpellCategory(s) === 'utility').length;
+  const damageCount = slotSpells.filter((s) => getSpellCategory(s) === 'damage').length;
+  const utilityCount = slotSpells.filter((s) => getSpellCategory(s) === 'utility').length;
   const capSuffix = maxSpells >= 10 ? 'MAX 10' : `NEXT LV ${nextSpellLevel}`;
   const openSlotsCount = Math.max(0, maxSpells - spellCount);
 
@@ -132,11 +136,18 @@ export function PlayerSpellsTab({ ch }: { ch: Character }) {
             fillKind="mp"
           />
           <div className="rpg-slot-orbs">
-            {(ch.spells || []).map((s) => {
+            {allSpells.map((s) => {
               const t = getSpellElementTheme(s.element || s.damageType);
+              const isJob = isJobGrantedSpell(s);
               return (
-                <span key={s.id} className="rpg-slot-orb filled" style={{ borderColor: t.color }}>
-                  <span style={{ color: t.color }}>✦</span> {s.name}
+                <span
+                  key={s.id}
+                  className="rpg-slot-orb filled"
+                  style={{ borderColor: t.color }}
+                  title={isJob ? 'Bonus Job Spell (does not use an Arcane Grimoire slot)' : undefined}
+                >
+                  <span style={{ color: t.color }}>{isJob ? '⚔' : '✦'}</span> {s.name}
+                  {isJob ? ' (Job)' : ''}
                 </span>
               );
             })}
@@ -176,7 +187,7 @@ export function PlayerSpellsTab({ ch }: { ch: Character }) {
             className={`rpg-spell-tab-btn readonly-allow ${subTab === 'my' ? 'active' : ''}`}
             onClick={() => setSubTab('my')}
           >
-            My Spells ({spellCount})
+            My Spells ({totalSpellCount})
           </button>
           <button
             type="button"

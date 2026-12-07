@@ -97,8 +97,8 @@
 /* Navigation Bar */
 .subnav {
   display: flex;
-  gap: 6px;
-  padding: 10px 16px;
+  gap: 5px;
+  padding: 10px 12px;
   background: #0a101d;
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
@@ -107,18 +107,19 @@
 .subnav::-webkit-scrollbar { display: none; }
 
 .nav-btn {
-  min-height: 40px;
-  padding: 8px 13px;
+  min-height: 38px;
+  padding: 7px 10px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: rgba(17, 27, 46, 0.85);
   color: var(--muted);
+  font-size: 0.84rem;
   font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   transition: all 0.16s ease;
 }
 .nav-btn.active {

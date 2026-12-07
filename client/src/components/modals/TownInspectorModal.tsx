@@ -581,10 +581,58 @@ export function TownInspectorModal({
 
               {isActive && (
                 <div>
-                  {!resident ? (
+                  {activeWorkshop === 'inn' ? (
+                    <div className="stack" style={{ gap: '6px' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-gold"
+                        style={{ width: '100%' }}
+                        disabled={isLocked}
+                        onClick={() => onRestAtInn(curLevel)}
+                      >
+                        {resident
+                          ? `Rest & Feast (Full HP/MP + ${curLevel * 5} Temp HP)`
+                          : '🏕️ Camp Rest (Restore 50% missing HP/MP)'}
+                      </button>
+                      {!resident && (
+                        <div className="small muted">
+                          Recruit an <strong>Innkeeper</strong> NPC to upgrade to Full Rest + Temp HP.
+                        </div>
+                      )}
+                    </div>
+                  ) : activeWorkshop === 'shrine' ? (
+                    <div className="stack" style={{ gap: '6px' }}>
+                      {settlement.dedicatedDeityName && (
+                        <div className="small" style={{ color: '#fde68a' }}>
+                          ✨ Dedicated Deity: <strong>{settlement.dedicatedDeityName}</strong>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-gold"
+                        style={{ width: '100%' }}
+                        disabled={isLocked || stones < 1 || (!ch.patronDeityId && !settlement.dedicatedDeityId)}
+                        onClick={onPrayAtShrine}
+                      >
+                        {!ch.patronDeityId && settlement.dedicatedDeityName
+                          ? `✨ Pledge to ${settlement.dedicatedDeityName} & Offer 1 Mana Stone (+1 Favor)`
+                          : `Offer 1 Mana Stone (+${resident && curLevel >= 2 ? 2 : 1} Deity Favor)`}
+                      </button>
+                      {!resident && (
+                        <div className="small muted">
+                          Recruit an <strong>Oracle</strong> NPC + Shrine Lv 2 for +2 Favor per offering.
+                        </div>
+                      )}
+                    </div>
+                  ) : activeWorkshop === 'wall' ? (
+                    <div className="small muted">
+                      🛡️ Circular Wall Level {curLevel} active — shields the settlement perimeter and lowers ambush risk.
+                    </div>
+                  ) : !resident ? (
                     <div className="rpg-spell-body">
                       <div className="small muted">
-                        Recruit a <strong>{bp.roleLabel}</strong> NPC during a story or combat beat to operate this workshop.
+                        Recruit {/^[aeiou]/i.test(bp.roleLabel.trim()) ? 'an' : 'a'}{' '}
+                        <strong>{bp.roleLabel}</strong> NPC during a story or combat beat to operate this workshop.
                       </div>
                     </div>
                   ) : activeWorkshop === 'forge' || activeWorkshop === 'alchemy_lab' ? (
@@ -691,30 +739,6 @@ export function TownInspectorModal({
                       >
                         Enchant Equipped Item ({enchantPreviewGold}G+ &amp; 1+ Stone)
                       </button>
-                    </div>
-                  ) : activeWorkshop === 'inn' ? (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-gold"
-                      style={{ width: '100%' }}
-                      disabled={isLocked}
-                      onClick={() => onRestAtInn(curLevel)}
-                    >
-                      Rest &amp; Feast (Full HP/MP + {curLevel * 5} Temp HP)
-                    </button>
-                  ) : activeWorkshop === 'shrine' ? (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-gold"
-                      style={{ width: '100%' }}
-                      disabled={isLocked || stones < 1 || (!ch.patronDeityId && !settlement.dedicatedDeityId)}
-                      onClick={onPrayAtShrine}
-                    >
-                      Offer 1 Mana Stone (+{curLevel >= 2 ? 2 : 1} Deity Favor)
-                    </button>
-                  ) : activeWorkshop === 'wall' ? (
-                    <div className="small muted">
-                      🛡️ Circular Wall Level {curLevel} active — shields the settlement perimeter and lowers ambush risk.
                     </div>
                   ) : null}
                 </div>

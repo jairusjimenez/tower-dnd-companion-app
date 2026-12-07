@@ -6373,7 +6373,8 @@ CREATE A RELIGION SPOT - DEITY OF CHOICE`;
     const dmAfterR2 = await dm.get('/api/state');
     assert.ok(dmAfterR2.data.characters[heroChar.id].hp >= 1, 'Quick clash must clamp HP >= 1');
 
-    // 44.5 Launch Tactical Skirmish & resolve it -> returns to settlement_build beat with +2 Mats and cleared threat
+    // 44.5 Launch Tactical Skirmish & resolve it -> initializes combat, returns to settlement_build beat with +2 Mats, XP and cleared threat
+    const preSkirmishMats = Number(dmAfterR2.data.storyBeats.find((b: any) => b.id === sbBeatId).settlementBuild.materials || 0);
     const skirmishRes = await dm.action('settlement_build_action', {
       subAction: 'launch_skirmish',
       beatId: sbBeatId,
@@ -6383,16 +6384,33 @@ CREATE A RELIGION SPOT - DEITY OF CHOICE`;
     const skirmishBeatId = skirmishRes.data.combatBeat.id;
     assert.strictEqual(skirmishRes.data.combatBeat.returnToBeatId, sbBeatId);
 
+    const dmMidSkirmish = await dm.get('/api/state');
+    assert.strictEqual(dmMidSkirmish.data.combat.active, true, 'launch_skirmish must activate combat state');
+    assert.strictEqual(dmMidSkirmish.data.combat.activeBeatId, skirmishBeatId, 'launch_skirmish must bind combat.activeBeatId');
+    assert.ok(dmMidSkirmish.data.monsters.length > 0, 'launch_skirmish must spawn monsters into state.monsters');
+
     const resolveSkirmishRes = await dm.action('story_action', {
       subAction: 'update_beat',
       beatId: skirmishBeatId,
       status: 'resolved',
     });
     assert.strictEqual(resolveSkirmishRes.status, 200);
+
+    const returnSbRes = await heroPlayer.action('settlement_build_action', {
+      subAction: 'return_to_settlement_build',
+      beatId: sbBeatId,
+    });
+    assert.strictEqual(returnSbRes.status, 200, 'Player must be able to return to settlement_build after skirmish resolves');
+
     const dmAfterSkirmish = await dm.get('/api/state');
     const parentSbAfterSkirmish = dmAfterSkirmish.data.storyBeats.find((b: any) => b.id === sbBeatId);
     assert.strictEqual(parentSbAfterSkirmish.presented, true, 'Resolving skirmish must re-present settlement_build beat');
     assert.strictEqual(parentSbAfterSkirmish.settlementBuild.threatLevel, 0, 'Resolving skirmish must reset threat to 0');
+    assert.strictEqual(parentSbAfterSkirmish.settlementBuild.materials, preSkirmishMats + 2, 'Resolving skirmish must grant +2 Materials');
+    assert.ok(
+      parentSbAfterSkirmish.settlementBuild.participants[heroChar.id]?.skirmishCount >= 1,
+      'Resolving skirmish must record skirmishCount',
+    );
 
     // 44.6 Mark all 3 projects complete and run complete_build -> syncs real Settlement with Wall, Inn, Shrine + Deity
     for (const p of parentSbAfterSkirmish.settlementBuild.projects) {
@@ -6524,6 +6542,15 @@ CREATE A RELIGION SPOT - DEITY OF CHOICE`;
     assert.strictEqual(launchZ1Res.status, 200);
     const z1BeatId = launchZ1Res.data.linkedBeat.id;
     assert.strictEqual(launchZ1Res.data.linkedBeat.returnToBeatId, hubBeatId);
+    const afterLaunchZ1State = await dm.get('/api/state');
+    const z1MonsterTokens = (launchZ1Res.data.linkedBeat.arena?.tokens || []).filter((t: any) => t.type === 'monster');
+    assert.ok(z1MonsterTokens.length >= 1, 'Zone 1 combat beat must spawn monster tokens');
+    for (const tok of z1MonsterTokens) {
+      const liveMon = (afterLaunchZ1State.data.monsters || []).find((m: any) => m.id === tok.id);
+      assert.ok(liveMon, `Spawned token ${tok.name} must exist in state.monsters`);
+      assert.strictEqual(liveMon.maxHp, tok.maxHp, 'Spawned monster maxHp must match arena token maxHp');
+      assert.notStrictEqual(liveMon.maxHp, 30, 'Floor 1 Goblin must use scaled encounter HP instead of default 30');
+    }
 
     const resolveZ1Res = await dm.action('story_action', {
       subAction: 'update_beat',
@@ -6554,14 +6581,35 @@ CREATE A RELIGION SPOT - DEITY OF CHOICE`;
     assert.strictEqual(awakenWarriorRes.data.character.stats.STR, preAwakenStr + 1);
     assert.ok(awakenWarriorRes.data.character.skills.some((s: any) => s.id === 'job-warrior-cleave'));
 
-    // Clear Zone 3 (Explore the Ruins -> Healer Job)
-    const clearZ3Res = await dm.action('exploration_hub_action', {
-      action: 'dm_set_zone_status',
+    // Clear Zone 3 (Explore the Ruins -> Healer Job) via launch_zone + prompt answer + resolve + return_to_hub
+    const launchZ3Res = await dm.action('exploration_hub_action', {
+      action: 'launch_zone',
       beatId: hubBeatId,
       zoneId: zones[2].id,
-      status: 'cleared',
     });
-    assert.strictEqual(clearZ3Res.status, 200);
+    assert.strictEqual(launchZ3Res.status, 200);
+    const z3Beat = launchZ3Res.data.linkedBeat;
+    assert.strictEqual(z3Beat.prompts[0].target, 'all', 'Hub scene prompt must target all players');
+    const ansZ3Res = await heroPlayer.action('story_action', {
+      subAction: 'answer_beat_prompt',
+      beatId: z3Beat.id,
+      promptId: z3Beat.prompts[0].id,
+      answer: z3Beat.prompts[0].options[0],
+      characterId: heroChar.id,
+    });
+    assert.strictEqual(ansZ3Res.status, 200, 'Player must be able to answer Hub scene prompt without 403');
+    const resolveZ3Res = await dm.action('story_action', {
+      subAction: 'update_beat',
+      beatId: z3Beat.id,
+      status: 'resolved',
+    });
+    assert.strictEqual(resolveZ3Res.status, 200);
+    const returnHubRes = await heroPlayer.action('exploration_hub_action', {
+      action: 'return_to_hub',
+      beatId: hubBeatId,
+      childBeatId: z3Beat.id,
+    });
+    assert.strictEqual(returnHubRes.status, 200, 'Player must be able to return_to_hub after linked beat resolves');
 
     const awakenHealerRes = await heroPlayer.action('awaken_job', {
       jobId: 'healer',
@@ -6573,6 +6621,26 @@ CREATE A RELIGION SPOT - DEITY OF CHOICE`;
     assert.strictEqual(awakenHealerRes.data.character.stats.INT, preAwakenInt + 1, 'Switching to Healer must apply +1 INT');
     assert.ok(!awakenHealerRes.data.character.skills.some((s: any) => s.id === 'job-warrior-cleave'));
     assert.ok(awakenHealerRes.data.character.spells.some((sp: any) => sp.id === 'job-healer-mend'));
+
+    // Verify job-granted starter spell (job-healer-mend) does NOT consume Arcane Grimoire starter Utility slot
+    const craftUtilSpellRes = await heroPlayer.action('spell_action', {
+      subAction: 'learn_custom',
+      characterId: heroChar.id,
+      spell: {
+        name: 'Campfire Barrier',
+        element: 'Light',
+        mpCost: 5,
+        damageDice: '0',
+        damageType: 'Utility',
+        spellCategory: 'utility',
+        rangeSpaces: 4,
+      },
+    });
+    assert.strictEqual(
+      craftUtilSpellRes.status,
+      200,
+      `Job-granted starter spell must not consume Grimoire UTIL slot (got ${craftUtilSpellRes.status}: ${JSON.stringify(craftUtilSpellRes.data)})`,
+    );
 
     // 45.5 Clear Zone 2 (Save the Caravan -> Merchant) -> Merchant Shop Buy & Sell
     const clearZ2Res = await dm.action('exploration_hub_action', {
@@ -6588,11 +6656,29 @@ CREATE A RELIGION SPOT - DEITY OF CHOICE`;
       (s.residents || []).some((r: any) => r.role === 'merchant'),
     );
     assert.ok(merchantSett, 'Clearing Caravan zone must recruit a Merchant into a Settlement');
+    assert.strictEqual(
+      merchantSett.id,
+      syncedSett.id,
+      'Part 2 Merchant must sync into the exact same Floor 1 Settlement from Part 1',
+    );
 
     await dm.action('update_character', {
       characterId: heroChar.id,
       updates: { currency: { gold: 100, manaStones: 2 } },
     });
+    // Seed a legacy-category ('potion') Healing Potion to confirm buy_from_merchant stacks cleanly
+    const seedLegacyPotRes = await dm.action('inventory_action', {
+      subAction: 'add',
+      characterId: heroChar.id,
+      item: {
+        name: 'Healing Potion',
+        category: 'potion',
+        qty: 1,
+        healHp: 12,
+        notes: 'Starter potion',
+      },
+    });
+    assert.strictEqual(seedLegacyPotRes.status, 200);
 
     const buyRes = await heroPlayer.action('settlement_action', {
       subAction: 'buy_from_merchant',
@@ -6602,8 +6688,10 @@ CREATE A RELIGION SPOT - DEITY OF CHOICE`;
     });
     assert.strictEqual(buyRes.status, 200, `buy_from_merchant must succeed: ${JSON.stringify(buyRes.data)}`);
     assert.strictEqual(buyRes.data.character.currency.gold, 85);
-    const boughtPotion = buyRes.data.character.inventory.find((it: any) => it.name === 'Healing Potion');
-    assert.ok(boughtPotion, 'Bought Healing Potion must appear in inventory');
+    const healingPotionRows = buyRes.data.character.inventory.filter((it: any) => it.name === 'Healing Potion');
+    assert.strictEqual(healingPotionRows.length, 1, 'Healing Potion must stack with existing potion instead of duplicating');
+    assert.strictEqual(healingPotionRows[0].qty, 2, 'Stacked Healing Potion qty must increment to 2');
+    const boughtPotion = healingPotionRows[0];
 
     const sellRes = await heroPlayer.action('settlement_action', {
       subAction: 'sell_to_merchant',
