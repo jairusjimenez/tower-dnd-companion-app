@@ -8,9 +8,12 @@ import {
   SETTLEMENT_MAP_ROWS,
   SETTLEMENT_PLOTS,
   SETTLEMENT_VISITOR_GATE,
+  applyConstructionModifiers,
   checkRecipeCityEligibility,
   clampCombatMaxRounds,
   computeEffectiveGoldCost,
+  computeSettlementConstructionModifiers,
+  computeSettlementTier,
   computeSettlementWalkPath,
   computeStandingTier,
   generateArenaTerrainFromPrompt,
@@ -343,6 +346,65 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
     return { ok: true, settlement };
   }
 
+  if (sub === 'dm_promote_founding_city') {
+    if (!isDm) return { status: 403, error: 'Only the Dungeon Master can promote a Founding City.' };
+    const partyFounders = Object.values(ctx.state.characters || {})
+      .map((c) => String(c.name || '').trim())
+      .filter(Boolean);
+    const changes: string[] = [];
+
+    if (payload.promoteToFoundingCity === true) {
+      settlement.settlementTier = 'founding_city';
+      if ((!settlement.founderNames || settlement.founderNames.length === 0) && partyFounders.length > 0) {
+        settlement.founderNames = [...partyFounders];
+      }
+      changes.push('promoted to Founding City');
+    }
+    if (Array.isArray(payload.founderNames)) {
+      const cleanedFounders = payload.founderNames
+        .map((n) => String(n || '').trim().slice(0, 50))
+        .filter(Boolean);
+      if (cleanedFounders.length > 0) {
+        settlement.founderNames = cleanedFounders;
+      }
+    }
+    if (typeof payload.isSpawnCity === 'boolean') {
+      if (payload.isSpawnCity) {
+        for (const other of ctx.state.settlements || []) {
+          if (other.id !== settlement.id && other.isSpawnCity) {
+            other.isSpawnCity = false;
+          }
+        }
+        settlement.isSpawnCity = true;
+        settlement.allowVisitors = true;
+        if ((!settlement.founderNames || settlement.founderNames.length === 0) && partyFounders.length > 0) {
+          settlement.founderNames = [...partyFounders];
+        }
+        changes.push('designated as Newbie Adventurer Spawn City');
+      } else {
+        settlement.isSpawnCity = false;
+        changes.push('removed as Newbie Adventurer Spawn City');
+      }
+    }
+
+    if (changes.length > 0) {
+      const summaryMsg = `${settlement.name} has been ${changes.join(' and ')}!`;
+      pushSystemToast(ctx, {
+        title: 'FOUNDING CITY UPDATED!',
+        message: summaryMsg,
+        category: 'loot',
+      });
+      recordChronicleEvent(ctx.state, {
+        floor: settlement.floor || 1,
+        category: 'town',
+        actor: 'Dungeon Master',
+        summary: summaryMsg,
+      });
+    }
+    commitState(ctx);
+    return { ok: true, settlement };
+  }
+
   if (sub === 'dm_advance_building') {
     if (!isDm) return { status: 403, error: 'Only the Dungeon Master can advance construction.' };
     const bType = String(payload.buildingType || '') as SettlementBuildingType;
@@ -356,6 +418,7 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
       b.level = b.targetLevel;
       b.status = 'active';
       b.completedAt = new Date().toISOString();
+      settlement.settlementTier = computeSettlementTier(settlement);
       const bpName = BUILDING_BLUEPRINTS[b.type]?.name || b.type;
       pushSystemToast(ctx, {
         title: 'CONSTRUCTION COMPLETE!',
@@ -1326,9 +1389,11 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
     }
     const blueprint = BUILDING_BLUEPRINTS[bType];
     let existing = (settlement.buildings || []).find((b) => b.type === bType);
+    const buildMods = computeSettlementConstructionModifiers(settlement);
 
     if (!existing) {
       const spec = blueprint.levels[0];
+      const adjusted = applyConstructionModifiers(spec, buildMods);
       existing = {
         id: `bld-${bType}-${Date.now().toString(36)}`,
         type: bType,
@@ -1336,11 +1401,11 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
         targetLevel: 1,
         status: 'funding',
         fundedGold: 0,
-        requiredGold: spec.requiredGold,
+        requiredGold: adjusted.requiredGold,
         fundedManaStones: 0,
         requiredManaStones: spec.requiredManaStones,
         beatsCompleted: 0,
-        beatsRequired: spec.beatsRequired,
+        beatsRequired: adjusted.beatsRequired,
         startedAt: new Date().toISOString(),
       };
       settlement.buildings.push(existing);
@@ -1349,14 +1414,15 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
         return { status: 400, error: `${blueprint.name} is already at maximum Level 3!` };
       }
       const nextSpec = blueprint.levels[existing.level];
+      const adjusted = applyConstructionModifiers(nextSpec, buildMods);
       existing.targetLevel = nextSpec.level;
       existing.status = 'funding';
       existing.fundedGold = 0;
-      existing.requiredGold = nextSpec.requiredGold;
+      existing.requiredGold = adjusted.requiredGold;
       existing.fundedManaStones = 0;
       existing.requiredManaStones = nextSpec.requiredManaStones;
       existing.beatsCompleted = 0;
-      existing.beatsRequired = nextSpec.beatsRequired;
+      existing.beatsRequired = adjusted.beatsRequired;
     } else if (existing.status !== 'funding') {
       return {
         status: 400,

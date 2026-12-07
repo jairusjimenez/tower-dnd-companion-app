@@ -3,11 +3,14 @@ import {
   BALANCE,
   DEFAULT_STAT_MILESTONES,
   BUILDING_BLUEPRINTS,
+  SETTLEMENT_TIER_META,
+  SETTLEMENT_VISITOR_GATE,
   UNIT_EFFECT_META,
   VALID_FLOOR_THEME_IDS,
   computeActiveEffectModifiers,
   computeCharacterMoveSpaces,
   computePassiveModifiers,
+  computeSettlementTier,
   getFloorThemeLabel,
   getPartyFloor,
   isTerrainImpassable,
@@ -719,6 +722,23 @@ export function createNewCharacterRecord(
   char.portraitUrl = generateSvgPortraitDataUri(prompt, char.portraitStyle, char);
   char.artHistory = [{ id: `art-${id}-init`, prompt, style: char.portraitStyle, url: char.portraitUrl, createdAt: new Date().toISOString() }];
 
+  const spawnCity = (state.settlements || []).find((s) => s.isSpawnCity);
+  if (spawnCity) {
+    const founders = (spawnCity.founderNames || []).filter(Boolean);
+    char.notes = `Arrived at ${spawnCity.name}${founders.length ? ` (founded by ${founders.join(', ')})` : ''}.`;
+    spawnCity.playerPositions = spawnCity.playerPositions || {};
+    spawnCity.playerPositions[id] = {
+      characterId: id,
+      name: cleanName,
+      x: SETTLEMENT_VISITOR_GATE.x,
+      y: SETTLEMENT_VISITOR_GATE.y,
+      path: [{ x: SETTLEMENT_VISITOR_GATE.x, y: SETTLEMENT_VISITOR_GATE.y }],
+      movedAt: new Date().toISOString(),
+      isVisitor: false,
+      insideBuilding: null,
+    };
+  }
+
   state.characters[id] = char;
   const startRow = getFloorCenterRow(state, 1);
   const initials = cleanName.split(/\s+/).map((w) => w[0]).join('').toUpperCase().slice(0, 2) || 'PL';
@@ -1133,6 +1153,14 @@ export function advanceSettlementConstructionOnBeatResolved(
         b.level = b.targetLevel;
         b.status = 'active';
         b.completedAt = new Date().toISOString();
+        const prevTier = settlement.settlementTier || 'camp';
+        const nextTier = computeSettlementTier(settlement);
+        settlement.settlementTier = nextTier;
+        if ((!settlement.founderNames || settlement.founderNames.length === 0) && Object.keys(ctx.state.characters || {}).length > 0) {
+          settlement.founderNames = Object.values(ctx.state.characters || {})
+            .map((c) => String(c.name || '').trim())
+            .filter(Boolean);
+        }
         const bpName = BUILDING_BLUEPRINTS[b.type]?.name || b.type;
         const msg = `${bpName} (Lv ${b.level}) is now complete in ${settlement.name}!`;
         completed.push(msg);
@@ -1146,6 +1174,21 @@ export function advanceSettlementConstructionOnBeatResolved(
           actor: settlement.name,
           summary: `${msg}${beatTitle ? ` (Finished after "${beatTitle}")` : ''}`,
         });
+        if (settlement.kind !== 'city' && prevTier !== nextTier) {
+          const tierMeta = SETTLEMENT_TIER_META[nextTier];
+          const tierMsg = `${settlement.name} has grown into a ${tierMeta.icon} ${tierMeta.label}!`;
+          pushSystemToast(ctx, {
+            title: 'SETTLEMENT TIER UPGRADED!',
+            message: tierMsg,
+            category: 'loot',
+          });
+          recordChronicleEvent(ctx.state, {
+            floor: settlement.floor || 1,
+            category: 'town',
+            actor: settlement.name,
+            summary: tierMsg,
+          });
+        }
       }
     }
   }
