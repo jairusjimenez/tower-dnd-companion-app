@@ -88,6 +88,12 @@ import { syncLinkedSettlementBuildOnCombatEnd } from './settlementBuildActions';
 import { craftSettlementBuildState } from '../services/settlementBuildCrafter';
 import { syncLinkedExplorationHubOnBeatEnd } from './explorationHubActions';
 import { craftExplorationHubState } from '../services/explorationHubCrafter';
+import {
+  autoLinkRegionCityForBeat,
+  grantBeatCompletionUnlocks,
+  parseBeatUnlocksFromNotes,
+  sanitizeBeatUnlockRewards,
+} from '../services/beatUnlocks';
 import type { ActionRequestContext, ActionResult } from './types';
 
 function applyStoryBeatStatusTransition(ctx: ActionRequestContext, beat: StoryBeat, nextStatus: string): void {
@@ -102,6 +108,7 @@ function applyStoryBeatStatusTransition(ctx: ActionRequestContext, beat: StoryBe
       syncLinkedExplorationOnCombatEnd(ctx, beat, 'resolved');
       syncLinkedSettlementBuildOnCombatEnd(ctx, beat, 'resolved');
       syncLinkedExplorationHubOnBeatEnd(ctx, beat, 'resolved');
+      grantBeatCompletionUnlocks(ctx, beat);
     }
     if (isCombatBeat(beat) && !beat.victorySummary) {
       const log = beat.defeatedLog || [];
@@ -698,6 +705,7 @@ function executePromptBranchSideEffects(
     beat.status = 'resolved';
     syncLinkedSettlementBuildOnCombatEnd(ctx, beat, 'resolved');
     syncLinkedExplorationHubOnBeatEnd(ctx, beat, 'resolved');
+    grantBeatCompletionUnlocks(ctx, beat);
     pushSystemToast(ctx, {
       title: 'STORY BEAT CONCLUDED',
       message: `"${beat.title}" has reached its conclusion!`,
@@ -1057,6 +1065,27 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       typeof payload.sessionId === 'string' && payload.sessionId.trim() ? payload.sessionId.trim() : null;
     const rawOutlineItemId =
       typeof payload.outlineItemId === 'string' && payload.outlineItemId.trim() ? payload.outlineItemId.trim() : null;
+    const linkedSession =
+      rawSessionId && Array.isArray(ctx.state.plannedSessions)
+        ? ctx.state.plannedSessions.find((s) => s.id === rawSessionId)
+        : undefined;
+    const rawNarration = String(payload.narration || '').slice(0, 800);
+    const rawDmSecret = String(payload.dmSecret || '').slice(0, 500);
+    const explicitLinkedSettlementId =
+      typeof payload.linkedSettlementId === 'string' && payload.linkedSettlementId.trim()
+        ? payload.linkedSettlementId.trim()
+        : null;
+    const explicitCompletionUnlocks = Array.isArray(payload.completionUnlocks)
+      ? sanitizeBeatUnlockRewards(payload.completionUnlocks)
+      : undefined;
+    const autoParsedUnlocks =
+      explicitCompletionUnlocks === undefined
+        ? parseBeatUnlocksFromNotes(
+            `${title}\n${rawNarration}\n${rawDmSecret}`,
+            linkedSession?.rawNotes,
+            { beatType },
+          )
+        : explicitCompletionUnlocks;
 
     const beat: StoryBeat = {
       id: `beat-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
@@ -1070,12 +1099,14 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       ...(typeof payload.hubZoneId === 'string' && payload.hubZoneId.trim()
         ? { hubZoneId: payload.hubZoneId.trim() }
         : {}),
+      ...(explicitLinkedSettlementId ? { linkedSettlementId: explicitLinkedSettlementId } : {}),
+      ...(autoParsedUnlocks.length > 0 ? { completionUnlocks: autoParsedUnlocks } : {}),
       ...(exploration ? { exploration } : {}),
       ...(settlementBuild ? { settlementBuild } : {}),
       ...(explorationHub ? { explorationHub } : {}),
       title: title.slice(0, 80),
-      narration: String(payload.narration || '').slice(0, 800),
-      dmSecret: String(payload.dmSecret || '').slice(0, 500),
+      narration: rawNarration,
+      dmSecret: rawDmSecret,
       presented: Boolean(payload.presentNow),
       status: payload.presentNow ? 'active' : 'upcoming',
       xpReward: Math.max(0, Number(payload.xpReward ?? 0)),
@@ -1086,6 +1117,9 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       treasures,
       prompts,
     };
+    if (!beat.linkedSettlementId && beatType === 'narration') {
+      autoLinkRegionCityForBeat(ctx, beat, `${title}\n${rawNarration}\n${rawDmSecret}`);
+    }
     ctx.state.storyBeats.push(beat);
     if (rawSessionId && rawOutlineItemId && Array.isArray(ctx.state.plannedSessions)) {
       const targetSess = ctx.state.plannedSessions.find((s) => s.id === rawSessionId);
@@ -2492,6 +2526,15 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
     if (payload.xpReward !== undefined) beat.xpReward = Math.max(0, Number(payload.xpReward || 0));
     if (payload.narration !== undefined) beat.narration = String(payload.narration || '').slice(0, 800);
     if (payload.dmSecret !== undefined) beat.dmSecret = String(payload.dmSecret || '').slice(0, 500);
+    if (payload.linkedSettlementId !== undefined) {
+      beat.linkedSettlementId =
+        typeof payload.linkedSettlementId === 'string' && payload.linkedSettlementId.trim()
+          ? payload.linkedSettlementId.trim()
+          : null;
+    }
+    if (payload.completionUnlocks !== undefined) {
+      beat.completionUnlocks = sanitizeBeatUnlockRewards(payload.completionUnlocks);
+    }
     if (payload.presented !== undefined) {
       beat.presented = Boolean(payload.presented);
       if (beat.presented && beat.status === 'upcoming') beat.status = 'active';

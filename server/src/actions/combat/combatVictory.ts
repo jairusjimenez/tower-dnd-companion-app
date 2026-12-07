@@ -28,6 +28,7 @@ import {
 import { syncLinkedExplorationOnCombatEnd } from '../explorationActions';
 import { syncLinkedExplorationHubOnBeatEnd } from '../explorationHubActions';
 import { syncLinkedSettlementBuildOnCombatEnd } from '../settlementBuildActions';
+import { grantBeatCompletionUnlocks } from '../../services/beatUnlocks';
 import { type ActionRequestContext } from '../types';
 
 export function checkAndTriggerBeatVictory(ctx: ActionRequestContext, beat: StoryBeat | null | undefined): boolean {
@@ -65,6 +66,7 @@ export function checkAndTriggerBeatVictory(ctx: ActionRequestContext, beat: Stor
   syncLinkedExplorationOnCombatEnd(ctx, beat, 'resolved');
   syncLinkedSettlementBuildOnCombatEnd(ctx, beat, 'resolved');
   syncLinkedExplorationHubOnBeatEnd(ctx, beat, 'resolved');
+  grantBeatCompletionUnlocks(ctx, beat);
   return true;
 }
 
