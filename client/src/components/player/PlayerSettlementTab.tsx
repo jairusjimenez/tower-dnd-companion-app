@@ -34,7 +34,13 @@ import { MerchantShopPanel } from '../common/MerchantShopPanel';
 
 const BUILDING_ORDER: SettlementBuildingType[] = ['wall', 'forge', 'alchemy_lab', 'arcane_study', 'inn', 'shrine'];
 
-export function PlayerSettlementTab({ ch }: { ch: Character }) {
+export function PlayerSettlementTab({
+  ch,
+  onOpenMainQuestJournal,
+}: {
+  ch: Character;
+  onOpenMainQuestJournal?: () => void;
+}) {
   const { state, sendAction, pushLocalToast, requestedSettlementId, setRequestedSettlementId } = useVtt();
   const settlements = state?.settlements || [];
   const [selectedId, setSelectedId] = useState<string>(settlements[0]?.id || 'settlement-primary');
@@ -984,6 +990,7 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
         activeRoyalty={activeRoyalty}
         activeVisitor={activeVisitor}
         partyCount={partyCount}
+        onOpenMainQuestJournal={onOpenMainQuestJournal}
         isLocked={isLocked}
         gold={gold}
         stones={stones}

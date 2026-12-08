@@ -1,4 +1,4 @@
-# The Tower — DnD Companion App (`v1.2`)
+# The Tower — DnD Companion App (`v1.3`)
 
 A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** virtual tabletop and companion app built with **Full-Stack TypeScript, React 18 (Vite), and Fastify**, synchronized live across Dungeon Masters and Adventurers via **Server-Sent Events (SSE)**.
 
@@ -183,6 +183,13 @@ A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** vi
 - **Sub-Chapter 3 & Boss Flow**: Full-chapter notes reliably parse Sub-Chapter 3 into separate Region Arrival and Boss Combat beats; presenting combat beats auto-spawns attached monsters (without resurrecting defeated bosses); *Spirits of Nature* boss encounters apply an idempotent in-combat `+2 Empower` & `10 Temp HP` blessing with a live HUD banner; and Exploration Hub `Continue to Next Chapter` hands off directly to the next planned beat.
 - **DM & Player UX Polish**: Per-item Session Generator draft maps (`Review Draft`), in-beat `✓ Resolve Beat` on narration scenes, non-blocking DM reaction override banner (`#dm-pending-reaction-banner`), water-avoiding AI Auto-Act, player-initiated Lv 1 expansion plots (`Alchemist Lab`, `Arcane Study`), free Shrine `Pray` blessing alongside Mana Stone offerings, double-tap group poll submission, accurate Spells tab empty slot labels, clear DM Hub vote-tie badges, and automatic Round 1 ambush alert expiry in Round 2.
 
+### 19. Campaign Main Quests, Settlement Cutscenes & Rebalanced Progression (`Version 1.3`)
+- **Campaign Main Quest Arc System (`questActions.ts`, `QuestJournalModal`, `DmQuestPanel`)**: Supports multi-floor Campaign Main Quests (`1F → 100F`) with antagonist faction tags (such as **The Corruption**), objective checklists, floor-stamped investigation clues, milestone XP/Gold/Favor payouts, a slim pinned Active Quest bar below the Player header card, and full DM CRUD controls.
+- **Rebalanced Beat Progression**: Flat XP/Gold/Favor payouts from Beat/Prompt Conclusions are removed (`xpReward: 0` defaults) while preserving monster-kill XP & loot, chest drops, Exploration Zone/Road payouts, City Quests, and Settlement Build skirmish/worker XP.
+- **Settlement Creation Main Quest #1 & 2-Stage City Naming Poll**: Presenting a `settlement_build` beat auto-creates Main Quest #1 (*Establish Your First Settlement*) and empowers Adventurers with a 2-stage **Nominate -> Vote** poll that renames the Floor 1 settlement and awards Main Quest #1 on completion.
+- **Deferred Radiakins Royal Turn-In**: Defeating **Pig King Boardarius** queues rewards (*Mage* Job awakening + *Beaver Builder Pact*) on **King Whiskers** in **Radiakins** (`pendingTurnIns`) with pulsing gold star map beacons and 1-tap `transport_party` helpers in Beat Finished & Inspector modals.
+- **Settlement Cutscene Engine & Bloodied Mercenary (`shared/settlementCutscenes.ts`)**: DMs can present gate-to-campfire cutscenes with asymmetric limping motion (`evaluateLimpStepMotion`), progressive crimson blood-drip trails, wounded auras, Session Generator hook extraction (`AFTER SETTLEMENT CREATION` / `THE DARK JOURNEY` / `BLOODIED MERCENARY`), and interactive dialogue with party consensus voting to unlock Main Quest #2 (*The Dark Journey*).
+
 ---
 
 ## Tech Stack & Project Structure
@@ -203,13 +210,14 @@ dnd-vtt/
 │   ├── balance.ts              # Tower-Hard Ascent tuning, effect modifiers & round limits
 │   ├── tokenIcons.ts           # Monster & NPC vector icon registry & archetype matching
 │   ├── settlements.ts          # Building blueprints, 2D clearing/city plots & crafting recipes
+│   ├── settlementCutscenes.ts  # Cutscene presets, blood-drip/trail metadata & notes quest extractor
 │   ├── jobs.ts                 # Campaign Job registry, starter skills/spells & default merchant stock
 │   └── index.ts
 ├── server/src/                 # Fastify backend
 │   ├── index.ts / app.ts / config.ts
 │   ├── auth/                   # scrypt passwords & HMAC-SHA256 HttpOnly cookie sessions
 │   ├── routes/                 # /health, /api/auth/*, /api/state, /api/events, /api/action
-│   ├── actions/                # Zod-validated handlers (session, combat, character, item, map, story)
+│   ├── actions/                # Zod-validated handlers (session, combat, character, item, map, story, quest)
 │   ├── services/               # dice, art, deities, aiDm, narrator, beatUnlocks, crafters (beat/city/monster/npc/spell/treasure), terrainEffects
 │   ├── realtime/               # Role- & character-filtered SSE broadcaster
 │   └── store/                  # initialState, filterState/per-player masking, JsonStateRepository
@@ -226,7 +234,7 @@ dnd-vtt/
 │       ├── components/         # auth/, onboarding/, player/, dm/, arena/ (PlayerCombatHud, DmCombatHud), modals/, common/
 │       └── styles/             # base.css, login.css, layout.css, game.css, modules/ (dm-mobile.css, combat-modals.css, ...)
 ├── tests/
-│   └── integration.test.ts     # 49 unit, persistence, RBAC, Biome Cities, Forges, Chests, Settlement Build, Exploration Hub, Region Arc & Playtest Regression suites
+│   └── integration.test.ts     # 50 unit, persistence, RBAC, Biome Cities, Forges, Chests, Settlement Build, Exploration Hub, Region Arc, Main Quests, Cutscenes & Playtest Regression suites
 ├── package.json / tsconfig.base.json / tsconfig.server.json
 ├── Dockerfile                  # Multi-stage Node 20 Alpine production build
 ├── render.yaml                 # Render Web Service blueprint
@@ -279,7 +287,7 @@ npm run dev:client
 npm run typecheck
 npm test
 ```
-(`npm test` runs `tsx tests/integration.test.ts` across all 49 suites: shared rules/determinism, `JsonStateRepository` atomic persistence & backup recovery, HttpOnly cookie RBAC & security headers, per-player Observe masking, tactical terrain & elemental combos, Biome Cities & politics, DM Forges, 6 Special Dungeon Chests, Tower Laws & Constellations, Session Chronicle MVP Studio, Combat Integrity, Session Generator, Settlement Build Beat, Exploration Hub / Job Awakening / Camp Merchant, Region Arc / Beat Completion Unlocks / Builder Pacts / Founding Spawn City, and Chapter 1 Playtest P0/P1/P2 regressions.)
+(`npm test` runs `tsx tests/integration.test.ts` across all 50 suites: shared rules/determinism, `JsonStateRepository` atomic persistence & backup recovery, HttpOnly cookie RBAC & security headers, per-player Observe masking, tactical terrain & elemental combos, Biome Cities & politics, DM Forges, 6 Special Dungeon Chests, Tower Laws & Constellations, Session Chronicle MVP Studio, Combat Integrity, Session Generator, Settlement Build Beat, Exploration Hub / Job Awakening / Camp Merchant, Region Arc / Beat Completion Unlocks / Builder Pacts / Founding Spawn City, Chapter 1 Playtest P0/P1/P2 regressions, and Main Quests / Naming Poll / Royal Turn-Ins / Settlement Cutscenes.)
 
 ---
 

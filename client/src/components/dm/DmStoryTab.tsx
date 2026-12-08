@@ -43,6 +43,7 @@ import { useVtt } from '../../context/VttContext';
 import { StoryFlowchartView } from '../common/StoryFlowchartView';
 import { TokenIconSvg } from '../common/TokenIconSvg';
 import { ExplorationMapSvg } from '../exploration/ExplorationMapSvg';
+import { DmQuestPanel } from './DmQuestPanel';
 
 type BeatPresetId =
   | 'ambush'
@@ -1406,6 +1407,7 @@ export function DmStoryTab({
 
   return (
     <div className="dm-story-shell">
+      <DmQuestPanel />
       <div className="rpg-spell-tabs" role="tablist" aria-label="DM Beats Views">
         <button
           type="button"

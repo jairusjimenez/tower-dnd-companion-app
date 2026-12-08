@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { TOWER_LAW_META } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 import { PlayerInventoryTab } from './PlayerInventoryTab';
@@ -7,6 +7,7 @@ import { PlayerSpellsTab } from './PlayerSpellsTab';
 import { PlayerStatsTab } from './PlayerStatsTab';
 import { PlayerTowerTab } from './PlayerTowerTab';
 import { JobPickerModal } from '../modals/JobPickerModal';
+import { QuestJournalModal } from '../modals/QuestJournalModal';
 
 type PlayerTab = 'stats' | 'inventory' | 'magic' | 'settlement' | 'map';
 
@@ -31,6 +32,7 @@ export function PlayerView() {
   const [activeTab, setActiveTab] = useState<PlayerTab>('stats');
   const [visitedTabs, setVisitedTabs] = useState<Set<PlayerTab>>(() => new Set(['stats']));
   const [jobModalOpen, setJobModalOpen] = useState(false);
+  const [questModalOpen, setQuestModalOpen] = useState(false);
 
   useEffect(() => {
     if (requestedNavTab === 'settlement') {
@@ -86,6 +88,21 @@ export function PlayerView() {
   };
 
   const isDead = Number(ch.hp ?? 0) <= 0;
+  const mainQuests = state.mainQuests || [];
+  const pinnedQuest = useMemo(
+    () =>
+      mainQuests.find((q) => q.id === state.activeMainQuestId) ||
+      mainQuests.find((q) => q.status === 'active') ||
+      mainQuests[0] ||
+      null,
+    [mainQuests, state.activeMainQuestId],
+  );
+  const nextObjective =
+    pinnedQuest?.objectives.find((o) => !o.completed)?.text ||
+    (pinnedQuest?.status === 'completed' ? 'Completed — check Quest Journal' : pinnedQuest?.objectives[0]?.text || 'Open Quest Journal');
+  const questDoneCount = pinnedQuest ? pinnedQuest.objectives.filter((o) => o.completed).length : 0;
+  const questTotalCount = pinnedQuest ? pinnedQuest.objectives.length : 0;
+  const isCorruptionQuest = Boolean(pinnedQuest?.factionTag && /corruption/i.test(pinnedQuest.factionTag));
 
   return (
     <section id="player-view" className={`view active app-shell player-shell pview-shell${isDead ? ' is-dead-view' : ''}`}>
@@ -154,6 +171,61 @@ export function PlayerView() {
             </button>
           )}
         </div>
+
+        {pinnedQuest && (
+          <button
+            type="button"
+            id="p-active-quest-bar"
+            className="readonly-allow"
+            onClick={() => setQuestModalOpen(true)}
+            style={{
+              width: '100%',
+              marginTop: '6px',
+              padding: '8px 12px',
+              borderRadius: '10px',
+              border: `1px solid ${isCorruptionQuest ? 'rgba(239,68,68,0.55)' : 'rgba(251,191,36,0.45)'}`,
+              background: isCorruptionQuest
+                ? 'linear-gradient(90deg, rgba(127,29,29,0.55), rgba(15,23,42,0.92))'
+                : 'linear-gradient(90deg, rgba(120,53,15,0.4), rgba(15,23,42,0.92))',
+              color: '#f8fafc',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '8px',
+              textAlign: 'left',
+              cursor: 'pointer',
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: '1 1 200px', flexWrap: 'wrap' }}>
+              <span className="tag tag-gold" style={{ flexShrink: 0 }}>
+                📜 MAIN QUEST
+              </span>
+              <strong style={{ fontSize: '0.84rem', color: '#fef3c7' }}>{pinnedQuest.title}</strong>
+              {pinnedQuest.factionTag && (
+                <span className={`tag ${isCorruptionQuest ? 'tag-crimson' : 'tag-cyan'}`}>
+                  🜂 {pinnedQuest.factionTag}
+                </span>
+              )}
+              <span className="small" style={{ color: '#cbd5e1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                — {nextObjective}
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+              {pinnedQuest.xpReward > 0 && (
+                <span className="tag tag-gold">+{pinnedQuest.xpReward} XP</span>
+              )}
+              {questTotalCount > 0 && (
+                <span className="tag tag-outline">
+                  {questDoneCount}/{questTotalCount}
+                </span>
+              )}
+              <span className="small" style={{ color: '#fde68a', fontWeight: 700 }}>
+                Journal ({mainQuests.length}) ▸
+              </span>
+            </div>
+          </button>
+        )}
       </header>
 
       {((state.mechanics?.activeLaws || []).length > 0 || state.mechanics?.activeDivineEdict) && (
@@ -281,7 +353,7 @@ export function PlayerView() {
         )}
         {visitedTabs.has('settlement') && (
           <div style={{ display: activeTab === 'settlement' ? undefined : 'none' }}>
-            <PlayerSettlementTab ch={ch} />
+            <PlayerSettlementTab ch={ch} onOpenMainQuestJournal={() => setQuestModalOpen(true)} />
           </div>
         )}
         {visitedTabs.has('map') && (
@@ -356,6 +428,7 @@ export function PlayerView() {
         </button>
       </nav>
       <JobPickerModal open={jobModalOpen} onClose={() => setJobModalOpen(false)} />
+      <QuestJournalModal open={questModalOpen} onClose={() => setQuestModalOpen(false)} />
     </section>
   );
 }
