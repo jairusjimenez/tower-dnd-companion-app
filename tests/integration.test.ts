@@ -29,6 +29,7 @@ import {
   levelUpGrowth,
   pickPassiveTier,
   PASSIVE_SKILL_POOL,
+  buildCutsceneOfferFromNotes,
   scaleMonsterForFloor,
   statPointsForLevelUp,
   summarizePassiveBonuses,
@@ -8216,6 +8217,121 @@ MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
         'Navigation signal older than 120s must be ignored as stale',
       );
       assert.strictEqual(isFreshPartyNavigation(null, baseNow), false);
+
+      // --- Part D: Session Notes Parser (Review Focus #5) & Settlement Cutscene Engine ---
+      const closingNotes = `AFTER SETTLEMENT CREATION
+  MAIN STORY CONTINUES - “THE DARK JOURNEY”
+    WILL MEET A BLOODIED MERCENARY
+      AGREE TO HELP A HAUNTED TOWN
+        FIRST MAIN QUEST
+        IDENTIFY WHERE THE CORRUPTION IS COMING FROM`;
+
+      const closingFallback = parseOutlineFallback(closingNotes, 1);
+      assert.strictEqual(closingFallback.outline.length, 1);
+      assert.strictEqual(
+        closingFallback.outline[0].beatType,
+        'narration',
+        'AFTER SETTLEMENT CREATION / Bloodied Mercenary notes must NOT misclassify as settlement_build or exploration',
+      );
+      assert.strictEqual(closingFallback.outline[0].cutscenePresetId, 'bloodied_mercenary');
+
+      const closingSessRes = await dm.action('session_plan_action', {
+        subAction: 'skim_session_outline',
+        floor: 1,
+        rawNotes: closingNotes,
+        skipAi: true,
+      });
+      assert.strictEqual(closingSessRes.status, 200);
+      assert.strictEqual(closingSessRes.data.session.outline[0].beatType, 'narration');
+      assert.strictEqual(closingSessRes.data.session.outline[0].cutscenePresetId, 'bloodied_mercenary');
+
+      const extractedOffer = buildCutsceneOfferFromNotes(closingNotes);
+      assert.strictEqual(extractedOffer.title, 'The Dark Journey');
+      assert.strictEqual(extractedOffer.factionTag, 'The Corruption');
+      assert.ok(
+        extractedOffer.objectives.some((o) => /identify where the corruption is coming from/i.test(o)),
+        'Extracted questOffer must preserve Identify where the Corruption is coming from objective',
+      );
+
+      // Non-DM cannot stage or present cutscenes
+      assert.strictEqual(
+        (await pLyra.action('settlement_action', { subAction: 'present_cutscene', settlementId: 'settlement-primary', presetId: 'bloodied_mercenary' })).status,
+        403,
+      );
+
+      const presentCsRes = await dm.action('settlement_action', {
+        subAction: 'present_cutscene',
+        settlementId: 'settlement-primary',
+        presetId: 'bloodied_mercenary',
+        questOffer: extractedOffer,
+      });
+      assert.strictEqual(presentCsRes.status, 200, `Expected 200 on present_cutscene, got ${presentCsRes.status}: ${presentCsRes.text}`);
+
+      const csSett = presentCsRes.data.settlement;
+      assert.strictEqual(csSett.activeCutscene?.status, 'playing');
+      assert.strictEqual((csSett.eventVisitors || []).length, 1);
+      const merc = csSett.eventVisitors[0];
+      assert.strictEqual(merc.name, 'Bloodied Mercenary');
+      assert.strictEqual(merc.trailFx, 'blood_drips');
+      assert.strictEqual(merc.woundedAura, true);
+      assert.strictEqual(merc.trailTiles.length, 4);
+      assert.strictEqual(merc.x, 8);
+      assert.strictEqual(merc.y, 7);
+      assert.strictEqual(presentCsRes.data.partyNavigation?.settlementId, 'settlement-primary');
+      assert.strictEqual(presentCsRes.data.partyNavigation?.targetTab, 'settlement');
+
+      // Party votes to Agree to Help (4 active Adventurers: Lyra, Pip, Kael, Bram)
+      const v1 = await pLyra.action('settlement_action', { subAction: 'vote_visitor_quest', settlementId: 'settlement-primary', visitorId: merc.id, vote: 'accept', characterId: lyraId });
+      assert.strictEqual(v1.status, 200);
+      assert.strictEqual(v1.data.visitor.questAccepted, false, 'Waiting on remaining Adventurer votes');
+      await pPip.action('settlement_action', { subAction: 'vote_visitor_quest', settlementId: 'settlement-primary', visitorId: merc.id, vote: 'accept', characterId: pipId });
+      await pKael.action('settlement_action', { subAction: 'vote_visitor_quest', settlementId: 'settlement-primary', visitorId: merc.id, vote: 'accept', characterId: kaelId });
+      const v4 = await pBram.action('settlement_action', { subAction: 'vote_visitor_quest', settlementId: 'settlement-primary', visitorId: merc.id, vote: 'accept', characterId: bramId });
+      assert.strictEqual(v4.status, 200);
+      assert.strictEqual(v4.data.visitor.questAccepted, true, 'All Adventurers agreeing must accept visitor Main Quest offer');
+      assert.ok(v4.data.mainQuest, 'Must create and return Main Quest #2');
+
+      const sAfterMercAccept = (await dm.get('/api/state')).data;
+      const darkJourneyQuests = (sAfterMercAccept.mainQuests || []).filter((q: any) => q.linkedVisitorId === merc.id);
+      assert.strictEqual(darkJourneyQuests.length, 1);
+      const mq2 = darkJourneyQuests[0];
+      assert.strictEqual(mq2.title, 'The Dark Journey');
+      assert.strictEqual(mq2.factionTag, 'The Corruption');
+      assert.strictEqual(mq2.xpReward, 250);
+      assert.strictEqual(mq2.goldReward, 100);
+      assert.strictEqual(mq2.favorReward, 1);
+      assert.strictEqual(mq2.objectives[0].completed, true, 'Speaking with mercenary objective auto-completed');
+      assert.ok(mq2.objectives.some((o: any) => /identify where the corruption is coming from/i.test(o.text)));
+      assert.strictEqual(sAfterMercAccept.activeMainQuestId, mq2.id, 'Main Quest #2 must be pinned active');
+
+      // Duplicate vote / forceAccept must NOT create duplicate Main Quest #2
+      const repeatVoteRes = await dm.action('settlement_action', {
+        subAction: 'vote_visitor_quest',
+        settlementId: 'settlement-primary',
+        visitorId: merc.id,
+        forceAccept: true,
+      });
+      assert.strictEqual(repeatVoteRes.status, 200);
+      const sAfterRepeatVote = (await dm.get('/api/state')).data;
+      assert.strictEqual(
+        (sAfterRepeatVote.mainQuests || []).filter((q: any) => q.linkedVisitorId === merc.id).length,
+        1,
+        'Repeat vote_visitor_quest must not duplicate Main Quest #2',
+      );
+
+      // dismiss_visitor RBAC & cleanup
+      assert.strictEqual(
+        (await pLyra.action('settlement_action', { subAction: 'dismiss_visitor', settlementId: 'settlement-primary', visitorId: merc.id })).status,
+        403,
+      );
+      const dismissRes = await dm.action('settlement_action', {
+        subAction: 'dismiss_visitor',
+        settlementId: 'settlement-primary',
+        visitorId: merc.id,
+      });
+      assert.strictEqual(dismissRes.status, 200);
+      assert.strictEqual((dismissRes.data.settlement.eventVisitors || []).length, 0);
+      assert.strictEqual(dismissRes.data.settlement.activeCutscene, null);
 
       console.log('ALL 50 PRODUCTION TEST SUITES PASSED!');
     } finally {

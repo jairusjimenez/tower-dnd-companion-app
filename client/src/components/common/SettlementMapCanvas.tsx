@@ -9,12 +9,15 @@ import {
   type CityRoyalty,
   type Settlement,
   type SettlementBuildingType,
+  type SettlementEventVisitor,
   type SettlementResident,
 } from '@shared/index';
 import { drawSettlementMapCanvas } from '../../canvas/drawSettlementMap';
 import {
+  evaluateLimpStepMotion,
   evaluateStepMotion,
   prefersReducedMotion,
+  type BloodDropParticle,
   type TapRipple,
   type TokenMotionPose,
   type WalkDustPuff,
@@ -31,6 +34,7 @@ interface SettlementMapCanvasProps {
   onSelectBuilding?: (buildingType: SettlementBuildingType) => void;
   onSelectResident?: (resident: SettlementResident) => void;
   onSelectRoyalty?: (royalty: CityRoyalty) => void;
+  onSelectVisitor?: (visitor: SettlementEventVisitor) => void;
 }
 
 const STEP_MS = 135;
@@ -46,15 +50,27 @@ export function SettlementMapCanvas({
   onSelectBuilding,
   onSelectResident,
   onSelectRoyalty,
+  onSelectVisitor,
 }: SettlementMapCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hoveredBuilding, setHoveredBuilding] = useState<SettlementBuildingType | null>(null);
   const [hoveredTile, setHoveredTile] = useState<{ x: number; y: number } | null>(null);
+  const [hoveredVisitor, setHoveredVisitor] = useState(false);
+  const [cutsceneBannerVisible, setCutsceneBannerVisible] = useState(false);
   const [cellPx, setCellPx] = useState<number>(42);
   const [fxPulse, setFxPulse] = useState(0);
   const animStateRef = useRef<
     Record<string, { path: Array<{ x: number; y: number }>; startedAt: number; movedAt: string; lastStepIdx: number }>
   >({});
+  const visitorAnimRef = useRef<{
+    cutsceneId: string;
+    path: Array<{ x: number; y: number }>;
+    stepMs: number;
+    startedAtMs: number;
+    lastDropAt: number;
+    completed: boolean;
+  } | null>(null);
+  const bloodDropsRef = useRef<BloodDropParticle[]>([]);
   const dustsRef = useRef<WalkDustPuff[]>([]);
   const ripplesRef = useRef<TapRipple[]>([]);
   const pendingOpenRef = useRef<{ type: SettlementBuildingType; untilMs: number } | null>(null);
@@ -93,13 +109,45 @@ export function SettlementMapCanvas({
       }
     }
 
+    let bannerTimeout: ReturnType<typeof setTimeout> | undefined;
+    const cs = settlement.activeCutscene;
+    if (cs && cs.status === 'playing') {
+      const totalSegs = Math.max(0, cs.path.length - 1);
+      const stepMs = cs.stepMs || 340;
+      const totalDurationMs = totalSegs * stepMs;
+      const prevCs = visitorAnimRef.current;
+      if (!prevCs || prevCs.cutsceneId !== cs.id) {
+        const wallAgeMs = cs.startedAt ? Date.now() - Date.parse(cs.startedAt) : 0;
+        const isStale = Number.isFinite(wallAgeMs) && wallAgeMs > totalDurationMs + 15000;
+        visitorAnimRef.current = {
+          cutsceneId: cs.id,
+          path: cs.path,
+          stepMs,
+          startedAtMs: now - (isStale ? totalDurationMs : Math.max(0, Math.min(wallAgeMs || 0, 200))),
+          lastDropAt: 0,
+          completed: isStale || prefersReducedMotion() || totalSegs === 0,
+        };
+        if (!isStale && totalDurationMs > 0) {
+          setCutsceneBannerVisible(true);
+          bannerTimeout = setTimeout(() => setCutsceneBannerVisible(false), totalDurationMs + 1400);
+        } else {
+          setCutsceneBannerVisible(false);
+        }
+      }
+    } else {
+      visitorAnimRef.current = null;
+      setCutsceneBannerVisible(false);
+    }
+
     let rafId = 0;
     const renderFrame = (ts: number) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const motionPoses: Record<string, TokenMotionPose> = {};
+      const visitorPoses: Record<string, TokenMotionPose> = {};
       const remainingPaths: Array<Array<{ x: number; y: number }>> = [];
       let stillMoving = false;
+      let cutsceneStepIndex: number | undefined;
 
       for (const [cid, anim] of Object.entries(animStateRef.current)) {
         const totalSegs = anim.path.length - 1;
@@ -136,8 +184,53 @@ export function SettlementMapCanvas({
         }
       }
 
+      const vAnim = visitorAnimRef.current;
+      const activeCs = settlement.activeCutscene;
+      if (vAnim && activeCs && activeCs.status === 'playing' && vAnim.cutsceneId === activeCs.id) {
+        const totalSegs = vAnim.path.length - 1;
+        const vis = (settlement.eventVisitors || []).find((v) => v.id === activeCs.visitorId);
+        if (!vAnim.completed && !prefersReducedMotion() && totalSegs > 0) {
+          const elapsed = Math.max(0, ts - vAnim.startedAtMs);
+          const totalMs = totalSegs * vAnim.stepMs;
+          if (elapsed < totalMs) {
+            stillMoving = true;
+            const exactIdx = elapsed / vAnim.stepMs;
+            const idx = Math.max(0, Math.min(totalSegs - 1, Math.floor(exactIdx)));
+            const frac = exactIdx - idx;
+            const a = vAnim.path[idx];
+            const b = vAnim.path[idx + 1];
+            if (a && b) {
+              const curX = a.x + (b.x - a.x) * frac;
+              const curY = a.y + (b.y - a.y) * frac;
+              const limpMotion = evaluateLimpStepMotion(frac, idx, cellPx);
+              visitorPoses[activeCs.visitorId] = { x: curX, y: curY, ...limpMotion };
+              cutsceneStepIndex = idx + 1;
+              if (vis?.trailFx === 'blood_drips' && ts - vAnim.lastDropAt >= 95) {
+                vAnim.lastDropAt = ts;
+                const jitter = ((Math.round(ts) % 5) - 2) * 0.04;
+                bloodDropsRef.current.push({
+                  x: curX + jitter,
+                  y: curY + 0.14,
+                  vx: jitter * 0.25,
+                  vy: 0.28,
+                  createdAt: ts,
+                  durationMs: 420,
+                  size: Math.max(2.2, cellPx * 0.068),
+                });
+              }
+            }
+          } else {
+            vAnim.completed = true;
+            cutsceneStepIndex = vAnim.path.length;
+          }
+        } else {
+          cutsceneStepIndex = vAnim.path.length;
+        }
+      }
+
       dustsRef.current = dustsRef.current.filter((d) => ts - d.createdAt < d.durationMs);
       ripplesRef.current = ripplesRef.current.filter((r) => ts - r.createdAt < r.durationMs);
+      bloodDropsRef.current = bloodDropsRef.current.filter((d) => ts - d.createdAt < d.durationMs);
 
       if (pendingOpenRef.current && ts >= pendingOpenRef.current.untilMs) {
         const bType = pendingOpenRef.current.type;
@@ -159,6 +252,10 @@ export function SettlementMapCanvas({
         dusts: dustsRef.current,
         ripples: ripplesRef.current,
         remainingPaths,
+        visitorPoses,
+        bloodDrops: bloodDropsRef.current,
+        cutsceneVisitorId: activeCs?.status === 'playing' ? activeCs.visitorId : null,
+        cutsceneStepIndex,
         now: ts,
         onPortraitLoaded: () => {
           if (canvasRef.current) {
@@ -172,12 +269,22 @@ export function SettlementMapCanvas({
               hoveredTile,
               activeDistrictId,
               dmShowHiddenPlots: readOnly,
+              visitorPoses,
+              bloodDrops: bloodDropsRef.current,
+              cutsceneVisitorId: activeCs?.status === 'playing' ? activeCs.visitorId : null,
+              cutsceneStepIndex,
             });
           }
         },
       });
 
-      if (stillMoving || dustsRef.current.length > 0 || ripplesRef.current.length > 0 || pendingOpenRef.current) {
+      if (
+        stillMoving ||
+        dustsRef.current.length > 0 ||
+        ripplesRef.current.length > 0 ||
+        bloodDropsRef.current.length > 0 ||
+        pendingOpenRef.current
+      ) {
         rafId = requestAnimationFrame(renderFrame);
       }
     };
@@ -185,6 +292,7 @@ export function SettlementMapCanvas({
     renderFrame(performance.now());
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      if (bannerTimeout) clearTimeout(bannerTimeout);
     };
   }, [settlement, cellPx, characters, currentCharacterId, activeDistrictId, hoveredBuilding, hoveredTile, readOnly, fxPulse, onSelectBuilding]);
 
@@ -215,6 +323,15 @@ export function SettlementMapCanvas({
       if (hitRoy) {
         spawnRipple(hitRoy.x, hitRoy.y, 'rgba(251, 191, 36, 0.92)');
         onSelectRoyalty(hitRoy.royalty);
+        return;
+      }
+    }
+
+    if (onSelectVisitor) {
+      const hitVis = (settlement.eventVisitors || []).find((v) => v.x === coords.x && v.y === coords.y);
+      if (hitVis) {
+        spawnRipple(hitVis.x, hitVis.y, hitVis.woundedAura ? 'rgba(220, 38, 38, 0.92)' : 'rgba(168, 85, 247, 0.92)');
+        onSelectVisitor(hitVis);
         return;
       }
     }
@@ -262,7 +379,35 @@ export function SettlementMapCanvas({
   };
 
   return (
-    <div style={{ width: '100%', maxWidth: '100%', overflow: 'hidden', borderRadius: '10px', border: '1px solid rgba(148,163,184,0.22)', background: '#09120d' }}>
+    <div style={{ position: 'relative', width: '100%', maxWidth: '100%', overflow: 'hidden', borderRadius: '10px', border: '1px solid rgba(148,163,184,0.22)', background: '#09120d' }}>
+      {cutsceneBannerVisible && settlement.activeCutscene && (
+        <div
+          role="status"
+          style={{
+            position: 'absolute',
+            top: 8,
+            left: 10,
+            right: 10,
+            zIndex: 4,
+            pointerEvents: 'none',
+            background: 'linear-gradient(90deg, rgba(127,29,29,0.92), rgba(24,24,27,0.9))',
+            border: '1px solid rgba(248,113,113,0.65)',
+            borderRadius: '8px',
+            padding: '6px 10px',
+            color: '#fef2f2',
+            boxShadow: '0 4px 14px rgba(0,0,0,0.45)',
+          }}
+        >
+          <div style={{ fontSize: '0.68rem', fontWeight: 800, letterSpacing: '0.08em', color: '#fca5a5' }}>
+            🎬 CUTSCENE — {settlement.activeCutscene.title.toUpperCase()}
+          </div>
+          {settlement.activeCutscene.subtitle && (
+            <div style={{ fontSize: '0.72rem', color: '#fecaca', marginTop: 1 }}>
+              {settlement.activeCutscene.subtitle}
+            </div>
+          )}
+        </div>
+      )}
       <canvas
         ref={canvasRef}
         id="settlement-2d-canvas"
@@ -271,16 +416,18 @@ export function SettlementMapCanvas({
           const c = toGridCoords(e);
           setHoveredTile(c);
           setHoveredBuilding(c ? getSettlementPlotAtCell(c.x, c.y, readOnly ? undefined : settlement, activeDistrictId) : null);
+          setHoveredVisitor(Boolean(c && (settlement.eventVisitors || []).some((v) => v.x === c.x && v.y === c.y)));
         }}
         onMouseLeave={() => {
           setHoveredTile(null);
           setHoveredBuilding(null);
+          setHoveredVisitor(false);
         }}
         style={{
           display: 'block',
           width: '100%',
           height: 'auto',
-          cursor: hoveredBuilding || !readOnly ? 'pointer' : 'default',
+          cursor: hoveredBuilding || hoveredVisitor || !readOnly ? 'pointer' : 'default',
           touchAction: 'manipulation',
         }}
       />

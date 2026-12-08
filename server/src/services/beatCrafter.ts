@@ -247,6 +247,13 @@ const NPC_ROLE_WORDS = [
   'villager',
   'elder',
   'survivor',
+  'mercenary',
+  'soldier',
+  'knight',
+  'hunter',
+  'messenger',
+  'stranger',
+  'refugee',
 ] as const;
 
 const ITEM_KEYWORD_REGEX =

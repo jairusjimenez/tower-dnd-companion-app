@@ -29,11 +29,27 @@ function toReadableTitle(raw: string): string {
   return cleaned;
 }
 
-function inferBeatTypeFromText(text: string): 'narration' | 'combat' | 'exploration' | 'settlement_build' | 'exploration_hub' {
+function inferCutscenePresetFromText(text: string): 'bloodied_mercenary' | 'corrupted_omen' | undefined {
   const lower = text.toLowerCase();
   if (
-    /\b(settlement\s+creation|build\s+(a\s+)?settlement|gather\s+materials|circular\s+wall|resting\s+station|religion\s+spot|build\s+camp)\b/.test(
+    /\b(bloodied\s+mercenary|blood\s+drip(?:ping)?|wounded\s+mercenary|haunted\s+town|the\s+dark\s+journey|the\s+corruption)\b/.test(
       lower,
+    )
+  ) {
+    return 'bloodied_mercenary';
+  }
+  if (/\b(corrupted\s+omen|dark\s+omen|omen\s+of\s+corruption)\b/.test(lower)) {
+    return 'corrupted_omen';
+  }
+  return undefined;
+}
+
+function inferBeatTypeFromText(text: string): 'narration' | 'combat' | 'exploration' | 'settlement_build' | 'exploration_hub' {
+  const lower = text.toLowerCase();
+  const settlementCheckText = lower.replace(/\bafter\s+settlement\s+creation\b/g, ' ');
+  if (
+    /\b(settlement\s+creation|build\s+(a\s+)?settlement|gather\s+materials|circular\s+wall|resting\s+station|religion\s+spot|build\s+camp)\b/.test(
+      settlementCheckText,
     )
   ) {
     return 'settlement_build';
@@ -53,6 +69,13 @@ function inferBeatTypeFromText(text: string): 'narration' | 'combat' | 'explorat
     /\b(go\s+to\s+the\s+next\s+region|next\s+region|region\s+of)\b/.test(lower) &&
     /\b(king|queen|emperor|empress|ruler|race|kingdom|city|tribe|clan|court)\b/.test(lower);
   if (isRegionArrivalScene && !hasMultiStops) {
+    return 'narration';
+  }
+  const isCutsceneArrivalHook =
+    /(?:main\s+story\s+continues|bloodied\s+mercenary|first\s+main\s+quest|haunted\s+town|cutscene|arrives?\s+at\s+(?:the\s+)?settlement)/i.test(
+      lower,
+    );
+  if (isCutsceneArrivalHook && !hasMultiStops) {
     return 'narration';
   }
   if (
@@ -185,6 +208,7 @@ export function parseOutlineFallback(
     const title = sanitizeAdventurers(toReadableTitle(rawHeading)).slice(0, 72);
     const beatType = inferBeatTypeFromText(cleanBlockText);
     const summary = summarizeBlock(blockLines, title);
+    const cutscenePresetId = inferCutscenePresetFromText(cleanBlockText);
 
     outline.push({
       id: `out-${Date.now().toString(36)}-${i}-${crypto.randomInt(10, 99)}`,
@@ -194,6 +218,7 @@ export function parseOutlineFallback(
       summary,
       sourceNotes: sanitizeAdventurers(cleanBlockText).slice(0, 2000),
       generatedBeatId: null,
+      ...(cutscenePresetId ? { cutscenePresetId } : {}),
     });
   }
 
@@ -304,14 +329,16 @@ async function skimOutlineWithGemini(opts: {
           0,
           2000,
         );
+        const cutscenePresetId = inferCutscenePresetFromText(`${title} ${sourceNotes} ${summary}`);
         return {
           id: `out-${Date.now().toString(36)}-${idx}-${crypto.randomInt(10, 99)}`,
           title,
-          beatType,
+          beatType: cutscenePresetId && (beatType === 'exploration' || beatType === 'settlement_build') ? 'narration' : beatType,
           floor: opts.floor,
           summary,
           sourceNotes,
           generatedBeatId: null,
+          ...(cutscenePresetId ? { cutscenePresetId } : {}),
         };
       })
       .filter((item) => item.title.length > 0);
@@ -363,7 +390,21 @@ function sanitizeOutlineItems(
         : typeof entry.generatedBeatId === 'string' && entry.generatedBeatId.trim()
           ? entry.generatedBeatId.trim()
           : prev?.generatedBeatId ?? null;
-    items.push({ id, title, beatType, floor, summary, sourceNotes, generatedBeatId });
+    const rawPreset = entry.cutscenePresetId ?? prev?.cutscenePresetId;
+    const cutscenePresetId =
+      typeof rawPreset === 'string' && rawPreset.trim()
+        ? rawPreset.trim().slice(0, 48)
+        : inferCutscenePresetFromText(`${title} ${sourceNotes} ${summary}`);
+    items.push({
+      id,
+      title,
+      beatType,
+      floor,
+      summary,
+      sourceNotes,
+      generatedBeatId,
+      ...(cutscenePresetId ? { cutscenePresetId } : {}),
+    });
   }
   return items;
 }

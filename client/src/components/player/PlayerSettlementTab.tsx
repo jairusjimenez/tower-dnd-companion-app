@@ -14,6 +14,7 @@ import {
   type EquipmentSlot,
   type Settlement,
   type SettlementBuildingType,
+  type SettlementEventVisitor,
   type SettlementResident,
 } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
@@ -41,6 +42,7 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
   const [activeWorkshop, setActiveWorkshop] = useState<SettlementBuildingType | null>(null);
   const [activeResident, setActiveResident] = useState<SettlementResident | null>(null);
   const [activeRoyalty, setActiveRoyalty] = useState<CityRoyalty | null>(null);
+  const [selectedVisitorId, setSelectedVisitorId] = useState<string | null>(null);
   const [enchantSlot, setEnchantSlot] = useState<EquipmentSlot>('mainHand');
 
   useEffect(() => {
@@ -50,12 +52,23 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
       setActiveWorkshop(null);
       setActiveResident(null);
       setActiveRoyalty(null);
+      setSelectedVisitorId(null);
       setSubTab('workshops');
       setRequestedSettlementId(null);
     }
   }, [requestedSettlementId, settlements, setRequestedSettlementId]);
 
   const settlement = settlements.find((s) => s.id === selectedId) || settlements[0];
+  const eventVisitors = settlement?.eventVisitors || [];
+  const activeVisitor = useMemo(
+    () => eventVisitors.find((v) => v.id === selectedVisitorId) || null,
+    [eventVisitors, selectedVisitorId],
+  );
+  const partyCount = useMemo(() => {
+    const all = Object.values(state?.characters || {});
+    const real = all.filter((c) => !/^Mock Adventurer/i.test(c.name || ''));
+    return Math.max(1, (real.length > 0 ? real : all).length);
+  }, [state?.characters]);
   const isLocked = state ? isPartyInCombat(state) : false;
   const gold = Number(ch.currency?.gold || 0);
   const stones = Number(ch.currency?.manaStones || 0);
@@ -410,17 +423,26 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
           onSelectBuilding={(buildingType) => {
             setActiveResident(null);
             setActiveRoyalty(null);
+            setSelectedVisitorId(null);
             setActiveWorkshop(buildingType);
           }}
           onSelectResident={(res) => {
             setActiveWorkshop(null);
             setActiveRoyalty(null);
+            setSelectedVisitorId(null);
             setActiveResident(res);
           }}
           onSelectRoyalty={(roy) => {
             setActiveWorkshop(null);
             setActiveResident(null);
+            setSelectedVisitorId(null);
             setActiveRoyalty(roy);
+          }}
+          onSelectVisitor={(vis) => {
+            setActiveWorkshop(null);
+            setActiveResident(null);
+            setActiveRoyalty(null);
+            setSelectedVisitorId(vis.id);
           }}
         />
       </section>
@@ -443,7 +465,9 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
           className={`rpg-spell-tab-btn readonly-allow ${subTab === 'residents' ? 'active' : ''}`}
           onClick={() => setSubTab('residents')}
         >
-          {isCity ? `Court & People (${districtRoyalties.length + districtResidents.length})` : `Residents (${residents.length})`}
+          {isCity
+            ? `Court & People (${districtRoyalties.length + districtResidents.length + eventVisitors.length})`
+            : `Residents (${residents.length + eventVisitors.length})`}
         </button>
         {isCity && (
           <>
@@ -605,7 +629,7 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
       {/* TAB 2: COURT & PEOPLE / RESIDENTS */}
       {subTab === 'residents' && (
         <section className="pstats-panel">
-          {districtRoyalties.length === 0 && districtResidents.length === 0 ? (
+          {districtRoyalties.length === 0 && districtResidents.length === 0 && eventVisitors.length === 0 ? (
             <div className="rpg-town-empty">
               <strong>{isCity ? `No Court Figures or Residents in ${activeDistrict?.name || 'District'}` : 'No Camp Residents Yet'}</strong>
               <div className="small muted">
@@ -616,6 +640,45 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
             </div>
           ) : (
             <div className="rpg-town-grid">
+              {eventVisitors.map((vis) => {
+                const isBloodied = Boolean(vis.woundedAura || vis.trailFx === 'blood_drips');
+                const vAccent = isBloodied ? '#ef4444' : '#a855f7';
+                return (
+                  <button
+                    key={vis.id}
+                    type="button"
+                    className="rpg-town-card readonly-allow"
+                    style={
+                      {
+                        '--town-color': vAccent,
+                        '--town-glow': isBloodied ? 'rgba(220, 38, 38, 0.34)' : 'rgba(168, 85, 247, 0.3)',
+                      } as React.CSSProperties
+                    }
+                    onClick={() => {
+                      setActiveWorkshop(null);
+                      setActiveResident(null);
+                      setActiveRoyalty(null);
+                      setSelectedVisitorId(vis.id);
+                    }}
+                  >
+                    <div className="rpg-attr-top" style={{ width: '100%' }}>
+                      <span className={`tag ${isBloodied ? 'tag-crimson' : 'tag-gold'}`}>
+                        {isBloodied ? '🩸 Urgent Visitor' : '✨ Cutscene Visitor'}
+                      </span>
+                      <span className={`tag ${vis.questAccepted ? 'tag-green' : 'tag-gold'}`}>
+                        {vis.questAccepted ? '✓ Quest Active' : '! Speak'}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
+                      <TokenIconSvg type="npc" name={vis.name} iconId={(vis.iconId || 'knight') as any} size={38} />
+                      <div style={{ textAlign: 'left' }}>
+                        <div className="rpg-town-name">{vis.name}</div>
+                        <div className="small muted">{vis.title}</div>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
               {districtRoyalties.map((roy) => {
                 const dispColor =
                   roy.disposition === 'allied'
@@ -919,6 +982,8 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
         activeWorkshop={activeWorkshop}
         activeResident={activeResident}
         activeRoyalty={activeRoyalty}
+        activeVisitor={activeVisitor}
+        partyCount={partyCount}
         isLocked={isLocked}
         gold={gold}
         stones={stones}
@@ -929,6 +994,27 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
           setActiveWorkshop(null);
           setActiveResident(null);
           setActiveRoyalty(null);
+          setSelectedVisitorId(null);
+        }}
+        onVoteVisitorQuest={async (visitorId, vote, forceAccept) => {
+          const res = await sendAction<{ ok?: boolean; visitor?: SettlementEventVisitor; mainQuest?: { title: string } }>(
+            'settlement_action',
+            {
+              subAction: 'vote_visitor_quest',
+              settlementId: settlement.id,
+              visitorId,
+              characterId: ch.id,
+              vote,
+              ...(forceAccept ? { forceAccept } : {}),
+            },
+          );
+          if (res?.ok && res.mainQuest) {
+            pushLocalToast({
+              title: `MAIN QUEST ACCEPTED: ${res.mainQuest.title.toUpperCase()}`,
+              message: `${res.mainQuest.title} is now pinned as your Active Main Quest.`,
+              category: 'story',
+            });
+          }
         }}
         onAcceptQuest={(questId, questTitle) => void handleAcceptQuest(questId, questTitle)}
         onClaimRoyaltyTurnIn={async (royaltyId, turnInId) => {
@@ -957,6 +1043,7 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
                 setActiveWorkshop(null);
                 setActiveResident(null);
                 setActiveRoyalty(null);
+                setSelectedVisitorId(null);
                 setSubTab('workshops');
               }
             : undefined

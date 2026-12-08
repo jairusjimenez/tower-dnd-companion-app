@@ -4,10 +4,12 @@ import {
   CITY_DISTRICT_KIND_META,
   FLOOR_THEMES,
   ROYAL_DECREE_PRESETS,
+  SETTLEMENT_CUTSCENE_PRESETS,
   SETTLEMENT_TIER_META,
   computeCityPriceMultiplier,
   computeSettlementConstructionModifiers,
   computeSettlementTier,
+  getCutscenePresetById,
   type CityDisposition,
   type CityDistrict,
   type CityDistrictKind,
@@ -22,6 +24,7 @@ import {
   type Settlement,
   type SettlementBuildingType,
   type SettlementNpcRole,
+  type SettlementTrailFxKind,
   type StoryBeat,
 } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
@@ -110,6 +113,48 @@ export function DmSettlementTab() {
   const [campOpen, setCampOpen] = useState(false);
   const [newCampName, setNewCampName] = useState('');
   const [newCampParty, setNewCampParty] = useState('');
+
+  // Settlement Cutscenes launcher state
+  const defaultCutscenePreset = SETTLEMENT_CUTSCENE_PRESETS[0];
+  const [csOpen, setCsOpen] = useState(false);
+  const [csPresetId, setCsPresetId] = useState<string>(defaultCutscenePreset?.id || 'bloodied_mercenary');
+  const [csTitle, setCsTitle] = useState(defaultCutscenePreset?.title || 'A Bloodied Stranger at the Gate');
+  const [csSubtitle, setCsSubtitle] = useState(defaultCutscenePreset?.subtitle || '');
+  const [csVisitorName, setCsVisitorName] = useState(defaultCutscenePreset?.visitorName || 'Bloodied Mercenary');
+  const [csVisitorTitle, setCsVisitorTitle] = useState(defaultCutscenePreset?.visitorTitle || 'Wounded Survivor');
+  const [csTrailFx, setCsTrailFx] = useState<SettlementTrailFxKind>(defaultCutscenePreset?.trailFx || 'blood_drips');
+  const [csFactionTag, setCsFactionTag] = useState(defaultCutscenePreset?.factionTag || 'The Corruption');
+  const [csDialogue, setCsDialogue] = useState((defaultCutscenePreset?.dialogue || []).join('\n'));
+  const [csQuestTitle, setCsQuestTitle] = useState(defaultCutscenePreset?.questOffer?.title || 'The Dark Journey');
+  const [csObjectives, setCsObjectives] = useState((defaultCutscenePreset?.questOffer?.objectives || []).join('\n'));
+  const [csBusy, setCsBusy] = useState(false);
+
+  const loadCutscenePreset = (id: string) => {
+    setCsPresetId(id);
+    if (id === 'custom') {
+      setCsTitle('Urgent Visitor at the Gate');
+      setCsSubtitle('Someone approaches the settlement under a darkening sky...');
+      setCsVisitorName('Weathered Scout');
+      setCsVisitorTitle('Urgent Envoy');
+      setCsTrailFx('embers');
+      setCsFactionTag('');
+      setCsDialogue('Beware the road ahead — help is needed immediately.');
+      setCsQuestTitle('Sudden Summons');
+      setCsObjectives('Speak with the visitor\nInvestigate the threat outside the settlement');
+      return;
+    }
+    const p = getCutscenePresetById(id);
+    if (!p) return;
+    setCsTitle(p.title);
+    setCsSubtitle(p.subtitle);
+    setCsVisitorName(p.visitorName);
+    setCsVisitorTitle(p.visitorTitle);
+    setCsTrailFx(p.trailFx);
+    setCsFactionTag(p.factionTag || '');
+    setCsDialogue((p.dialogue || []).join('\n'));
+    setCsQuestTitle(p.questOffer?.title || '');
+    setCsObjectives((p.questOffer?.objectives || []).join('\n'));
+  };
 
   // Districts & Shops state
   const [selectedDistrictId, setSelectedDistrictId] = useState<string>('all');
@@ -710,6 +755,210 @@ export function DmSettlementTab() {
                 </div>
               )}
             </div>
+
+            {/* COLLAPSIBLE SETTLEMENT CUTSCENES */}
+            <details className="dm-drawer" open={csOpen} onToggle={(e) => setCsOpen((e.target as HTMLDetailsElement).open)}>
+              <summary>
+                <span>🎬 Settlement Cutscenes ({(active.eventVisitors || []).length} Active)</span>
+                <span className="muted small">{csOpen ? '▴' : '▾'}</span>
+              </summary>
+              <div className="dm-drawer-body stack-form">
+                <div className="dm-city-grid-2">
+                  <label>
+                    <span>Preset</span>
+                    <select value={csPresetId} onChange={(e) => loadCutscenePreset(e.target.value)}>
+                      {SETTLEMENT_CUTSCENE_PRESETS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.visitorName} ({p.questOffer?.title || p.title})
+                        </option>
+                      ))}
+                      <option value="custom">Custom Visitor Cutscene</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Trail FX</span>
+                    <select value={csTrailFx} onChange={(e) => setCsTrailFx(e.target.value as SettlementTrailFxKind)}>
+                      <option value="blood_drips">Blood Drips (Wounded)</option>
+                      <option value="corruption_mist">Corruption Mist</option>
+                      <option value="embers">Embers</option>
+                      <option value="none">None</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div className="dm-city-grid-2">
+                  <label>
+                    <span>Visitor Name</span>
+                    <input type="text" value={csVisitorName} onChange={(e) => setCsVisitorName(e.target.value)} />
+                  </label>
+                  <label>
+                    <span>Faction Tag</span>
+                    <input
+                      type="text"
+                      placeholder="e.g. The Corruption"
+                      value={csFactionTag}
+                      onChange={(e) => setCsFactionTag(e.target.value)}
+                    />
+                  </label>
+                </div>
+
+                <label>
+                  <span>Cutscene Banner Title</span>
+                  <input type="text" value={csTitle} onChange={(e) => setCsTitle(e.target.value)} />
+                </label>
+
+                <label>
+                  <span>Dialogue (one bubble per line)</span>
+                  <textarea rows={2} value={csDialogue} onChange={(e) => setCsDialogue(e.target.value)} />
+                </label>
+
+                <div className="dm-city-grid-2">
+                  <label>
+                    <span>Main Quest Offer Title</span>
+                    <input type="text" value={csQuestTitle} onChange={(e) => setCsQuestTitle(e.target.value)} />
+                  </label>
+                  <label>
+                    <span>Visitor Role Title</span>
+                    <input type="text" value={csVisitorTitle} onChange={(e) => setCsVisitorTitle(e.target.value)} />
+                  </label>
+                </div>
+
+                <label>
+                  <span>Quest Objectives (one per line)</span>
+                  <textarea rows={2} value={csObjectives} onChange={(e) => setCsObjectives(e.target.value)} />
+                </label>
+
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    id="dm-present-cutscene-btn"
+                    className="btn btn-sm btn-gold"
+                    disabled={csBusy}
+                    onClick={async () => {
+                      setCsBusy(true);
+                      try {
+                        const preset = csPresetId !== 'custom' ? getCutscenePresetById(csPresetId) : undefined;
+                        const objectives = csObjectives
+                          .split(/\r?\n/)
+                          .map((s) => s.trim())
+                          .filter(Boolean);
+                        const dialogue = csDialogue
+                          .split(/\r?\n/)
+                          .map((s) => s.trim())
+                          .filter(Boolean);
+                        const res = await sendAction<{ ok?: boolean; visitor?: { name: string } }>('settlement_action', {
+                          subAction: 'present_cutscene',
+                          settlementId: active.id,
+                          presetId: csPresetId,
+                          title: csTitle.trim(),
+                          subtitle: csSubtitle.trim(),
+                          visitorName: csVisitorName.trim(),
+                          visitorTitle: csVisitorTitle.trim(),
+                          trailFx: csTrailFx,
+                          woundedAura: csTrailFx === 'blood_drips' || Boolean(preset?.woundedAura),
+                          factionTag: csFactionTag.trim(),
+                          dialogue,
+                          ...(csQuestTitle.trim()
+                            ? {
+                                questOffer: {
+                                  title: csQuestTitle.trim(),
+                                  summary: preset?.questOffer?.summary || dialogue[0] || csSubtitle.trim(),
+                                  factionTag: csFactionTag.trim() || undefined,
+                                  objectives: objectives.length > 0 ? objectives : preset?.questOffer?.objectives || ['Speak with the visitor'],
+                                  xpReward: preset?.questOffer?.xpReward ?? 250,
+                                  goldReward: preset?.questOffer?.goldReward ?? 100,
+                                  favorReward: preset?.questOffer?.favorReward ?? 1,
+                                },
+                              }
+                            : {}),
+                        });
+                        if (res?.ok) {
+                          pushLocalToast({
+                            title: 'CUTSCENE PRESENTED',
+                            message: `${csVisitorName.trim() || 'Visitor'} now limps into ${active.name} for all Adventurers!`,
+                            category: 'story',
+                          });
+                        }
+                      } finally {
+                        setCsBusy(false);
+                      }
+                    }}
+                  >
+                    {csBusy ? 'Presenting...' : '🎬 Present Cutscene to Party'}
+                  </button>
+                </div>
+
+                {(active.eventVisitors || []).length > 0 && (
+                  <div className="stack" style={{ marginTop: '6px', paddingTop: '8px', borderTop: '1px solid rgba(148,163,184,0.2)' }}>
+                    <strong className="small">Active Settlement Visitors</strong>
+                    {(active.eventVisitors || []).map((vis) => {
+                      const agreeCount = Object.values(vis.votes || {}).filter((v) => v === 'accept').length;
+                      return (
+                        <div
+                          key={vis.id}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '8px',
+                            padding: '6px 8px',
+                            borderRadius: '6px',
+                            background: 'rgba(15, 23, 42, 0.72)',
+                            border: '1px solid rgba(239,68,68,0.3)',
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <div>
+                            <strong className="small" style={{ color: '#fecaca' }}>{vis.name}</strong>
+                            <div className="small muted">
+                              {vis.questAccepted ? '✓ Main Quest Accepted' : `${agreeCount} Agreed so far`}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                            {!vis.questAccepted && vis.questOffer && (
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-gold"
+                                onClick={async () => {
+                                  const res = await sendAction<{ ok?: boolean }>('settlement_action', {
+                                    subAction: 'vote_visitor_quest',
+                                    settlementId: active.id,
+                                    visitorId: vis.id,
+                                    forceAccept: true,
+                                  });
+                                  if (res?.ok) {
+                                    pushLocalToast({
+                                      title: 'QUEST ACTIVATED',
+                                      message: `Accepted "${vis.questOffer?.title}" for the party.`,
+                                      category: 'story',
+                                    });
+                                  }
+                                }}
+                              >
+                                ✓ Accept Quest for Party
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-danger-outline"
+                              onClick={async () => {
+                                await sendAction('settlement_action', {
+                                  subAction: 'dismiss_visitor',
+                                  settlementId: active.id,
+                                  visitorId: vis.id,
+                                });
+                              }}
+                            >
+                              Dismiss
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </details>
 
             {/* COLLAPSIBLE CREATE PARTY CAMP */}
             <details className="dm-drawer" open={campOpen} onToggle={(e) => setCampOpen((e.target as HTMLDetailsElement).open)}>

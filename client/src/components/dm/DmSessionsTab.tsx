@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
+  buildCutsceneOfferFromNotes,
+  getCutscenePresetById,
   getFloorThemeLabel,
   type BeatEncounterSpec,
   type BeatTreasureSpec,
@@ -674,6 +676,40 @@ export function DmSessionsTab({
                             }}
                           >
                             Review Draft
+                          </button>
+                        )}
+                        {item.cutscenePresetId && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-crimson"
+                            onClick={async () => {
+                              const settlements = state?.settlements || [];
+                              const targetSettlement =
+                                settlements.find((s) => s.kind !== 'city' && (s.floor || 1) === (item.floor || 1)) ||
+                                settlements.find((s) => s.kind !== 'city') ||
+                                settlements[0];
+                              if (!targetSettlement) {
+                                pushLocalToast({ title: 'NO SETTLEMENT', message: 'Create a settlement first to present this cutscene.', category: 'warning' });
+                                return;
+                              }
+                              const preset = getCutscenePresetById(item.cutscenePresetId!);
+                              const questOffer = buildCutsceneOfferFromNotes(item.sourceNotes, preset?.questOffer);
+                              const res = await sendAction<{ ok?: boolean }>('settlement_action', {
+                                subAction: 'present_cutscene',
+                                settlementId: targetSettlement.id,
+                                presetId: item.cutscenePresetId,
+                                questOffer,
+                              });
+                              if (res?.ok) {
+                                pushLocalToast({
+                                  title: 'CUTSCENE PRESENTED',
+                                  message: `Launched ${preset?.visitorName || 'Settlement Cutscene'} in ${targetSettlement.name}!`,
+                                  category: 'story',
+                                });
+                              }
+                            }}
+                          >
+                            🎬 Present Cutscene
                           </button>
                         )}
                         {isBuilt && item.generatedBeatId ? (

@@ -16,7 +16,10 @@ import {
   type Settlement,
   type SettlementBuilding,
   type SettlementBuildingType,
+  type SettlementEventVisitor,
   type SettlementPlotSpec,
+  type SettlementTrailFxKind,
+  type TokenIconId,
 } from '@shared/index';
 import { getArenaBackdropImage, getPortraitImage, drawTokenAvatar } from './drawPrimitives';
 import { drawBossCrown } from './drawTokenIcons';
@@ -29,6 +32,7 @@ import {
 } from './cityPortraits';
 import {
   drawWalkTrailAndEffects,
+  type BloodDropParticle,
   type TapRipple,
   type TokenMotionPose,
   type WalkDustPuff,
@@ -68,8 +72,67 @@ export interface DrawSettlementMapOptions {
   dusts?: WalkDustPuff[];
   ripples?: TapRipple[];
   remainingPaths?: Array<Array<{ x: number; y: number }>>;
+  visitorPoses?: Record<string, TokenMotionPose>;
+  bloodDrops?: BloodDropParticle[];
+  cutsceneVisitorId?: string | null;
+  cutsceneStepIndex?: number;
   now?: number;
   onPortraitLoaded?: () => void;
+}
+
+function drawVisitorTrailTile(
+  ctx: CanvasRenderingContext2D,
+  pt: { x: number; y: number },
+  fx: SettlementTrailFxKind,
+  cellPx: number,
+  now: number,
+) {
+  if (fx === 'none') return;
+  const cx = (pt.x + 0.5) * cellPx;
+  const cy = (pt.y + 0.5) * cellPx + cellPx * 0.16;
+  const seed = (pt.x * 19 + pt.y * 37) % 11;
+  ctx.save();
+  if (fx === 'blood_drips') {
+    const rx = Math.max(4, cellPx * (0.14 + (seed % 3) * 0.025));
+    const ry = Math.max(2.6, rx * 0.62);
+    ctx.fillStyle = 'rgba(127, 29, 29, 0.85)';
+    ctx.beginPath();
+    ctx.ellipse(cx + (seed - 5) * 0.7, cy, rx, ry, (seed % 4) * 0.25, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(220, 38, 38, 0.9)';
+    ctx.beginPath();
+    ctx.ellipse(cx + (seed - 5) * 0.5, cy - 0.6, rx * 0.7, ry * 0.68, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (let d = 0; d < 2; d++) {
+      const dx = cx + (d === 0 ? -1 : 1) * cellPx * (0.13 + (seed % 2) * 0.04);
+      const dy = cy + (d === 0 ? -2.2 : 2.1);
+      ctx.beginPath();
+      ctx.arc(dx, dy, Math.max(1.5, cellPx * 0.045), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (fx === 'corruption_mist') {
+    const pulse = 0.5 + 0.5 * Math.sin(now / 380 + seed);
+    const rad = Math.max(6, cellPx * (0.24 + pulse * 0.04));
+    const grad = ctx.createRadialGradient(cx, cy, 1, cx, cy, rad);
+    grad.addColorStop(0, 'rgba(139, 92, 246, 0.52)');
+    grad.addColorStop(1, 'rgba(76, 29, 149, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (fx === 'embers') {
+    ctx.fillStyle = 'rgba(249, 115, 22, 0.58)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(3, cellPx * 0.11), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.85)';
+    ctx.beginPath();
+    ctx.arc(cx + 2, cy - 2, Math.max(1.5, cellPx * 0.05), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 function drawRoundedRect(
@@ -329,7 +392,7 @@ function drawBeveledMedallion(
   r: number,
   meta: CityUnitPortraitMeta,
   onLoaded?: () => void,
-  opts?: { isRoyalty?: boolean; hasQuest?: boolean; now?: number },
+  opts?: { isRoyalty?: boolean; hasQuest?: boolean; hasTurnIn?: boolean; now?: number },
 ) {
   ctx.save();
   const pulse = opts?.now ? 0.5 + 0.5 * Math.sin(opts.now / 420) : 0.6;
@@ -423,6 +486,23 @@ function drawBeveledMedallion(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('!', qx, qy + 0.5);
+  }
+  if (opts?.hasTurnIn) {
+    const sx = opts?.hasQuest ? cx - r * 0.78 : cx + r * 0.78;
+    const sy = cy - r * 0.72 - pulse * 2.8;
+    const sr = Math.max(8, r * 0.42);
+    ctx.fillStyle = '#fbbf24';
+    ctx.strokeStyle = '#fef9c3';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#1f2937';
+    ctx.font = `900 ${Math.max(10, Math.round(sr * 1.35))}px Inter, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('★', sx, sy + 0.5);
   }
   ctx.restore();
 }
@@ -753,6 +833,10 @@ export function drawSettlementMapCanvas({
   dusts = [],
   ripples = [],
   remainingPaths = [],
+  visitorPoses = {},
+  bloodDrops = [],
+  cutsceneVisitorId = null,
+  cutsceneStepIndex,
   now = 0,
   onPortraitLoaded,
 }: DrawSettlementMapOptions): void {
@@ -863,9 +947,12 @@ export function drawSettlementMapCanvas({
         (q.giverType === 'royalty' && roy.role === 'monarch'),
     );
 
+    const hasTurnIn = Boolean(roy.pendingTurnIns?.some((t) => !t.claimed));
+
     drawBeveledMedallion(ctx, cx, cy, rr, meta, onPortraitLoaded, {
       isRoyalty: true,
       hasQuest,
+      hasTurnIn,
       now,
     });
     const rawRoyLabel = `${roy.title} ${roy.name.split(' ')[0]}`;
@@ -902,6 +989,117 @@ export function drawSettlementMapCanvas({
         characters,
         onPortraitLoaded,
       );
+    }
+  }
+
+  // Draw cutscene ground trails, falling blood droplets, and event visitors (e.g., Bloodied Mercenary)
+  const eventVisitors: SettlementEventVisitor[] = settlement.eventVisitors || [];
+  for (const vis of eventVisitors) {
+    const trail = vis.trailTiles || [];
+    const maxVisible =
+      cutsceneVisitorId === vis.id && typeof cutsceneStepIndex === 'number'
+        ? Math.max(0, Math.min(trail.length, cutsceneStepIndex + 1))
+        : trail.length;
+    for (let i = 0; i < maxVisible; i++) {
+      const pt = trail[i];
+      if (pt) drawVisitorTrailTile(ctx, pt, vis.trailFx, cellPx, now);
+    }
+  }
+
+  for (const drop of bloodDrops) {
+    const t = (now - drop.createdAt) / Math.max(1, drop.durationMs);
+    if (t < 0 || t >= 1) continue;
+    const dx = (drop.x + 0.5 + drop.vx * t) * cellPx;
+    const dy = (drop.y + 0.5 + drop.vy * t) * cellPx + t * cellPx * 0.28;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, (1 - t) * 0.92);
+    ctx.fillStyle = t < 0.45 ? '#ef4444' : '#991b1b';
+    ctx.beginPath();
+    ctx.ellipse(dx, dy, drop.size * 0.72, drop.size * (1.15 - t * 0.35), 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  for (const vis of eventVisitors) {
+    const vPose = visitorPoses[vis.id];
+    const vx = vPose ? vPose.x : vis.x;
+    const vy = vPose ? vPose.y : vis.y;
+    const cx = (vx + 0.5) * cellPx;
+    const cy = (vy + 0.5) * cellPx;
+    const vr = Math.max(12, cellPx * 0.42);
+    const pulse = now ? 0.5 + 0.5 * Math.sin(now / 320) : 0.6;
+
+    if (vis.woundedAura) {
+      ctx.save();
+      const auraR = vr * (1.42 + pulse * 0.22);
+      const grad = ctx.createRadialGradient(cx, cy, vr * 0.55, cx, cy, auraR);
+      grad.addColorStop(0, 'rgba(220, 38, 38, 0.52)');
+      grad.addColorStop(0.65, 'rgba(124, 58, 237, 0.25)');
+      grad.addColorStop(1, 'rgba(127, 29, 29, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, auraR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawTokenAvatar(
+      ctx,
+      {
+        id: vis.id,
+        name: vis.name,
+        type: 'npc',
+        color: vis.woundedAura ? '#dc2626' : '#a855f7',
+        iconId: (vis.iconId || 'knight') as TokenIconId,
+      },
+      cx,
+      cy,
+      vr,
+      false,
+      characters,
+      onPortraitLoaded,
+      vPose ? { ...vPose } : undefined,
+    );
+
+    if (vis.woundedAura) {
+      const liftY = vPose?.liftPx ?? 0;
+      ctx.save();
+      ctx.fillStyle = '#dc2626';
+      for (const ox of [-vr * 0.38, 0, vr * 0.36]) {
+        ctx.beginPath();
+        ctx.arc(cx + ox, cy - liftY + vr * 0.78, Math.max(2.1, cellPx * 0.055), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    drawPlaque(
+      ctx,
+      vis.name.length > 20 ? vis.name.slice(0, 19) : vis.name,
+      cx,
+      cy + vr + Math.max(10, cellPx * 0.25),
+      cellPx,
+      vis.woundedAura ? '#ef4444' : '#c084fc',
+    );
+
+    if (!vis.questAccepted) {
+      const qx = cx + vr * 0.78;
+      const qy = cy - vr * 0.72 - pulse * 2.5;
+      const qr = Math.max(7.5, vr * 0.38);
+      ctx.save();
+      ctx.fillStyle = '#dc2626';
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(qx, qy, qr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fef9c3';
+      ctx.font = `900 ${Math.max(10, Math.round(qr * 1.45))}px Inter, system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('!', qx, qy + 0.5);
+      ctx.restore();
     }
   }
 

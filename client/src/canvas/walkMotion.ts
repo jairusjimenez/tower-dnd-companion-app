@@ -66,6 +66,36 @@ export function evaluateStepMotion(segT: number, stepIdx: number, cellPx: number
   return { liftPx, tiltRad, scaleX, scaleY, shadowScale };
 }
 
+export interface BloodDropParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  createdAt: number;
+  durationMs: number;
+  size: number;
+}
+
+export function evaluateLimpStepMotion(segT: number, stepIdx: number, cellPx: number): StepMotion {
+  if (prefersReducedMotion()) return DEFAULT_STEP_MOTION;
+  const clamped = Math.max(0, Math.min(1, segT));
+  const heavySide = stepIdx % 2 === 1;
+  // Asymmetric dragging cadence: brief limp dip + heavy lean toward injured side
+  const arc = heavySide
+    ? Math.sin(clamped * Math.PI) * 0.45 - Math.sin(clamped * Math.PI * 2) * 0.14
+    : Math.sin(clamped * Math.PI) * 0.9;
+  const liftPx = Math.max(0, arc) * Math.max(3, cellPx * 0.18);
+  const tiltRad = heavySide ? -0.18 * Math.sin(clamped * Math.PI) - 0.05 : 0.08 * Math.sin(clamped * Math.PI);
+  const squash = heavySide ? 0.08 * Math.sin(clamped * Math.PI) : 0.03 * Math.sin(clamped * Math.PI);
+  return {
+    liftPx,
+    tiltRad,
+    scaleX: 1 + squash,
+    scaleY: 1 - squash,
+    shadowScale: Math.max(0.75, 1 - (liftPx / Math.max(1, cellPx)) * 0.35),
+  };
+}
+
 export function drawWalkTrailAndEffects(
   ctx: CanvasRenderingContext2D,
   opts: {

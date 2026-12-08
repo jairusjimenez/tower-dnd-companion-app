@@ -17,6 +17,7 @@ import {
   computeSettlementWalkPath,
   computeStandingTier,
   generateArenaTerrainFromPrompt,
+  getCutscenePresetById,
   getSettlementPlotAtCell,
   inferSettlementRoleFromLabel,
   isPartyInCombat,
@@ -36,8 +37,12 @@ import {
   type Settlement,
   type SettlementBuilding,
   type SettlementBuildingType,
+  type SettlementCutscene,
+  type SettlementEventVisitor,
   type SettlementNpcRole,
   type SettlementPlayerToken,
+  type SettlementTrailFxKind,
+  type SettlementVisitorQuestOffer,
   type StoryBeat,
 } from '../../../shared';
 import { manifestCityFromPrompt } from '../services/cityCrafter';
@@ -56,6 +61,7 @@ import {
 } from '../services/gameHelpers';
 import { grantUnlockRewardList } from '../services/beatUnlocks';
 import { createDefaultBeatArena } from '../store/initialState';
+import { createMainQuestFromVisitorOffer } from './questActions';
 import type { ActionRequestContext, ActionResult } from './types';
 
 const VALID_BUILDING_TYPES: SettlementBuildingType[] = ['wall', 'forge', 'alchemy_lab', 'arcane_study', 'inn', 'shrine'];
@@ -81,6 +87,189 @@ function findSettlement(ctx: ActionRequestContext, settlementId?: unknown): Sett
 
 function findResidentForRole(settlement: Settlement, role: SettlementNpcRole) {
   return (settlement.residents || []).find((r) => r.role === role);
+}
+
+const DEFAULT_VISITOR_CUTSCENE_PATH: Array<{ x: number; y: number }> = [
+  { x: SETTLEMENT_VISITOR_GATE.x, y: SETTLEMENT_VISITOR_GATE.y },
+  { x: SETTLEMENT_VISITOR_GATE.x, y: Math.max(0, SETTLEMENT_VISITOR_GATE.y - 1) },
+  { x: SETTLEMENT_VISITOR_GATE.x, y: Math.max(0, SETTLEMENT_VISITOR_GATE.y - 2) },
+  { x: SETTLEMENT_VISITOR_GATE.x, y: Math.max(0, SETTLEMENT_VISITOR_GATE.y - 3) },
+];
+
+function sanitizeTrailFx(raw: unknown, fallback: SettlementTrailFxKind = 'blood_drips'): SettlementTrailFxKind {
+  if (raw === 'blood_drips' || raw === 'corruption_mist' || raw === 'embers' || raw === 'none') {
+    return raw;
+  }
+  return fallback;
+}
+
+function sanitizeCutscenePath(
+  rawPath: unknown,
+  presetPath?: Array<{ x: number; y: number }>,
+): Array<{ x: number; y: number }> {
+  if (Array.isArray(rawPath) && rawPath.length > 0) {
+    const cleaned = rawPath
+      .filter((pt): pt is Record<string, unknown> => Boolean(pt) && typeof pt === 'object')
+      .slice(0, 24)
+      .map((pt) => ({
+        x: Math.max(0, Math.min(SETTLEMENT_MAP_COLS - 1, Math.trunc(Number(pt.x) || 0))),
+        y: Math.max(0, Math.min(SETTLEMENT_MAP_ROWS - 1, Math.trunc(Number(pt.y) || 0))),
+      }));
+    if (cleaned.length > 0) return cleaned;
+  }
+  if (presetPath && presetPath.length > 0) {
+    return presetPath.map((pt) => ({ ...pt }));
+  }
+  return DEFAULT_VISITOR_CUTSCENE_PATH.map((pt) => ({ ...pt }));
+}
+
+function sanitizeCutsceneQuestOffer(
+  rawOffer: unknown,
+  fallback?: SettlementVisitorQuestOffer,
+): SettlementVisitorQuestOffer | undefined {
+  if (!rawOffer || typeof rawOffer !== 'object') {
+    return fallback ? { ...fallback, objectives: [...fallback.objectives] } : undefined;
+  }
+  const obj = rawOffer as Record<string, unknown>;
+  const objectivesRaw = Array.isArray(obj.objectives)
+    ? obj.objectives.map((entry) => String(entry || '').trim().slice(0, 160)).filter(Boolean).slice(0, 8)
+    : [];
+  const factionTag = String(obj.factionTag ?? fallback?.factionTag ?? '').trim().slice(0, 60);
+  return {
+    title: String(obj.title || fallback?.title || 'Urgent Aid Request').trim().slice(0, 100),
+    summary: String(obj.summary ?? fallback?.summary ?? '').trim().slice(0, 600),
+    ...(factionTag ? { factionTag } : {}),
+    objectives: objectivesRaw.length > 0 ? objectivesRaw : [...(fallback?.objectives || ['Speak with the visitor'])],
+    xpReward: Number.isFinite(Number(obj.xpReward)) ? Math.max(0, Math.trunc(Number(obj.xpReward))) : fallback?.xpReward ?? 250,
+    goldReward: Number.isFinite(Number(obj.goldReward))
+      ? Math.max(0, Math.trunc(Number(obj.goldReward)))
+      : fallback?.goldReward ?? 100,
+    favorReward: Number.isFinite(Number(obj.favorReward))
+      ? Math.max(0, Math.trunc(Number(obj.favorReward)))
+      : fallback?.favorReward ?? 1,
+  };
+}
+
+function activateCutscenePlayback(
+  ctx: ActionRequestContext,
+  settlement: Settlement,
+  cutscene: SettlementCutscene,
+  visitorName: string,
+  now: string,
+) {
+  cutscene.status = 'playing';
+  cutscene.startedAt = now;
+  ctx.state.session.partyNavigation = {
+    id: `nav-${Date.now().toString(36)}-${crypto.randomInt(100, 999)}`,
+    targetTab: 'settlement',
+    settlementId: settlement.id,
+    bannerText: cutscene.title,
+    triggeredAt: now,
+  };
+  pushSystemToast(ctx, {
+    title: 'SETTLEMENT CUTSCENE',
+    message: cutscene.subtitle || cutscene.title,
+    category: 'info',
+  });
+  recordChronicleEvent(ctx.state, {
+    floor: settlement.floor || 1,
+    category: 'town',
+    actor: visitorName,
+    summary: cutscene.title,
+    details: cutscene.subtitle || `${visitorName} arrived in ${settlement.name}.`,
+  });
+}
+
+function applySettlementCutscene(
+  ctx: ActionRequestContext,
+  settlement: Settlement,
+  payload: Record<string, unknown>,
+  mode: 'staged' | 'playing',
+): { cutscene: SettlementCutscene; visitor: SettlementEventVisitor } {
+  const now = new Date().toISOString();
+  const presetIdRaw = typeof payload.presetId === 'string' && payload.presetId.trim() ? payload.presetId.trim() : undefined;
+  const preset = presetIdRaw && presetIdRaw !== 'custom' ? getCutscenePresetById(presetIdRaw) : undefined;
+  const effectivePresetId = preset?.id || presetIdRaw;
+  const path = sanitizeCutscenePath(payload.path, preset?.path);
+  const startCell = path[0] || { x: SETTLEMENT_VISITOR_GATE.x, y: SETTLEMENT_VISITOR_GATE.y };
+  const endCell = path[path.length - 1] || startCell;
+  const destCell = mode === 'playing' ? endCell : startCell;
+
+  const trailFx = sanitizeTrailFx(payload.trailFx, preset?.trailFx ?? 'blood_drips');
+  const woundedAura =
+    payload.woundedAura !== undefined ? Boolean(payload.woundedAura) : preset?.woundedAura ?? trailFx === 'blood_drips';
+  const visitorName = String(payload.visitorName || preset?.visitorName || 'Bloodied Mercenary').trim().slice(0, 60);
+  const visitorTitle = String(payload.visitorTitle || preset?.visitorTitle || 'Wounded Survivor').trim().slice(0, 60);
+  const iconId = String(payload.iconId || preset?.iconId || 'knight').trim().slice(0, 32);
+  const dialogueRaw = Array.isArray(payload.dialogue)
+    ? payload.dialogue.map((line) => String(line || '').trim().slice(0, 500)).filter(Boolean).slice(0, 6)
+    : [];
+  const dialogue =
+    dialogueRaw.length > 0
+      ? dialogueRaw
+      : preset?.dialogue
+        ? [...preset.dialogue]
+        : ['Please... aid our village before the creeping shadow claims everyone.'];
+  const questOffer = sanitizeCutsceneQuestOffer(payload.questOffer, preset?.questOffer);
+  const factionTag =
+    String(payload.factionTag ?? preset?.factionTag ?? questOffer?.factionTag ?? '')
+      .trim()
+      .slice(0, 60) || undefined;
+
+  settlement.eventVisitors = settlement.eventVisitors || [];
+  const requestedVisitorId = typeof payload.visitorId === 'string' && payload.visitorId.trim() ? payload.visitorId.trim() : undefined;
+  const existingIdx = settlement.eventVisitors.findIndex((v) =>
+    requestedVisitorId
+      ? v.id === requestedVisitorId
+      : Boolean(effectivePresetId && effectivePresetId !== 'custom' && v.presetId === effectivePresetId),
+  );
+
+  const existing = existingIdx >= 0 ? settlement.eventVisitors[existingIdx] : undefined;
+  const visitor: SettlementEventVisitor = {
+    id: existing?.id || requestedVisitorId || `visitor-${Date.now().toString(36)}-${crypto.randomInt(100, 999)}`,
+    ...(effectivePresetId ? { presetId: effectivePresetId } : {}),
+    name: visitorName,
+    title: visitorTitle,
+    iconId,
+    x: destCell.x,
+    y: destCell.y,
+    trailFx,
+    trailTiles: path.map((pt) => ({ ...pt })),
+    woundedAura,
+    dialogue,
+    ...(factionTag ? { factionTag } : {}),
+    ...(questOffer ? { questOffer } : {}),
+    votes: existing?.votes ? { ...existing.votes } : {},
+    questAccepted: existing?.questAccepted ?? false,
+    ...(existing?.spawnedQuestId ? { spawnedQuestId: existing.spawnedQuestId } : {}),
+    createdAt: existing?.createdAt || now,
+  };
+  if (existingIdx >= 0) {
+    settlement.eventVisitors[existingIdx] = visitor;
+  } else {
+    settlement.eventVisitors.push(visitor);
+  }
+
+  const stepMs = Number.isFinite(Number(payload.stepMs))
+    ? Math.max(120, Math.min(2000, Math.trunc(Number(payload.stepMs))))
+    : preset?.stepMs ?? 340;
+  const cutscene: SettlementCutscene = {
+    id: `cs-${Date.now().toString(36)}-${crypto.randomInt(100, 999)}`,
+    ...(effectivePresetId ? { presetId: effectivePresetId } : {}),
+    title: String(payload.title || preset?.title || `${visitor.name} Arrives`).trim().slice(0, 100),
+    subtitle: String(payload.subtitle || preset?.subtitle || '').trim().slice(0, 200),
+    visitorId: visitor.id,
+    status: mode,
+    path,
+    stepMs,
+  };
+  settlement.activeCutscene = cutscene;
+
+  if (mode === 'playing') {
+    activateCutscenePlayback(ctx, settlement, cutscene, visitor.name, now);
+  }
+
+  return { cutscene, visitor };
 }
 
 export function settlementAction(ctx: ActionRequestContext, payload: Record<string, unknown>): ActionResult {
@@ -1279,6 +1468,139 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
     commitState(ctx);
     return { ok: true, settlement, partyNavigation: ctx.state.session.partyNavigation };
   }
+
+  if (sub === 'stage_cutscene') {
+    if (!isDm) return { status: 403, error: 'Only the Dungeon Master can stage settlement cutscenes.' };
+    if (payload.settlementId && settlement.id !== String(payload.settlementId)) {
+      return { status: 404, error: 'Target settlement not found.' };
+    }
+    const { cutscene, visitor } = applySettlementCutscene(ctx, settlement, payload, 'staged');
+    commitState(ctx);
+    return { ok: true, settlement, cutscene, visitor };
+  }
+
+  if (sub === 'present_cutscene') {
+    if (!isDm) return { status: 403, error: 'Only the Dungeon Master can present settlement cutscenes.' };
+    if (payload.settlementId && settlement.id !== String(payload.settlementId)) {
+      return { status: 404, error: 'Target settlement not found.' };
+    }
+    const now = new Date().toISOString();
+    const stagedMatch =
+      settlement.activeCutscene &&
+      settlement.activeCutscene.status === 'staged' &&
+      (!payload.cutsceneId || settlement.activeCutscene.id === String(payload.cutsceneId)) &&
+      !payload.presetId &&
+      !payload.visitorName &&
+      !payload.questOffer;
+
+    if (stagedMatch && settlement.activeCutscene) {
+      const cutscene = settlement.activeCutscene;
+      const visitor = (settlement.eventVisitors || []).find((v) => v.id === cutscene.visitorId);
+      const endCell = cutscene.path[cutscene.path.length - 1];
+      if (visitor && endCell) {
+        visitor.x = endCell.x;
+        visitor.y = endCell.y;
+        visitor.trailTiles = cutscene.path.map((pt) => ({ ...pt }));
+      }
+      activateCutscenePlayback(ctx, settlement, cutscene, visitor?.name || 'A visitor', now);
+      commitState(ctx);
+      return { ok: true, settlement, cutscene, visitor, partyNavigation: ctx.state.session.partyNavigation };
+    }
+
+    const { cutscene, visitor } = applySettlementCutscene(ctx, settlement, payload, 'playing');
+    commitState(ctx);
+    return { ok: true, settlement, cutscene, visitor, partyNavigation: ctx.state.session.partyNavigation };
+  }
+
+  if (sub === 'vote_visitor_quest') {
+    if (payload.settlementId && settlement.id !== String(payload.settlementId)) {
+      return { status: 404, error: 'Target settlement not found.' };
+    }
+    const visitorId = String(payload.visitorId || '').trim();
+    const visitor = (settlement.eventVisitors || []).find((v) => v.id === visitorId);
+    if (!visitor) return { status: 404, error: 'Settlement visitor not found.' };
+
+    const forceAccept = isDm && Boolean(payload.forceAccept);
+    if (!forceAccept) {
+      const auth = resolveAuthorizedCharacter(
+        ctx,
+        typeof payload.characterId === 'string' ? payload.characterId : undefined,
+        'respond to visitor quests',
+      );
+      if (auth.error) return auth.error;
+      const ch = auth.ch!;
+      const vote: 'accept' | 'decline' = payload.vote === 'decline' ? 'decline' : 'accept';
+      visitor.votes = visitor.votes || {};
+      visitor.votes[ch.id] = vote;
+    }
+
+    const activeParty = getActivePartyAdventurers(ctx.state);
+    const partyIds = activeParty.length > 0 ? activeParty.map((c) => c.id) : Object.keys(ctx.state.characters || {});
+    let acceptCount = 0;
+    let declineCount = 0;
+    let votedCount = 0;
+    for (const id of partyIds) {
+      const v = visitor.votes?.[id];
+      if (v === 'accept') {
+        acceptCount += 1;
+        votedCount += 1;
+      } else if (v === 'decline') {
+        declineCount += 1;
+        votedCount += 1;
+      }
+    }
+
+    const consensusReached =
+      forceAccept ||
+      (partyIds.length > 0 && votedCount >= partyIds.length && acceptCount >= declineCount) ||
+      (partyIds.length === 0 && Object.values(visitor.votes || {}).some((v) => v === 'accept'));
+
+    let mainQuest = (ctx.state.mainQuests || []).find(
+      (q) => q.id === visitor.spawnedQuestId || q.linkedVisitorId === visitor.id,
+    );
+
+    if (consensusReached && !visitor.questAccepted) {
+      visitor.questAccepted = true;
+      if (visitor.questOffer) {
+        mainQuest = createMainQuestFromVisitorOffer(ctx, settlement.floor || 1, visitor.id, visitor.questOffer);
+        visitor.spawnedQuestId = mainQuest.id;
+        pushSystemToast(ctx, {
+          title: `MAIN QUEST ACCEPTED: ${mainQuest.title.toUpperCase()}`,
+          message: `The party agreed to aid ${visitor.name}. Pinned as active Main Quest.`,
+          category: 'story',
+        });
+        recordChronicleEvent(ctx.state, {
+          floor: settlement.floor || 1,
+          category: 'story',
+          actor: visitor.name,
+          summary: `Main Quest Accepted: ${mainQuest.title} — ${visitor.name} warned the Adventurers${mainQuest.factionTag ? ` of ${mainQuest.factionTag}` : ''}.`,
+        });
+      }
+    }
+
+    commitState(ctx);
+    return {
+      ok: true,
+      settlement,
+      visitor,
+      ...(mainQuest ? { mainQuest } : {}),
+    };
+  }
+
+  if (sub === 'dismiss_visitor') {
+    if (!isDm) return { status: 403, error: 'Only the Dungeon Master can dismiss visitors.' };
+    if (payload.settlementId && settlement.id !== String(payload.settlementId)) {
+      return { status: 404, error: 'Target settlement not found.' };
+    }
+    const visitorId = String(payload.visitorId || '').trim();
+    settlement.eventVisitors = (settlement.eventVisitors || []).filter((v) => v.id !== visitorId);
+    if (settlement.activeCutscene && (!visitorId || settlement.activeCutscene.visitorId === visitorId)) {
+      settlement.activeCutscene = null;
+    }
+    commitState(ctx);
+    return { ok: true, settlement };
+  }
+
   if (sub === 'invite_npc') {
     const beatId = String(payload.beatId || '');
     const tokenId = String(payload.tokenId || '');

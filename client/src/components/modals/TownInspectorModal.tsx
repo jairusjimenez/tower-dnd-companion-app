@@ -15,7 +15,9 @@ import {
   type InventoryItem,
   type Settlement,
   type SettlementBuildingType,
+  type SettlementEventVisitor,
   type SettlementResident,
+  type TokenIconId,
 } from '@shared/index';
 import { InventoryItemSvg } from '../common/EquipmentIcons';
 import { TokenIconSvg } from '../common/TokenIconSvg';
@@ -35,6 +37,9 @@ export function TownInspectorModal({
   activeWorkshop,
   activeResident,
   activeRoyalty = null,
+  activeVisitor = null,
+  partyCount = 1,
+  isDm = false,
   isLocked,
   gold,
   stones,
@@ -51,6 +56,8 @@ export function TownInspectorModal({
   onPetitionRoyalty,
   onClaimRoyaltyTurnIn,
   onReturnToHomeSettlement,
+  onVoteVisitorQuest,
+  onOpenMainQuestJournal,
 }: {
   settlement: Settlement;
   allSettlements?: Settlement[];
@@ -58,6 +65,9 @@ export function TownInspectorModal({
   activeWorkshop: SettlementBuildingType | null;
   activeResident: SettlementResident | null;
   activeRoyalty?: CityRoyalty | null;
+  activeVisitor?: SettlementEventVisitor | null;
+  partyCount?: number;
+  isDm?: boolean;
   isLocked: boolean;
   gold: number;
   stones: number;
@@ -74,8 +84,10 @@ export function TownInspectorModal({
   onPetitionRoyalty?: (petitionType: 'donate_treasury' | 'tax_relief', royaltyId: string, amount?: number) => void;
   onClaimRoyaltyTurnIn?: (royaltyId: string, turnInId: string) => void;
   onReturnToHomeSettlement?: () => void;
+  onVoteVisitorQuest?: (visitorId: string, vote: 'accept' | 'decline', forceAccept?: boolean) => void;
+  onOpenMainQuestJournal?: () => void;
 }) {
-  const isOpen = Boolean(activeWorkshop || activeResident || activeRoyalty);
+  const isOpen = Boolean(activeWorkshop || activeResident || activeRoyalty || activeVisitor);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -358,6 +370,211 @@ export function TownInspectorModal({
                   </div>
                 );
               })()}
+            </div>
+          </div>
+        </div>
+      </div>,
+      document.body,
+    );
+  }
+
+  if (activeVisitor) {
+    const isBloodied = Boolean(activeVisitor.woundedAura || activeVisitor.trailFx === 'blood_drips');
+    const accent = isBloodied ? '#ef4444' : '#a855f7';
+    const glow = isBloodied ? 'rgba(220, 38, 38, 0.36)' : 'rgba(168, 85, 247, 0.34)';
+    const votes = activeVisitor.votes || {};
+    const acceptVotes = Object.values(votes).filter((v) => v === 'accept').length;
+    const declineVotes = Object.values(votes).filter((v) => v === 'decline').length;
+    const myVote = votes[ch.id];
+    const targetVotes = Math.max(1, partyCount);
+
+    return createPortal(
+      <div className="modal-backdrop rpg-sheet-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
+        <div
+          className="modal-card rpg-inspector-card rpg-sheet-card"
+          style={{
+            maxWidth: '460px',
+            width: '92vw',
+            padding: 0,
+            overflowX: 'hidden',
+            overflowY: 'auto',
+            borderColor: accent,
+            boxShadow: `0 0 28px ${glow}`,
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="rpg-inspector-banner" style={{ background: `linear-gradient(90deg, ${accent}, transparent)` }} />
+          <div className="rpg-sheet-handle" aria-hidden="true" />
+          <div style={{ padding: '16px 18px 18px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', gap: '8px' }}>
+              <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <span className="tag" style={{ borderColor: accent, color: '#fecaca', background: 'rgba(69,10,10,0.85)' }}>
+                  {isBloodied ? '🩸 ' : '✨ '}{activeVisitor.title}
+                </span>
+                {activeVisitor.factionTag && (
+                  <span className="tag tag-crimson">🜂 {activeVisitor.factionTag}</span>
+                )}
+                {activeVisitor.questAccepted && (
+                  <span className="tag tag-green">✓ Main Quest Active</span>
+                )}
+              </div>
+              <button type="button" className="btn btn-xs btn-outline readonly-allow" onClick={onClose}>
+                Close
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: '8px' }}>
+              <div
+                className="rpg-inspector-pedestal"
+                style={{
+                  borderColor: accent,
+                  boxShadow: `0 0 26px ${glow}, inset 0 0 16px rgba(0,0,0,0.85)`,
+                  position: 'relative',
+                }}
+              >
+                <TokenIconSvg
+                  type="npc"
+                  name={activeVisitor.name}
+                  iconId={(activeVisitor.iconId || 'knight') as TokenIconId}
+                  size={56}
+                />
+                {isBloodied && (
+                  <div aria-hidden="true" style={{ display: 'flex', gap: '6px', position: 'absolute', bottom: -5, left: '50%', transform: 'translateX(-50%)' }}>
+                    <span style={{ width: 6, height: 8, borderRadius: '50% 50% 60% 60%', background: '#dc2626', boxShadow: '0 0 4px #ef4444' }} />
+                    <span style={{ width: 5, height: 7, borderRadius: '50% 50% 60% 60%', background: '#b91c1c' }} />
+                    <span style={{ width: 6, height: 8, borderRadius: '50% 50% 60% 60%', background: '#dc2626' }} />
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <h3 style={{ margin: 0, color: isBloodied ? '#fca5a5' : '#e9d5ff', fontSize: '1.16rem' }}>
+                  {activeVisitor.name}
+                </h3>
+                <div className="small muted" style={{ marginTop: '2px' }}>
+                  {settlement.name} • Urgent Arrival
+                </div>
+              </div>
+            </div>
+
+            <div className="rpg-spell-body" style={{ width: '100%', marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {(activeVisitor.dialogue || []).map((line, idx) => (
+                <blockquote
+                  key={idx}
+                  className="rpg-spell-quote"
+                  style={{
+                    margin: 0,
+                    color: '#f8fafc',
+                    fontSize: '0.84rem',
+                    borderLeft: `3px solid ${accent}`,
+                    paddingLeft: '10px',
+                    textAlign: 'left',
+                  }}
+                >
+                  “{line}”
+                </blockquote>
+              ))}
+
+              {activeVisitor.questOffer && (
+                <div
+                  style={{
+                    marginTop: '6px',
+                    padding: '12px',
+                    borderRadius: '10px',
+                    background: 'rgba(15, 23, 42, 0.85)',
+                    border: `1px solid ${isBloodied ? 'rgba(239,68,68,0.45)' : 'rgba(168,85,247,0.4)'}`,
+                    textAlign: 'left',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                    <strong style={{ color: '#fde68a', fontSize: '0.94rem' }}>
+                      📜 Main Quest Offer: {activeVisitor.questOffer.title}
+                    </strong>
+                    <span className="tag tag-gold">
+                      +{activeVisitor.questOffer.xpReward} XP • +{activeVisitor.questOffer.goldReward}G
+                      {activeVisitor.questOffer.favorReward > 0 ? ` • +${activeVisitor.questOffer.favorReward} Favor` : ''}
+                    </span>
+                  </div>
+                  {activeVisitor.questOffer.summary && (
+                    <div className="small muted" style={{ marginTop: '5px', lineHeight: 1.4 }}>
+                      {activeVisitor.questOffer.summary}
+                    </div>
+                  )}
+                  <ul style={{ margin: '8px 0 0', paddingLeft: '18px', fontSize: '0.8rem', color: '#e2e8f0' }}>
+                    {(activeVisitor.questOffer.objectives || []).map((obj, idx) => (
+                      <li key={idx} style={{ marginBottom: '2px' }}>
+                        {obj}
+                      </li>
+                    ))}
+                  </ul>
+
+                  <div style={{ marginTop: '10px', paddingTop: '8px', borderTop: '1px solid rgba(148,163,184,0.2)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                      <span className="small" style={{ color: '#cbd5e1' }}>
+                        Party Consensus: <strong>{acceptVotes}/{targetVotes}</strong> Agreed
+                        {declineVotes > 0 ? ` (${declineVotes} Wait)` : ''}
+                      </span>
+                      {myVote && (
+                        <span className={`tag ${myVote === 'accept' ? 'tag-green' : 'tag-outline'}`}>
+                          Your Vote: {myVote === 'accept' ? 'Agree to Help' : 'Wait'}
+                        </span>
+                      )}
+                    </div>
+
+                    {!activeVisitor.questAccepted ? (
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        {onVoteVisitorQuest && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-gold readonly-allow"
+                              disabled={isLocked}
+                              onClick={() => onVoteVisitorQuest(activeVisitor.id, 'accept')}
+                            >
+                              ⚔️ Agree to Help
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline readonly-allow"
+                              disabled={isLocked}
+                              onClick={() => onVoteVisitorQuest(activeVisitor.id, 'decline')}
+                            >
+                              Wait
+                            </button>
+                            {isDm && (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-cyan readonly-allow"
+                                onClick={() => onVoteVisitorQuest(activeVisitor.id, 'accept', true)}
+                              >
+                                ✓ Accept for Party
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                        <span className="small" style={{ color: '#34d399', fontWeight: 700 }}>
+                          ✓ Main Quest activated &amp; pinned to top bar!
+                        </span>
+                        {onOpenMainQuestJournal && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-gold readonly-allow"
+                            onClick={() => {
+                              onClose();
+                              onOpenMainQuestJournal();
+                            }}
+                          >
+                            📜 Open Quest Journal
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
