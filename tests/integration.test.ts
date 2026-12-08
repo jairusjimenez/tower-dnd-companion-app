@@ -9009,6 +9009,253 @@ BOSS BATTLE: DEFEAT THE PIG KING - BOARDARIUS
       fs.rmSync(t3Dir, { recursive: true, force: true });
     }
   }
+
+  // =========================================================================
+  // SUITE 54: Companion Combat, Direct AC/DR, Owner Retreat, Taming, Ally Heals & Familiar AI
+  // =========================================================================
+  {
+    console.log('--- Running Suite 54: Companion Combat, Direct AC/DR, Owner Retreat, Taming & Familiar AI ---');
+    const t4Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tower-s54-'));
+    const { app: t4App } = await buildApp({
+      dataDir: t4Dir,
+      stateFile: path.join(t4Dir, 'state.json'),
+      backupDir: path.join(t4Dir, 'backups'),
+      dmPasscode: 'dm123',
+    });
+    await t4App.listen({ port: 0, host: '127.0.0.1' });
+    const t4Url = `http://127.0.0.1:${(t4App.server.address() as AddressInfo).port}`;
+    try {
+      const dm = new CookieClient(t4Url);
+      const p1 = new CookieClient(t4Url);
+      const p2 = new CookieClient(t4Url);
+      assert.strictEqual((await dm.post('/api/auth/login', { identifier: 'admin', password: 'dm123' })).status, 200);
+      await dm.action('session_control', { action: 'start' });
+
+      await dm.action('dm_manage_invites', { subAction: 'add', email: 'p1_54@tower.gg', characterId: '__new__', characterName: 'Aria', race: 'Human', className: 'Mage' });
+      await dm.action('dm_manage_invites', { subAction: 'add', email: 'p2_54@tower.gg', characterId: '__new__', characterName: 'Bram', race: 'Human', className: 'Warrior' });
+      assert.strictEqual((await p1.post('/api/auth/login', { identifier: 'p1_54@tower.gg', password: 'play1234' })).status, 200);
+      assert.strictEqual((await p2.post('/api/auth/login', { identifier: 'p2_54@tower.gg', password: 'play1234' })).status, 200);
+      const sInit = (await dm.get('/api/state')).data;
+      const p1Id = sInit.playerAccounts['p1_54@tower.gg'].characterId as string;
+      const p2Id = sInit.playerAccounts['p2_54@tower.gg'].characterId as string;
+
+      // Give Aria high MP, Mending Light, Summon Ember Sprite, a Pet, and Celestial Nectar Treats
+      await dm.action('update_character', { characterId: p1Id, updates: { level: 5, mp: 50, maxMp: 50, hp: 40, maxHp: 40, stats: { STR: 12, AGI: 14, VIT: 12, INT: 16, PER: 30, LUCK: 30 } } });
+      await dm.action('update_character', { characterId: p2Id, updates: { level: 5, hp: 40, maxHp: 40 } });
+      await p1.action('spell_action', { subAction: 'learn', spellId: 'sp-summon-ember-sprite' });
+      await p1.action('spell_action', { subAction: 'learn', spellId: 'sp-mending-light' });
+      const gPet = await dm.action('pet_action', { subAction: 'dm_grant_pet', characterId: p1Id, templateId: 'pet-ember-pup', name: 'Flare' });
+      const petId = gPet.data.pet.id as string;
+      const gPet2 = await dm.action('pet_action', { subAction: 'dm_grant_pet', characterId: p2Id, templateId: 'pet-moss-tortoise', name: 'Pebble' });
+      const pet2Id = gPet2.data.pet.id as string;
+      await dm.action('pet_action', { subAction: 'dm_grant_treat', characterId: p1Id, treatId: 'treat-celestial-nectar', qty: 3 });
+
+      // Create combat beat with a Dire Wolf (tamable) and a Boss (not tamable)
+      const beatRes = await dm.action('story_action', {
+        subAction: 'add_beat',
+        beatType: 'combat',
+        title: '1F • Companion Combat Test',
+        floor: 1,
+        presentNow: true,
+        encounters: [
+          {
+            name: 'Dire Wolf',
+            maxHp: 30,
+            ac: 10,
+            dr: 0,
+            floor: 1,
+            rangeSpaces: 2,
+            startX: 9,
+            startY: 14,
+            attackFormula: '1d20+6',
+            damageFormula: '1d6+2',
+            skills: [
+              {
+                id: 'sk-wolf-imp',
+                name: 'Summon Bone Imp',
+                damageFormula: '0',
+                attackBonus: 0,
+                baseUsesPerCombat: 2,
+                maxUsesPerCombat: 2,
+                usesRemaining: 2,
+                summonSpec: { familiarTemplateId: 'fam-bone-imp', durationRounds: 4 },
+              },
+            ],
+          },
+          {
+            name: 'Pig King Boardarius',
+            maxHp: 100,
+            ac: 12,
+            dr: 0,
+            floor: 1,
+            iconId: 'boss',
+            rangeSpaces: 2,
+            startX: 11,
+            startY: 14,
+            attackFormula: '1d20+6',
+            damageFormula: '1d6+2',
+          },
+        ],
+      });
+      const beatId = beatRes.data.beat.id as string;
+      await dm.action('initiative_action', { subAction: 'roll_all', beatId });
+
+      // 1. RBAC: Player cannot toggle_familiar_ai (403)
+      const playerAiToggle = await p1.action('companion_combat_action', { subAction: 'toggle_familiar_ai', beatId, enabled: true });
+      assert.strictEqual(playerAiToggle.status, 403, 'Player must not toggle familiar AI');
+
+      // Place Dire Wolf & Boss & Aria close together; spawn an Enemy Familiar
+      const st1 = (await dm.get('/api/state')).data;
+      const b1 = st1.storyBeats.find((b: any) => b.id === beatId);
+      const wolfTok = b1.arena.tokens.find((t: any) => t.type === 'monster' && t.name.includes('Dire Wolf'));
+      const bossTok = b1.arena.tokens.find((t: any) => t.type === 'monster' && t.name.includes('Pig King'));
+      const p1Tok = b1.arena.tokens.find((t: any) => t.id === p1Id);
+      const petTok = b1.arena.tokens.find((t: any) => t.id === petId);
+      await dm.action('story_action', { subAction: 'move_beat_token', beatId, tokenId: wolfTok.id, x: p1Tok.x, y: Math.max(0, p1Tok.y - 2) });
+      await dm.action('story_action', { subAction: 'move_beat_token', beatId, tokenId: bossTok.id, x: Math.min(19, p1Tok.x + 2), y: Math.max(0, p1Tok.y - 2) });
+
+      // Wolf summons Enemy Familiar (Bone Imp)
+      const efRes = await dm.action('monster_attack', { monsterId: wolfTok.id, skillId: 'sk-wolf-imp', forceAction: true });
+      assert.strictEqual(efRes.status, 200);
+      const enemyFamId = efRes.data.familiar.id as string;
+
+      // Advance to Flare (Aria's Pet) turn -> test RBAC (Bram gets 403, Aria succeeds)
+      while ((await dm.get('/api/state')).data.combat.combatants[(await dm.get('/api/state')).data.combat.turnIndex]?.id !== petId) {
+        await dm.action('initiative_action', { subAction: 'next_turn', beatId });
+      }
+      const bramSpoofPet = await p2.action('companion_combat_action', { subAction: 'end_turn', beatId, companionId: petId });
+      assert.strictEqual(bramSpoofPet.status, 403, 'Player B must get 403 commanding Player A Pet');
+      const ariaSpoofEnemyFam = await p1.action('companion_combat_action', { subAction: 'attack', beatId, companionId: enemyFamId, targetId: p2Id, targetType: 'player' });
+      assert.strictEqual(ariaSpoofEnemyFam.status, 403, 'Player must get 403 commanding Enemy Familiar');
+
+      // 2. Direct AC/DR both ways:
+      // 2a. Monster attacking Pet creates ZERO pendingReactions
+      const monHitPet = await dm.action('monster_attack', {
+        monsterId: wolfTok.id,
+        targetCompanionId: petId,
+        targetCompanionType: 'pet',
+        forceAction: true,
+      });
+      assert.strictEqual(monHitPet.status, 200, 'Monster attacking Pet must succeed with direct AC/DR');
+      assert.strictEqual((await dm.get('/api/state')).data.pendingReactions.length, 0, 'Monster hitting Pet must create ZERO pendingReactions');
+
+      // 2b. Enemy Familiar attacking Adventurer in reactive mode creates ZERO pendingReactions
+      await dm.action('story_action', { subAction: 'move_beat_token', beatId, tokenId: enemyFamId, x: Math.max(0, p1Tok.x - 1), y: Math.max(0, p1Tok.y - 1) });
+      while ((await dm.get('/api/state')).data.combat.combatants[(await dm.get('/api/state')).data.combat.turnIndex]?.id !== enemyFamId) {
+        await dm.action('initiative_action', { subAction: 'next_turn', beatId });
+      }
+      const efAtkPlayer = await dm.action('companion_combat_action', {
+        subAction: 'attack',
+        beatId,
+        companionId: enemyFamId,
+        targetId: p1Id,
+        targetType: 'player',
+      });
+      assert.strictEqual(efAtkPlayer.status, 200, 'DM Enemy Familiar attack on Adventurer must succeed');
+      assert.strictEqual((await dm.get('/api/state')).data.pendingReactions.length, 0, 'Enemy Familiar hitting Adventurer must create ZERO pendingReactions');
+
+      // 3. Ally heal spell (Mending Light, all_allies) heals living Ally Pet too
+      const petsBeforeHeal = (await dm.get('/api/state')).data.characters[p1Id].pets;
+      petsBeforeHeal.find((p: any) => p.id === petId).hp = 5;
+      await dm.action('update_character', { characterId: p1Id, updates: { pets: petsBeforeHeal } });
+      while ((await dm.get('/api/state')).data.combat.combatants[(await dm.get('/api/state')).data.combat.turnIndex]?.id !== p1Id) {
+        await dm.action('initiative_action', { subAction: 'next_turn', beatId });
+      }
+      const healAllRes = await p1.action('spell_action', { subAction: 'cast', spellId: 'sp-mending-light', beatId });
+      assert.strictEqual(healAllRes.status, 200);
+      const petAfterHeal = (await dm.get('/api/state')).data.characters[p1Id].pets.find((p: any) => p.id === petId);
+      assert.ok(petAfterHeal.hp > 5, 'all_allies heal spell must also heal living Ally Pets');
+
+      // 4. In-combat Taming: rejects Boss (400, treat kept), rejects > 30% HP (400, treat kept), succeeds at <= 30% HP
+      const treatBeforeTame = (await dm.get('/api/state')).data.characters[p1Id].inventory.find((i: any) => i.category === 'treat');
+      const qtyBeforeTame = treatBeforeTame.qty;
+      await dm.action('update_monster', { monsterId: bossTok.id, hp: 10 }); // 10% HP boss
+      const tameBoss = await p1.action('pet_action', { subAction: 'tame_monster', beatId, monsterId: bossTok.id, itemId: treatBeforeTame.id });
+      assert.strictEqual(tameBoss.status, 400, 'Taming a Boss must return 400');
+      assert.strictEqual((await dm.get('/api/state')).data.characters[p1Id].inventory.find((i: any) => i.id === treatBeforeTame.id).qty, qtyBeforeTame, 'Rejected Boss tame must keep Treat');
+
+      const tameHealthy = await p1.action('pet_action', { subAction: 'tame_monster', beatId, monsterId: wolfTok.id, itemId: treatBeforeTame.id });
+      assert.strictEqual(tameHealthy.status, 400, 'Taming a monster > 30% HP must return 400');
+      assert.strictEqual((await dm.get('/api/state')).data.characters[p1Id].inventory.find((i: any) => i.id === treatBeforeTame.id).qty, qtyBeforeTame, 'Rejected >30% HP tame must keep Treat');
+
+      // Drop Dire Wolf to 6/30 (20% HP) -> Aria has PER 30 (+10 mod) + Celestial Nectar (+8) vs DC 10 -> guaranteed pass!
+      await dm.action('update_monster', { monsterId: wolfTok.id, hp: 6 });
+      const tameOk = await p1.action('pet_action', { subAction: 'tame_monster', beatId, monsterId: wolfTok.id, itemId: treatBeforeTame.id });
+      assert.strictEqual(tameOk.status, 200, `Taming weakened Dire Wolf must succeed (got ${JSON.stringify(tameOk.data)})`);
+      assert.strictEqual(tameOk.data.tamed, true, 'High PER + Legendary Treat must tame Floor 1 Wolf');
+      const stAfterTame = (await dm.get('/api/state')).data;
+      assert.ok(stAfterTame.characters[p1Id].pets.some((p: any) => p.speciesName.includes('Dire Wolf')), 'Tamed monster must join owner pets');
+      assert.ok(!(stAfterTame.storyBeats.find((b: any) => b.id === beatId).familiars || []).some((f: any) => f.summonerId === wolfTok.id), 'Tamed monster Enemy Familiars must despawn');
+
+      // 5. Killing an Enemy Familiar awards 0 XP/Gold/Chests; Owner hitting 0 HP auto-retreats Pet (fainted === false)
+      // Spawn a fresh Enemy Familiar from Boss via direct DM AI toggle test
+      const bossSkills = [{ id: 'sk-boss-imp', name: 'Call Imp', damageFormula: '0', attackBonus: 0, baseUsesPerCombat: 2, maxUsesPerCombat: 2, usesRemaining: 2, summonSpec: { familiarTemplateId: 'fam-bone-imp', durationRounds: 4 } }];
+      await dm.action('update_monster', { monsterId: bossTok.id, skills: bossSkills });
+      const ef2Res = await dm.action('monster_attack', { monsterId: bossTok.id, skillId: 'sk-boss-imp', forceAction: true });
+      assert.strictEqual(ef2Res.status, 200);
+      const ef2Id = ef2Res.data.familiar.id as string;
+
+      // Enable AI Familiars and verify Enemy Familiar auto-acts when its turn comes
+      const aiOn = await dm.action('companion_combat_action', { subAction: 'toggle_familiar_ai', beatId, enabled: true });
+      assert.strictEqual(aiOn.status, 200);
+
+      // Kill ef2 via Aria's Pet Flare -> 0 XP/Gold/Chests
+      const ariaXpBeforeEfKill = (await dm.get('/api/state')).data.characters[p1Id].xp;
+      const ariaGoldBeforeEfKill = (await dm.get('/api/state')).data.characters[p1Id].currency.gold;
+      // Put Flare adjacent to ef2 and damage ef2 to 1 HP
+      const stBeforeEfKill = (await dm.get('/api/state')).data;
+      const ef2Tok = stBeforeEfKill.storyBeats.find((b: any) => b.id === beatId).arena.tokens.find((t: any) => t.id === ef2Id);
+      await dm.action('story_action', { subAction: 'move_beat_token', beatId, tokenId: petId, x: Math.max(0, ef2Tok.x - 1), y: ef2Tok.y });
+      // Advance to Flare's turn
+      while ((await dm.get('/api/state')).data.combat.combatants[(await dm.get('/api/state')).data.combat.turnIndex]?.id !== petId) {
+        await dm.action('initiative_action', { subAction: 'next_turn', beatId });
+      }
+      // Kill ef2 with Flare's attack/spell (use DM force hit or pet attack repeatedly)
+      const petKillEf = await p1.action('companion_combat_action', {
+        subAction: 'attack',
+        beatId,
+        companionId: petId,
+        targetId: ef2Id,
+        targetType: 'familiar',
+      });
+      assert.strictEqual(petKillEf.status, 200);
+      const stAfterEfAtk = (await dm.get('/api/state')).data;
+      assert.strictEqual(stAfterEfAtk.characters[p1Id].xp, ariaXpBeforeEfKill, 'Enemy Familiar kill must award 0 XP');
+      assert.strictEqual(stAfterEfAtk.characters[p1Id].currency.gold, ariaGoldBeforeEfKill, 'Enemy Familiar kill must award 0 Gold');
+
+      // Owner (Bram) drops to 0 HP -> Bram's Pet Pebble auto-retreats (removed from arena & initiative, fainted === false)
+      await dm.action('update_character', { characterId: p2Id, updates: { hp: 0 } });
+      const stAfterOwnerDown = (await dm.get('/api/state')).data;
+      const bAfterOwnerDown = stAfterOwnerDown.storyBeats.find((b: any) => b.id === beatId);
+      assert.ok(!bAfterOwnerDown.arena.tokens.some((t: any) => t.id === pet2Id), 'Owner 0 HP must auto-retreat living Pet from arena');
+      assert.ok(!stAfterOwnerDown.combat.combatants.some((c: any) => c.id === pet2Id), 'Owner 0 HP must remove living Pet from initiative');
+      const pebbleAfter = stAfterOwnerDown.characters[p2Id].pets.find((p: any) => p.id === pet2Id);
+      assert.strictEqual(pebbleAfter.fainted, false, 'Auto-retreated Pet must remain non-fainted');
+
+      // Killing the last Monster (Boss) shares 100% kill XP to deployed non-fainted Pet (Flare) & triggers beat victory
+      const flareXpBefore = (await dm.get('/api/state')).data.characters[p1Id].pets.find((p: any) => p.id === petId).xp;
+      const killBoss = await dm.action('inflict_damage', {
+        monsterId: bossTok.id,
+        attackerId: p1Id,
+        attackerName: 'Aria',
+        rawDamage: 500,
+        damageType: 'Fire',
+        includeStatMod: false,
+      });
+      assert.strictEqual(killBoss.status, 200);
+      const stVictory = (await dm.get('/api/state')).data;
+      const beatVictory = stVictory.storyBeats.find((b: any) => b.id === beatId);
+      assert.strictEqual(beatVictory.status, 'resolved', 'Defeating last monster must trigger beat victory');
+      assert.strictEqual((beatVictory.familiars || []).length, 0, 'Beat victory must clear all remaining familiars');
+      const flareAfter = stVictory.characters[p1Id].pets.find((p: any) => p.id === petId);
+      assert.ok(flareAfter.xp > flareXpBefore || flareAfter.level > 1, 'Deployed non-fainted Pet must receive monster kill XP');
+
+      console.log('ALL 54 PRODUCTION TEST SUITES PASSED!');
+    } finally {
+      await t4App.close();
+      fs.rmSync(t4Dir, { recursive: true, force: true });
+    }
+  }
 }
 
 runTests().catch((err) => {

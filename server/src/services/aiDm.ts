@@ -1,5 +1,7 @@
 import { computeActiveEffectModifiers, computeReachableMoveCells, getTerrainEffectRule, isCombatBeat } from '../../../shared';
 import type { ActionRequestContext, ActionResult } from '../actions/types';
+import { companionCombatAction } from '../actions/companionActions';
+import { findFamiliarInBeat, findPetById } from './beatCombatSync';
 import { commitState, pushSystemToast } from './gameHelpers';
 import { applyTerrainOnEnter } from './terrainEffects';
 
@@ -23,7 +25,7 @@ export function runAiDmTurns(
     if (options?.beatId && options?.allowManualOverride) {
       return b.id === options.beatId;
     }
-    return Boolean(b.aiDmEnabled);
+    return Boolean(b.aiDmEnabled) || Boolean(b.aiFamiliarsEnabled) || (b.familiars || []).some((f) => Boolean(f.aiControlled));
   });
   if (!beat || !beat.arena) return;
   if ((ctx.state.pendingReactions || []).length > 0) return;
@@ -46,7 +48,90 @@ export function runAiDmTurns(
     if ((ctx.state.pendingReactions || []).length > 0) break;
 
     const active = ctx.state.combat.combatants[ctx.state.combat.turnIndex];
-    if (!active || active.type !== 'monster') break;
+    if (!active) break;
+
+    if (active.type === 'familiar') {
+      const fam = findFamiliarInBeat(beat, active.id);
+      const shouldAiAct = Boolean(fam && (fam.aiControlled || (fam.faction === 'enemy' && beat.aiFamiliarsEnabled)));
+      if (!fam || !shouldAiAct) break;
+      const famTok = (beat.arena.tokens || []).find((t) => t.id === fam.id);
+      if (!famTok || Number(fam.hp ?? 0) <= 0) {
+        handlers.initiativeAction(dmCtx, { subAction: 'next_turn', _fromAiDm: true });
+        continue;
+      }
+      const hostiles = (beat.arena.tokens || []).filter((t) => {
+        if (fam.faction === 'enemy') {
+          if (t.type === 'player') return Number(ctx.state.characters[t.id]?.hp ?? 0) > 0;
+          if (t.type === 'pet') {
+            const p = findPetById(ctx.state, t.id);
+            return Boolean(p && !p.pet.fainted && Number(p.pet.hp ?? 0) > 0);
+          }
+          if (t.type === 'familiar' && t.faction === 'ally') {
+            const af = findFamiliarInBeat(beat, t.id);
+            return Boolean(af && Number(af.hp ?? 0) > 0);
+          }
+          return false;
+        }
+        if (t.type === 'monster') {
+          const m = (ctx.state.monsters || []).find((mm) => mm.id === t.id);
+          return Boolean(m && Number(m.hp ?? 0) > 0);
+        }
+        if (t.type === 'familiar' && t.faction === 'enemy') {
+          const ef = findFamiliarInBeat(beat, t.id);
+          return Boolean(ef && Number(ef.hp ?? 0) > 0);
+        }
+        return false;
+      });
+      if (hostiles.length === 0) break;
+      let nearest = hostiles[0];
+      let bestDist = Math.max(Math.abs(nearest.x - famTok.x), Math.abs(nearest.y - famTok.y));
+      for (const ht of hostiles.slice(1)) {
+        const d = Math.max(Math.abs(ht.x - famTok.x), Math.abs(ht.y - famTok.y));
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = ht;
+        }
+      }
+      const famRange = Math.max(1, Number(fam.rangeSpaces || 1));
+      if (bestDist > famRange && !famTok.hasMovedThisTurn) {
+        const reachable = computeReachableMoveCells({
+          startX: famTok.x,
+          startY: famTok.y,
+          maxSpaces: Math.max(1, Number(fam.speedSpaces || 4)),
+          cols: beat.arena.cols,
+          rows: beat.arena.rows,
+          terrain: beat.arena.terrain,
+        });
+        const occupied = new Set((beat.arena.tokens || []).filter((t) => t.id !== famTok.id).map((t) => `${t.x},${t.y}`));
+        let bestCell: { x: number; y: number } | null = null;
+        let bestCheb = bestDist;
+        for (const c of reachable.cells) {
+          if (occupied.has(`${c.x},${c.y}`)) continue;
+          const cheb = Math.max(Math.abs(nearest.x - c.x), Math.abs(nearest.y - c.y));
+          if (cheb < bestCheb) {
+            bestCheb = cheb;
+            bestCell = c;
+          }
+        }
+        if (bestCell) {
+          companionCombatAction(dmCtx, { subAction: 'move', beatId: beat.id, companionId: fam.id, x: bestCell.x, y: bestCell.y });
+          bestDist = bestCheb;
+        }
+      }
+      if (bestDist <= famRange) {
+        companionCombatAction(dmCtx, {
+          subAction: 'attack',
+          beatId: beat.id,
+          companionId: fam.id,
+          targetId: nearest.id,
+          targetType: nearest.type === 'player' ? 'player' : nearest.type === 'pet' ? 'pet' : nearest.type === 'familiar' ? 'familiar' : 'monster',
+        });
+      }
+      handlers.initiativeAction(dmCtx, { subAction: 'next_turn', _fromAiDm: true });
+      continue;
+    }
+
+    if (active.type !== 'monster' || (!beat.aiDmEnabled && !options?.allowManualOverride)) break;
 
     const mon = (ctx.state.monsters || []).find((m) => m.id === active.id);
     const monTok = (beat.arena.tokens || []).find((t) => t.id === active.id);
@@ -67,9 +152,18 @@ export function runAiDmTurns(
       continue;
     }
 
-    const livingPlayers = (beat.arena.tokens || []).filter(
-      (t) => t.type === 'player' && Number(ctx.state.characters[t.id]?.hp ?? 0) > 0,
-    );
+    const livingPlayers = (beat.arena.tokens || []).filter((t) => {
+      if (t.type === 'player') return Number(ctx.state.characters[t.id]?.hp ?? 0) > 0;
+      if (t.type === 'pet') {
+        const pf = findPetById(ctx.state, t.id);
+        return Boolean(pf && !pf.pet.fainted && Number(pf.pet.hp ?? 0) > 0);
+      }
+      if (t.type === 'familiar' && t.faction === 'ally') {
+        const af = findFamiliarInBeat(beat, t.id);
+        return Boolean(af && Number(af.hp ?? 0) > 0);
+      }
+      return false;
+    });
     if (livingPlayers.length === 0) break;
 
     let nearestPlayer = livingPlayers[0];
@@ -160,7 +254,9 @@ export function runAiDmTurns(
 
       handlers.monsterAttackAction(dmCtx, {
         monsterId: mon.id,
-        targetCharacterId: nearestPlayer.id,
+        ...(nearestPlayer.type === 'pet' || nearestPlayer.type === 'familiar'
+          ? { targetCompanionId: nearestPlayer.id, targetCompanionType: nearestPlayer.type }
+          : { targetCharacterId: nearestPlayer.id }),
         ...(pickedSkill ? { skillId: pickedSkill.id } : {}),
       });
 

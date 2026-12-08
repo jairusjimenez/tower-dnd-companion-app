@@ -51,11 +51,14 @@ import {
 import { getUnitTerrainCombatModifiers, type UnitTerrainCombatModifiers } from '../../services/terrainEffects';
 import {
   buildFamiliarCombatant,
+  findFamiliarInBeat,
+  findPetById,
   insertCombatantPreservingTurn,
   removeCombatantPreservingTurn,
   saveCombatSnapshotToBeat,
   sortCombatantsPreservingTurn,
 } from '../../services/beatCombatSync';
+import { applyDirectDamageToCompanion } from './damageAndReactions';
 import {
   type ActionRequestContext,
   type ActionResult,
@@ -257,6 +260,8 @@ export function updateMonsterAction(ctx: ActionRequestContext, payload: Record<s
       }
     }
     if (payload.hiddenFromPlayers !== undefined) mon.hiddenFromPlayers = Boolean(payload.hiddenFromPlayers);
+    if (payload.tamable !== undefined) mon.tamable = Boolean(payload.tamable);
+    if (Array.isArray(payload.skills)) mon.skills = payload.skills as MonsterSkill[];
     if (payload.floor !== undefined) {
       mon.floor = Number(payload.floor);
       const tok = ctx.state.map.tokens.find((t) => t.id === mon.id);
@@ -420,6 +425,73 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
     });
     commitState(ctx);
     return { ok: true, familiar: fam, monster: mon };
+  }
+
+  if (payload.targetCompanionId && (payload.targetCompanionType === 'pet' || payload.targetCompanionType === 'familiar')) {
+    const compId = String(payload.targetCompanionId);
+    const compType = payload.targetCompanionType as 'pet' | 'familiar';
+    const compBeat = (ctx.state.storyBeats || []).find(
+      (b) => b.status !== 'resolved' && (b.arena?.tokens || []).some((t) => t.id === mon.id) && (b.arena?.tokens || []).some((t) => t.id === compId),
+    ) || (ctx.state.storyBeats || []).find((b) => (b.arena?.tokens || []).some((t) => t.id === compId));
+    if (!compBeat?.arena) return { status: 404, error: 'Target companion arena not found.' };
+    const monTok = compBeat.arena.tokens.find((t) => t.id === mon.id);
+    const compTok = compBeat.arena.tokens.find((t) => t.id === compId);
+    if (!monTok || !compTok) return { status: 404, error: 'Monster or companion token not found.' };
+    const dist = spaceDistanceBetweenPoints(monTok.x, monTok.y, compTok.x, compTok.y);
+    const maxRange = Math.max(1, Number(mon.rangeSpaces || 1));
+    if (dist > maxRange && !payload.forceAction) {
+      return { status: 400, error: `${mon.name} is out of range (${dist}/${maxRange} spaces).` };
+    }
+
+    const targetAc =
+      compType === 'pet'
+        ? Number(findPetById(ctx.state, compId)?.pet.ac ?? 12)
+        : Number(findFamiliarInBeat(compBeat, compId)?.ac ?? 12);
+    const targetName = compTok.name;
+
+    if (usedSkill) {
+      usedSkill.usesRemaining = Math.max(0, Number(usedSkill.usesRemaining ?? 1) - 1);
+    }
+    const atkFormulaStr = usedSkill
+      ? `1d20${usedSkill.attackBonus >= 0 ? `+${usedSkill.attackBonus}` : usedSkill.attackBonus}`
+      : (mon.attackFormula || '1d20+5');
+    const dmgFormulaStr = usedSkill ? usedSkill.damageFormula : (mon.damageFormula || '1d8+3');
+    const atkRoll = rollDiceServer({ formula: atkFormulaStr });
+    const isCrit = Boolean(atkRoll.isCrit);
+    const isHit = isCrit || (!atkRoll.isFumble && atkRoll.total >= targetAc);
+
+    if (!isHit) {
+      pushArenaFx(ctx.state, {
+        beatId: compBeat.id,
+        kind: maxRange >= 2 ? 'ranged' : 'melee',
+        attackerId: mon.id,
+        targetId: compId,
+        from: { x: monTok.x, y: monTok.y },
+        to: { x: compTok.x, y: compTok.y },
+        miss: true,
+        unitPopups: [{ x: compTok.x, y: compTok.y, tokenId: compId, badge: 'MISS', tone: 'miss' }],
+      });
+      pushSystemToast(ctx, {
+        title: `${mon.name} MISSED ${targetName}`,
+        message: `${mon.name} rolled ${atkRoll.total} vs AC ${targetAc} against ${targetName} — MISS!`,
+        category: 'combat',
+      });
+      commitState(ctx);
+      return { ok: true, hit: false, attackRoll: atkRoll, targetAc, directCompanionHit: true };
+    }
+
+    const dmgRoll = rollDiceServer({ formula: dmgFormulaStr });
+    const rawDmg = isCrit ? dmgRoll.total * 2 : dmgRoll.total;
+    const outcome = applyDirectDamageToCompanion(ctx, compBeat, compId, compType, rawDmg, {
+      attackerId: mon.id,
+      attackerName: mon.name,
+      damageType: 'Physical',
+      isCrit,
+      fromPos: { x: monTok.x, y: monTok.y },
+      fxKind: maxRange >= 2 ? 'ranged' : 'melee',
+    });
+    commitState(ctx);
+    return { ok: true, hit: true, attackRoll: atkRoll, targetAc, outcome, directCompanionHit: true };
   }
 
   if (!targetChar) return { status: 404, error: 'Target player character not found.' };

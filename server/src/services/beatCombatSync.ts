@@ -302,6 +302,30 @@ export function clearBeatFamiliars(state: GameState, beat: StoryBeat): void {
   beat.familiars = [];
 }
 
+export function retreatOwnerCompanionsOnDown(state: GameState, ownerCharId: string): { retreatedPets: string[]; despawnedFamiliars: string[] } {
+  const retreatedPets: string[] = [];
+  const despawnedFamiliars: string[] = [];
+  const ch = state.characters?.[ownerCharId];
+  const ownedPetIds = new Set((ch?.pets || []).map((p) => p.id));
+
+  for (const beat of state.storyBeats || []) {
+    if (!beat?.arena || beat.status === 'resolved' || beat.status === 'failed') continue;
+    // Retreat living active pets (keep fainted === false!)
+    const petToks = (beat.arena.tokens || []).filter(
+      (t) => t.type === 'pet' && (t.ownerCharacterId === ownerCharId || ownedPetIds.has(t.id)),
+    );
+    for (const pt of petToks) {
+      retreatedPets.push(pt.name);
+      beat.arena.tokens = beat.arena.tokens.filter((t) => t.id !== pt.id);
+      removeCombatantPreservingTurn(state, pt.id);
+    }
+    // Despawn Ally Familiars summoned by this Adventurer
+    const removedFams = despawnSummonerFamiliars(state, beat, ownerCharId);
+    despawnedFamiliars.push(...removedFams);
+  }
+  return { retreatedPets, despawnedFamiliars };
+}
+
 export function isCombatantValidForBeat(state: GameState, beat: StoryBeat, combatant: Combatant): boolean {
   if (combatant.type === 'player') {
     return Boolean(state.characters?.[combatant.id]);

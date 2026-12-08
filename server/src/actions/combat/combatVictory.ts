@@ -5,6 +5,7 @@ import {
   getFloorLootProfile,
   getMonsterXpReward,
   getChestDefaultsForFloor,
+  grantPetXp,
   isBossToken,
   isCombatBeat,
   scaleLootDropForFloor,
@@ -31,6 +32,7 @@ import { syncLinkedExplorationOnCombatEnd } from '../explorationActions';
 import { syncLinkedExplorationHubOnBeatEnd } from '../explorationHubActions';
 import { syncLinkedSettlementBuildOnCombatEnd } from '../settlementBuildActions';
 import { grantBeatCompletionUnlocks } from '../../services/beatUnlocks';
+import { clearBeatFamiliars, despawnSummonerFamiliars, findPetById } from '../../services/beatCombatSync';
 import { type ActionRequestContext } from '../types';
 
 export function checkAndTriggerBeatVictory(ctx: ActionRequestContext, beat: StoryBeat | null | undefined): boolean {
@@ -60,6 +62,7 @@ export function checkAndTriggerBeatVictory(ctx: ActionRequestContext, beat: Stor
   ctx.state.combat.active = false;
   ctx.state.pendingReactions = [];
   ctx.state.lastResolvedClash = null;
+  clearBeatFamiliars(ctx.state, beat);
   clearPartyCombatEffects(ctx);
   pushSystemToast(ctx, {
     title: 'VICTORY!',
@@ -131,6 +134,24 @@ export function awardMonsterDefeatLoot(
 
   const xpGained = Math.max(0, Number(monster.loot?.xp || getMonsterXpReward(monFloor)));
   const xpRes = xpGained > 0 ? grantXpToCharacter(ctx.state, killerChar, xpGained) : { levelsGained: 0, level: killerChar.level };
+
+  // Share 100% monster kill XP to all deployed non-fainted Pets on the arena (capped at owner.level)
+  if (xpGained > 0 && opts?.dropBeat?.arena) {
+    const awardedPetIds = new Set<string>();
+    for (const tok of opts.dropBeat.arena.tokens || []) {
+      if (tok.type !== 'pet' || awardedPetIds.has(tok.id)) continue;
+      const found = findPetById(ctx.state, tok.id);
+      if (!found || found.pet.fainted || Number(found.pet.hp ?? 0) <= 0) continue;
+      awardedPetIds.add(tok.id);
+      const pRes = grantPetXp(found.pet, xpGained, found.owner.level);
+      if (pRes.leveledUp) {
+        logPlayerHistory(ctx.state, found.owner.id, 'xp', `Pet ${found.pet.name} grew to Level ${found.pet.level} (+${xpGained} XP)!`);
+      }
+    }
+  }
+  if (opts?.dropBeat) {
+    despawnSummonerFamiliars(ctx.state, opts.dropBeat, monster.id);
+  }
 
   const explicitGold = Number(monster.loot?.gold || 0);
   const dropGold = rolledDrops.reduce((s, d) => s + d.scaledGold, 0);

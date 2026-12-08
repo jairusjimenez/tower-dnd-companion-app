@@ -38,6 +38,8 @@ import { manifestSpellFromPrompt } from '../services/spellCrafter';
 import { applyElementalTerrainCombo } from '../services/terrainEffects';
 import {
   buildFamiliarCombatant,
+  findFamiliarInBeat,
+  findPetById,
   insertCombatantPreservingTurn,
   saveCombatSnapshotToBeat,
 } from '../services/beatCombatSync';
@@ -570,7 +572,44 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
           ally.hp = Math.min(ally.maxHp, ally.hp + healAmt);
           syncCharacterDerived(ctx, ally.id);
         }
-        effectNotes.push(`Healed party +${healAmt} HP (${castHealFormula})`);
+        // Also heal living Ally Pets & Ally Familiars on the active beat arena
+        if (castBeat?.arena) {
+          for (const tok of castBeat.arena.tokens || []) {
+            if (tok.type === 'pet') {
+              const found = findPetById(ctx.state, tok.id);
+              if (found && !found.pet.fainted && Number(found.pet.hp ?? 0) > 0) {
+                found.pet.hp = Math.min(found.pet.maxHp, found.pet.hp + healAmt);
+                tok.hp = found.pet.hp;
+              }
+            } else if (tok.type === 'familiar' && tok.faction === 'ally') {
+              const fam = findFamiliarInBeat(castBeat, tok.id);
+              if (fam && Number(fam.hp ?? 0) > 0) {
+                fam.hp = Math.min(Number(fam.maxHp ?? 1), Number(fam.hp ?? 0) + healAmt);
+                tok.hp = fam.hp;
+              }
+            }
+          }
+        }
+        effectNotes.push(`Healed party & companions +${healAmt} HP (${castHealFormula})`);
+      } else if (payload.targetCompanionId && (payload.targetCompanionType === 'pet' || payload.targetCompanionType === 'familiar')) {
+        const cid = String(payload.targetCompanionId);
+        if (payload.targetCompanionType === 'pet') {
+          const found = findPetById(ctx.state, cid);
+          if (found && !found.pet.fainted && Number(found.pet.hp ?? 0) > 0) {
+            found.pet.hp = Math.min(found.pet.maxHp, found.pet.hp + healAmt);
+            const tok = castBeat?.arena?.tokens?.find((t) => t.id === cid);
+            if (tok) tok.hp = found.pet.hp;
+            effectNotes.push(`Healed Pet ${found.pet.name} +${healAmt} HP (${castHealFormula})`);
+          }
+        } else {
+          const fam = findFamiliarInBeat(castBeat, cid);
+          if (fam && fam.faction === 'ally' && Number(fam.hp ?? 0) > 0) {
+            fam.hp = Math.min(Number(fam.maxHp ?? 1), Number(fam.hp ?? 0) + healAmt);
+            const tok = castBeat?.arena?.tokens?.find((t) => t.id === cid);
+            if (tok) tok.hp = fam.hp;
+            effectNotes.push(`Healed Familiar ${fam.name} +${healAmt} HP (${castHealFormula})`);
+          }
+        }
       } else {
         targetChar.hp = Math.min(targetChar.maxHp, targetChar.hp + healAmt);
         syncCharacterDerived(ctx, targetChar.id);

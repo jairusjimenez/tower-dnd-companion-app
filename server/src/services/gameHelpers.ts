@@ -36,6 +36,7 @@ import {
 import {
   buildPlayerCombatant,
   removeCombatantPreservingTurn,
+  retreatOwnerCompanionsOnDown,
   saveCombatSnapshotToBeat,
   sortCombatantsPreservingTurn,
 } from './beatCombatSync';
@@ -579,6 +580,18 @@ export function syncCharacterDerived(ctx: ActionRequestContext, charId: string):
     ctx.state.pendingReactions = (ctx.state.pendingReactions || []).filter(
       (r) => r.targetCharacterId !== charId,
     );
+    const { retreatedPets, despawnedFamiliars } = retreatOwnerCompanionsOnDown(ctx.state, charId);
+    if (retreatedPets.length > 0 || despawnedFamiliars.length > 0) {
+      saveCombatSnapshotToBeat(ctx.state);
+      const parts: string[] = [];
+      if (retreatedPets.length > 0) parts.push(`${retreatedPets.join(', ')} retreated to guard ${ch.name}`);
+      if (despawnedFamiliars.length > 0) parts.push(`${despawnedFamiliars.join(', ')} faded away`);
+      pushSystemToast(ctx, {
+        title: 'COMPANIONS RETREATED',
+        message: parts.join(' • '),
+        category: 'combat',
+      });
+    }
   } else if (cbIdx >= 0) {
     const cb = ctx.state.combat.combatants[cbIdx];
     cb.name = ch.name;

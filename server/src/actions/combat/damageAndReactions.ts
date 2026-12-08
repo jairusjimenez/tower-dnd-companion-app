@@ -35,6 +35,13 @@ import {
   type StoryBeat,
   type UnitEffectSpec,
 } from '../../../../shared';
+import {
+  despawnFamiliar,
+  findFamiliarInBeat,
+  findPetById,
+  removeCombatantPreservingTurn,
+  saveCombatSnapshotToBeat,
+} from '../../services/beatCombatSync';
 import { rollDiceServer } from '../../services/dice';
 import {
   applyDamageWithTempHp,
@@ -1481,4 +1488,166 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
     attackAreaModifier: effectivePlayerMod,
     affectedCells: playerAffectedCells,
   };
+}
+
+export function applyDirectDamageToCompanion(
+  ctx: ActionRequestContext,
+  beat: StoryBeat,
+  targetId: string,
+  targetType: 'pet' | 'familiar',
+  rawDamage: number,
+  opts?: {
+    attackerId?: string;
+    attackerName?: string;
+    damageType?: string;
+    isCrit?: boolean;
+    fromPos?: { x: number; y: number } | null;
+    fxKind?: 'melee' | 'ranged' | 'spell';
+    element?: string;
+  },
+): {
+  ok: boolean;
+  finalDamage: number;
+  remainingHp: number;
+  defeated: boolean;
+  targetName: string;
+} {
+  const attackerName = opts?.attackerName || 'Enemy';
+  const damageType = opts?.damageType || 'Physical';
+  const tgtTok = (beat.arena?.tokens || []).find((t) => t.id === targetId);
+
+  if (targetType === 'pet') {
+    const found = findPetById(ctx.state, targetId);
+    if (!found || found.pet.fainted || Number(found.pet.hp ?? 0) <= 0) {
+      return { ok: false, finalDamage: 0, remainingHp: 0, defeated: false, targetName: 'Pet' };
+    }
+    const { pet } = found;
+    const effMods = computeActiveEffectModifiers(pet.activeEffects);
+    const dr = Math.max(0, Number(pet.dr || 0) + effMods.drDelta);
+    const finalDamage = Math.max(1, Math.round(rawDamage) - dr);
+    pet.hp = Math.max(0, Number(pet.hp || 0) - finalDamage);
+    const defeated = pet.hp <= 0;
+    if (defeated) {
+      pet.hp = 0;
+      pet.fainted = true;
+      pet.activeEffects = [];
+      if (beat.arena?.tokens) {
+        beat.arena.tokens = beat.arena.tokens.filter((t) => t.id !== pet.id);
+      }
+      removeCombatantPreservingTurn(ctx.state, pet.id);
+      saveCombatSnapshotToBeat(ctx.state, beat.id);
+      pushSystemToast(ctx, {
+        title: 'PET FAINTED!',
+        message: `${pet.name} fainted and retreated! Recover via Rest or healing potion out of combat.`,
+        category: 'combat',
+      });
+    } else {
+      if (tgtTok) tgtTok.hp = pet.hp;
+      const cb = (ctx.state.combat?.combatants || []).find((c) => c.id === pet.id);
+      if (cb) cb.hp = pet.hp;
+    }
+    if (tgtTok) {
+      pushArenaFx(ctx.state, {
+        beatId: beat.id,
+        kind: opts?.fxKind || 'melee',
+        attackerId: opts?.attackerId,
+        targetId: pet.id,
+        from: opts?.fromPos || { x: tgtTok.x, y: tgtTok.y },
+        to: { x: tgtTok.x, y: tgtTok.y },
+        element: opts?.element,
+        damage: finalDamage,
+        crit: Boolean(opts?.isCrit),
+        unitPopups: [
+          {
+            x: tgtTok.x,
+            y: tgtTok.y,
+            tokenId: pet.id,
+            badge: defeated ? 'FAINTED' : opts?.isCrit ? 'CRIT' : 'HIT',
+            value: `-${finalDamage} HP`,
+            tone: opts?.isCrit ? 'crit' : 'hit',
+          },
+        ],
+      });
+    }
+    ctx.state.combatLog.unshift({
+      id: `cblog-${Date.now()}-${crypto.randomInt(10, 99)}`,
+      beatId: beat.id,
+      timestamp: new Date().toISOString(),
+      attacker: attackerName,
+      target: pet.name,
+      targetId: pet.id,
+      rawDamage,
+      finalDamage,
+      damageType,
+      isCrit: Boolean(opts?.isCrit),
+      remainingHp: pet.hp,
+      maxHp: pet.maxHp,
+      summary: `${attackerName} hit Pet ${pet.name} for ${finalDamage} ${damageType} damage (${pet.hp}/${pet.maxHp} HP)${defeated ? ' — FAINTED!' : ''}.`,
+    });
+    return { ok: true, finalDamage, remainingHp: pet.hp, defeated, targetName: pet.name };
+  }
+
+  const fam = findFamiliarInBeat(beat, targetId);
+  if (!fam || Number(fam.hp ?? 0) <= 0) {
+    return { ok: false, finalDamage: 0, remainingHp: 0, defeated: false, targetName: 'Familiar' };
+  }
+  const effMods = computeActiveEffectModifiers(fam.activeEffects);
+  const dr = Math.max(0, Number(fam.dr || 0) + effMods.drDelta);
+  const finalDamage = Math.max(1, Math.round(rawDamage) - dr);
+  const nextHp = Math.max(0, Number(fam.hp ?? 0) - finalDamage);
+  fam.hp = nextHp;
+  const defeated = nextHp <= 0;
+  if (defeated) {
+    // Zero XP, zero Gold, zero Chests on Familiar defeat
+    despawnFamiliar(ctx.state, beat, fam.id);
+    saveCombatSnapshotToBeat(ctx.state, beat.id);
+    pushSystemToast(ctx, {
+      title: 'FAMILIAR VANQUISHED',
+      message: `${fam.name} was shattered back into Tower mana!`,
+      category: 'combat',
+    });
+  } else {
+    if (tgtTok) tgtTok.hp = nextHp;
+    const cb = (ctx.state.combat?.combatants || []).find((c) => c.id === fam.id);
+    if (cb) cb.hp = nextHp;
+  }
+  if (tgtTok) {
+    pushArenaFx(ctx.state, {
+      beatId: beat.id,
+      kind: opts?.fxKind || 'melee',
+      attackerId: opts?.attackerId,
+      targetId: fam.id,
+      from: opts?.fromPos || { x: tgtTok.x, y: tgtTok.y },
+      to: { x: tgtTok.x, y: tgtTok.y },
+      element: opts?.element,
+      damage: finalDamage,
+      crit: Boolean(opts?.isCrit),
+      unitPopups: [
+        {
+          x: tgtTok.x,
+          y: tgtTok.y,
+          tokenId: fam.id,
+          badge: defeated ? 'VANQUISHED' : opts?.isCrit ? 'CRIT' : 'HIT',
+          value: `-${finalDamage} HP`,
+          tone: opts?.isCrit ? 'crit' : 'hit',
+        },
+      ],
+    });
+  }
+  ctx.state.combatLog.unshift({
+    id: `cblog-${Date.now()}-${crypto.randomInt(10, 99)}`,
+    beatId: beat.id,
+    timestamp: new Date().toISOString(),
+    attacker: attackerName,
+    target: fam.name,
+    targetId: fam.id,
+    rawDamage,
+    finalDamage,
+    damageType,
+    isCrit: Boolean(opts?.isCrit),
+    remainingHp: nextHp,
+    maxHp: fam.maxHp,
+    summary: `${attackerName} hit Familiar ${fam.name} for ${finalDamage} ${damageType} damage${defeated ? ' — VANQUISHED!' : ''}.`,
+  });
+  return { ok: true, finalDamage, remainingHp: nextHp, defeated, targetName: fam.name };
 }
