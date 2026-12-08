@@ -98,8 +98,8 @@ export function OnboardingView() {
 
   const [step, setStep] = useState(1);
   const [name, setName] = useState(ch?.name || 'New Adventurer');
-  const race = 'Human';
-  const className = 'Adventurer';
+  const race = ch?.race?.trim() || 'Human';
+  const className = ch?.className?.trim() || 'Adventurer';
 
   const [kit, setKit] = useState('archer');
   const [customStyle, setCustomStyle] = useState<'melee' | 'ranged'>('melee');

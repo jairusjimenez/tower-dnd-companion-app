@@ -79,6 +79,12 @@ export function recordNonPlayerMonsterDefeat(
   monster: Monster,
   beat: StoryBeat | null | undefined,
   killerName: string,
+  autoLoot?: {
+    xpGained: number;
+    goldGained: number;
+    manaStonesGained: number;
+    items: Array<{ name: string; category: string; qty: number }>;
+  } | null,
 ): void {
   const summary: MonsterDefeatSummary = {
     id: `defeat-${Date.now().toString(36)}-${crypto.randomInt(100, 999)}`,
@@ -86,10 +92,10 @@ export function recordNonPlayerMonsterDefeat(
     monsterName: monster.name,
     floor: Math.max(1, Number(monster.floor || 1)),
     killerName,
-    xpGained: 0,
-    goldGained: 0,
-    manaStonesGained: 0,
-    items: [],
+    xpGained: Math.max(0, Number(autoLoot?.xpGained || 0)),
+    goldGained: Math.max(0, Number(autoLoot?.goldGained || 0)),
+    manaStonesGained: Math.max(0, Number(autoLoot?.manaStonesGained || 0)),
+    items: autoLoot?.items ? autoLoot.items.map((it) => ({ ...it })) : [],
   };
   ctx.state.recentMonsterDefeats = [summary, ...(ctx.state.recentMonsterDefeats || [])].slice(0, 20);
   if (beat) {

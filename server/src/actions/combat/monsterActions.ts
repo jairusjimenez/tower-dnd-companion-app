@@ -255,14 +255,14 @@ export function updateMonsterAction(ctx: ActionRequestContext, payload: Record<s
       const tok = ctx.state.map.tokens.find((t) => t.id === mon.id);
       if (tok) tok.y = getFloorCenterRow(ctx.state, mon.floor);
     }
-    syncMonsterDerived(ctx, mon.id);
+    const autoLoot = syncMonsterDerived(ctx, mon.id);
     if (Number(mon.hp ?? 0) <= 0) {
       removeMonsterTokensFromMaps(ctx.state, mon.id);
       removeCombatantPreservingTurn(ctx.state, mon.id);
       saveCombatSnapshotToBeat(ctx.state);
       if (prevHp > 0) {
         for (const beat of affectedBeats) {
-          recordNonPlayerMonsterDefeat(ctx, mon, beat, 'Dungeon Master');
+          recordNonPlayerMonsterDefeat(ctx, mon, beat, 'Dungeon Master', autoLoot);
           checkAndTriggerBeatVictory(ctx, beat);
         }
       }

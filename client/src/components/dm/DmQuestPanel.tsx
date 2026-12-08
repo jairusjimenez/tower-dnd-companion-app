@@ -23,9 +23,32 @@ export function DmQuestPanel() {
   const [editTitle, setEditTitle] = useState('');
   const [editSummary, setEditSummary] = useState('');
   const [editFaction, setEditFaction] = useState('');
+  const [editObjectives, setEditObjectives] = useState('');
   const [editXp, setEditXp] = useState(0);
   const [editGold, setEditGold] = useState(0);
   const [editFavor, setEditFavor] = useState(0);
+
+  const resetCreateForm = () => {
+    setNewTitle('');
+    setNewSummary('');
+    setNewFactionTag('');
+    setNewFloor(1);
+    setNewObjectives('');
+    setNewXp(250);
+    setNewGold(100);
+    setNewFavor(1);
+    setPinNewActive(true);
+  };
+
+  const compactCheckboxStyle = {
+    width: '16px',
+    height: '16px',
+    minWidth: '16px',
+    minHeight: '16px',
+    flex: '0 0 auto',
+    margin: 0,
+    accentColor: '#fbbf24',
+  } as const;
 
   const activeCount = useMemo(() => quests.filter((q) => q.status === 'active').length, [quests]);
   const pinned = useMemo(
@@ -48,6 +71,7 @@ export function DmQuestPanel() {
     setEditTitle(q.title);
     setEditSummary(q.summary || '');
     setEditFaction(q.factionTag || '');
+    setEditObjectives((q.objectives || []).map((o) => o.text).join('\n'));
     setEditXp(q.xpReward);
     setEditGold(q.goldReward);
     setEditFavor(q.favorReward);
@@ -79,7 +103,15 @@ export function DmQuestPanel() {
           <button
             type="button"
             className="btn btn-xs btn-gold"
-            onClick={() => setShowCreate((v) => !v)}
+            onClick={() => {
+              if (showCreate) {
+                setShowCreate(false);
+                resetCreateForm();
+              } else {
+                resetCreateForm();
+                setShowCreate(true);
+              }
+            }}
           >
             {showCreate ? 'Cancel' : '+ New Main Quest'}
           </button>
@@ -114,11 +146,8 @@ export function DmQuestPanel() {
                 pinActive: pinNewActive,
               });
               if (res?.ok) {
-                setNewTitle('');
-                setNewSummary('');
-                setNewObjectives('');
+                resetCreateForm();
                 setShowCreate(false);
-                pushLocalToast({ title: 'MAIN QUEST CREATED', message: 'Added to Campaign Quest Journal.', category: 'story' });
               }
             }}
           >
@@ -168,20 +197,25 @@ export function DmQuestPanel() {
               </label>
               <label>
                 <span>XP</span>
-                <input type="number" min={0} step={25} value={newXp} onChange={(e) => setNewXp(Number(e.target.value) || 0)} />
+                <input type="number" min={0} step={1} value={newXp} onChange={(e) => setNewXp(Number(e.target.value) || 0)} />
               </label>
               <label>
                 <span>Gold</span>
-                <input type="number" min={0} step={10} value={newGold} onChange={(e) => setNewGold(Number(e.target.value) || 0)} />
+                <input type="number" min={0} step={1} value={newGold} onChange={(e) => setNewGold(Number(e.target.value) || 0)} />
               </label>
               <label>
                 <span>Favor</span>
-                <input type="number" min={0} max={20} value={newFavor} onChange={(e) => setNewFavor(Number(e.target.value) || 0)} />
+                <input type="number" min={0} max={20} step={1} value={newFavor} onChange={(e) => setNewFavor(Number(e.target.value) || 0)} />
               </label>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-                <input type="checkbox" checked={pinNewActive} onChange={(e) => setPinNewActive(e.target.checked)} />
+                <input
+                  type="checkbox"
+                  style={compactCheckboxStyle}
+                  checked={pinNewActive}
+                  onChange={(e) => setPinNewActive(e.target.checked)}
+                />
                 <span className="small">Pin as Active Quest for Party</span>
               </label>
               <button type="submit" className="btn btn-sm btn-gold">
@@ -262,13 +296,11 @@ export function DmQuestPanel() {
                               subAction: 'complete',
                               questId: q.id,
                             });
-                            if (res?.ok) {
+                            if (res?.ok && !res.rewardsGrantedNow) {
                               pushLocalToast({
                                 title: 'MAIN QUEST COMPLETED',
-                                message: res.rewardsGrantedNow
-                                  ? `Awarded +${q.xpReward} XP, +${q.goldReward}G to Adventurers.`
-                                  : `Marked "${q.title}" completed.`,
-                                category: 'loot',
+                                message: `Marked "${q.title}" completed (milestone rewards were already granted).`,
+                                category: 'info',
                               });
                             }
                           }}
@@ -300,12 +332,31 @@ export function DmQuestPanel() {
                       style={{ padding: '8px', borderRadius: '6px', background: 'rgba(2, 6, 23, 0.7)' }}
                       onSubmit={async (e) => {
                         e.preventDefault();
+                        const existingByText = new Map(
+                          (q.objectives || []).map((o) => [o.text.trim().toLowerCase(), o]),
+                        );
+                        const parsedObjectives = editObjectives
+                          .split(/\r?\n/)
+                          .map((s) => s.trim())
+                          .filter(Boolean)
+                          .map((line) => {
+                            const prev = existingByText.get(line.toLowerCase());
+                            return prev
+                              ? {
+                                  id: prev.id,
+                                  text: line,
+                                  completed: prev.completed,
+                                  ...(prev.linkedProjectId ? { linkedProjectId: prev.linkedProjectId } : {}),
+                                }
+                              : line;
+                          });
                         const res = await sendAction<{ ok?: boolean }>('quest_action', {
                           subAction: 'update',
                           questId: q.id,
                           title: editTitle.trim(),
                           summary: editSummary.trim(),
                           factionTag: editFaction.trim(),
+                          objectives: parsedObjectives,
                           xpReward: editXp,
                           goldReward: editGold,
                           favorReward: editFavor,
@@ -327,18 +378,22 @@ export function DmQuestPanel() {
                         <span>Summary</span>
                         <textarea rows={2} value={editSummary} onChange={(e) => setEditSummary(e.target.value)} />
                       </label>
+                      <label>
+                        <span>Objectives (one per line)</span>
+                        <textarea rows={3} value={editObjectives} onChange={(e) => setEditObjectives(e.target.value)} />
+                      </label>
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px' }}>
                         <label>
                           <span>XP</span>
-                          <input type="number" min={0} value={editXp} onChange={(e) => setEditXp(Number(e.target.value) || 0)} />
+                          <input type="number" min={0} step={1} value={editXp} onChange={(e) => setEditXp(Number(e.target.value) || 0)} />
                         </label>
                         <label>
                           <span>Gold</span>
-                          <input type="number" min={0} value={editGold} onChange={(e) => setEditGold(Number(e.target.value) || 0)} />
+                          <input type="number" min={0} step={1} value={editGold} onChange={(e) => setEditGold(Number(e.target.value) || 0)} />
                         </label>
                         <label>
                           <span>Favor</span>
-                          <input type="number" min={0} value={editFavor} onChange={(e) => setEditFavor(Number(e.target.value) || 0)} />
+                          <input type="number" min={0} step={1} value={editFavor} onChange={(e) => setEditFavor(Number(e.target.value) || 0)} />
                         </label>
                       </div>
                       <button type="submit" className="btn btn-xs btn-cyan">
@@ -357,6 +412,7 @@ export function DmQuestPanel() {
                         >
                           <input
                             type="checkbox"
+                            style={compactCheckboxStyle}
                             checked={obj.completed}
                             onChange={() =>
                               void sendAction('quest_action', {

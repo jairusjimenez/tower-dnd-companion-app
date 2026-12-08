@@ -511,7 +511,7 @@ export function DmMonstersTab() {
       const floorObj = (state.map?.floors || []).find((f) => Number(f.number) === previewFloor);
       const biome = floorObj?.theme || 'forest';
       const titleText = `${previewFloor}F • ${summaryParts.join(' & ')}`.slice(0, 68);
-      const addRes = await sendAction<{ beat?: { id: string } }>('story_action', {
+      const addRes = await sendAction<{ beat?: { id: string; arena?: { tokens?: Array<{ type?: string }> } } }>('story_action', {
         subAction: 'add_beat',
         beatType: 'combat',
         title: titleText,
@@ -526,7 +526,10 @@ export function DmMonstersTab() {
         arenaPrompt: `${biome} ${summaryParts.join(' ')}`,
       });
       if (addRes?.beat?.id) {
-        await sendAction('story_action', { subAction: 'spawn_beat_monsters', beatId: addRes.beat.id });
+        const alreadySpawned = (addRes.beat.arena?.tokens || []).some((t) => t.type === 'monster');
+        if (!alreadySpawned) {
+          await sendAction('story_action', { subAction: 'spawn_beat_monsters', beatId: addRes.beat.id });
+        }
         setEncounterGroup([]);
         setActiveBeatDetailId(addRes.beat.id);
         pushLocalToast({

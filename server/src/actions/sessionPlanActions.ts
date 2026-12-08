@@ -240,10 +240,12 @@ export function parseOutlineFallback(
   }
 
   // Carry allied settlement-construction reward context from an earlier region/ruler beat onto the subsequent boss beat
+  const allyConstructionRe =
+    /\b(?:construction\s+of\s+(?:the\s+|our\s+|your\s+)?settlement|help\s+(?:with\s+)?(?:the\s+)?construction|help\s+(?:to\s+)?(?:construct|build|rebuild)\s+(?:the\s+|our\s+|your\s+|a\s+)?settlement|construct\s+(?:the\s+|our\s+|your\s+)?settlement)\b/i;
   const allyBuilderSource = outline.find(
     (item) =>
       item.beatType === 'narration' &&
-      /\b(construction\s+of\s+(?:the\s+)?settlement|help\s+with\s+(?:the\s+)?construction)\b/i.test(item.sourceNotes),
+      allyConstructionRe.test(item.sourceNotes),
   );
   if (allyBuilderSource) {
     const bossItem = outline.find(
@@ -253,7 +255,7 @@ export function parseOutlineFallback(
     );
     if (
       bossItem &&
-      !/\bconstruction\s+of\s+(?:the\s+)?settlement\b/i.test(bossItem.sourceNotes)
+      !allyConstructionRe.test(bossItem.sourceNotes)
     ) {
       const allySnippet = allyBuilderSource.sourceNotes
         .split('\n')

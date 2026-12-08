@@ -328,9 +328,9 @@ export function parseBeatUnlocksFromNotes(
     }
   }
 
-  // 2. Parse Allied Builder Pact ("HELP WITH THE CONSTRUCTION OF SETTLEMENT", etc.)
+  // 2. Parse Allied Builder Pact ("HELP WITH THE CONSTRUCTION OF SETTLEMENT", "BEAVERS WILL HELP CONSTRUCT OUR SETTLEMENT", etc.)
   const constructionRe =
-    /\b(?:help\s+(?:with\s+)?(?:the\s+)?construction\s+of\s+(?:the\s+)?settlement|construct(?:ion)?\s+of\s+(?:the\s+)?settlement|builder\s+pact|allied\s+builders?)\b/i;
+    /\b(?:help\s+(?:with\s+)?(?:the\s+)?construction\s+of\s+(?:the\s+|our\s+|your\s+)?settlement|help\s+(?:to\s+)?(?:construct|build|rebuild)\s+(?:the\s+|our\s+|your\s+|a\s+)?settlement|construct(?:ion)?\s+(?:of\s+)?(?:the\s+|our\s+|your\s+)?settlement|builder\s+pact|allied\s+builders?)\b/i;
   const hasConstructionInNotes = constructionRe.test(src);
   const hasConstructionInContext = Boolean(contextText && constructionRe.test(contextText));
   const isExplicitBuilderPact = /\bbuilder\s+pact\b/i.test(src);

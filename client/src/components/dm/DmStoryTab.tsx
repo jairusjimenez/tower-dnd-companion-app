@@ -1371,11 +1371,15 @@ export function DmStoryTab({
       (res.addedRosterCounts?.treasures || 0);
     pushLocalToast({
       title:
-        beatType === 'exploration'
-          ? 'EXPLORATION BEAT CREATED'
-          : beatType === 'narration'
-            ? 'STORY BEAT CREATED'
-            : 'COMBAT BEAT CREATED',
+        beatType === 'settlement_build'
+          ? 'SETTLEMENT BUILD BEAT CREATED'
+          : beatType === 'exploration_hub'
+            ? 'EXPLORATION HUB CREATED'
+            : beatType === 'exploration'
+              ? 'EXPLORATION BEAT CREATED'
+              : beatType === 'narration'
+                ? 'STORY BEAT CREATED'
+                : 'COMBAT BEAT CREATED',
       message: addedTotal > 0
         ? `Added "${createdTitle}" and saved ${addedTotal} new roster entr${addedTotal === 1 ? 'y' : 'ies'}.`
         : `Added "${createdTitle}".`,
@@ -1883,8 +1887,8 @@ export function DmStoryTab({
                       {(b.encounters || []).length > 0 && (
                         <button
                           type="button"
-                          className={`btn btn-xs ${unspawnedCount > 0 ? 'btn-crimson' : 'btn-outline'}`}
-                          disabled={unspawnedCount === 0}
+                          className={`btn btn-xs ${unspawnedCount > 0 && b.status !== 'resolved' ? 'btn-crimson' : 'btn-outline'}`}
+                          disabled={unspawnedCount === 0 || b.status === 'resolved'}
                           onClick={async () => {
                             const res = await sendAction<{ spawned?: unknown[] }>('story_action', {
                               subAction: 'spawn_beat_monsters',

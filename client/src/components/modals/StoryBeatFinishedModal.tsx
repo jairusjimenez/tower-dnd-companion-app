@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { isCombatBeat, type Character, type StoryBeat } from '@shared/index';
+import { isCombatBeat, MOCK_ACCOUNT_EMAILS, type Character, type StoryBeat } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 import { SegmentedBar } from '../common/SegmentedBar';
 import { ReturnToJourneyButton } from '../exploration/ReturnToJourneyButton';
@@ -97,11 +97,9 @@ export function StoryBeatFinishedModal() {
   // Build party vitals list (prioritize current player; filter out unused mock characters when real players exist)
   const allChars = Object.values(state.characters || {}) as Character[];
   const mockIds = new Set(
-    [
-      state.playerAccounts?.['mock.player@tower.gg']?.characterId,
-      state.playerAccounts?.['story.showcase@tower.gg']?.characterId,
-      state.playerAccounts?.['new.climber@tower.gg']?.characterId,
-    ].filter((id): id is string => Boolean(id)),
+    MOCK_ACCOUNT_EMAILS.map((email) => state.playerAccounts?.[email]?.characterId).filter(
+      (id): id is string => Boolean(id),
+    ),
   );
   const nonMockChars = allChars.filter((c) => !mockIds.has(c.id));
   let partyChars: Character[];
@@ -117,17 +115,24 @@ export function StoryBeatFinishedModal() {
     );
   }
 
+  const royalUnlocks = (beat.completionUnlocks || []).filter((u) => u.grantVia === 'city_royalty');
+  const hintedCityName = royalUnlocks.find((u) => u.targetCityName)?.targetCityName;
   const returnCity =
     (beat.postVictoryReturnCityId && (state.settlements || []).find((s) => s.id === beat.postVictoryReturnCityId)) ||
     (state.settlements || []).find((s) =>
       (s.royalties || []).some((r) => (r.pendingTurnIns || []).some((t) => t.sourceBeatId === beat.id && !t.claimed)),
-    );
+    ) ||
+    (hintedCityName
+      ? (state.settlements || []).find(
+          (s) => s.kind === 'city' && s.name.toLowerCase() === hintedCityName.toLowerCase(),
+        )
+      : undefined);
   const returnRoyalty = returnCity?.royalties?.find((r) =>
     (r.pendingTurnIns || []).some((t) => t.sourceBeatId === beat.id && !t.claimed),
   );
   const returnRulerLabel = returnRoyalty
     ? `${returnRoyalty.title ? `${returnRoyalty.title} ` : ''}${returnRoyalty.name}`.trim()
-    : '';
+    : royalUnlocks.find((u) => u.targetRoyaltyName)?.targetRoyaltyName || '';
 
   const dismiss = () => setDismissedIds((prev) => ({ ...prev, [beat.id]: true }));
 
@@ -592,7 +597,7 @@ export function StoryBeatFinishedModal() {
                 setRequestedNavTab('settlement');
               }}
             >
-              🏰 Return to {returnCity.name}
+              👑 Return to {returnCity.name}
               {returnRulerLabel ? ` (Speak with ${returnRulerLabel})` : ''}
             </button>
           )}
@@ -602,12 +607,13 @@ export function StoryBeatFinishedModal() {
               id="btn-beat-finish-transport-city"
               className="btn btn-gold"
               onClick={async () => {
-                dismiss();
                 await sendAction('settlement_action', {
                   subAction: 'transport_party',
                   settlementId: returnCity.id,
                   bannerText: `Victorious Adventurers return to ${returnCity.name}!${returnRulerLabel ? ` Speak with ${returnRulerLabel}.` : ''}`,
                 });
+                dismiss();
+                setActiveBeatDetailId(null);
               }}
             >
               🏰 Transport Party to {returnCity.name}
@@ -642,58 +648,6 @@ export function StoryBeatFinishedModal() {
                 ⚔️ Open Job Picker
               </button>
             )}
-          {(() => {
-            const royalUnlocks = (beat.completionUnlocks || []).filter((u) => u.grantVia === 'city_royalty');
-            const hintedCityName = royalUnlocks.find((u) => u.targetCityName)?.targetCityName;
-            const targetCity =
-              (beat.postVictoryReturnCityId
-                ? (state.settlements || []).find((s) => s.id === beat.postVictoryReturnCityId)
-                : undefined) ||
-              (hintedCityName
-                ? (state.settlements || []).find(
-                    (s) => s.kind === 'city' && s.name.toLowerCase() === hintedCityName.toLowerCase(),
-                  )
-                : undefined);
-            if (!targetCity && royalUnlocks.length === 0) return null;
-            const cityLabel = targetCity?.name || hintedCityName || 'Radiakins';
-            return (
-              <>
-                {targetCity && (
-                  <button
-                    type="button"
-                    id="btn-beat-finish-return-city"
-                    className="btn btn-gold"
-                    onClick={() => {
-                      dismiss();
-                      setRequestedSettlementId(targetCity.id);
-                      setActiveBeatDetailId(null);
-                      setRequestedNavTab('settlement');
-                    }}
-                  >
-                    👑 Return to {cityLabel}
-                  </button>
-                )}
-                {session.role === 'dm' && targetCity && (
-                  <button
-                    type="button"
-                    id="btn-beat-finish-transport-party"
-                    className="btn btn-cyan"
-                    onClick={async () => {
-                      await sendAction('settlement_action', {
-                        subAction: 'transport_party',
-                        settlementId: targetCity.id,
-                        bannerText: `Adventurers return to ${cityLabel} to meet ${royalUnlocks[0]?.targetRoyaltyName || 'the Ruler'}!`,
-                      });
-                      dismiss();
-                      setActiveBeatDetailId(null);
-                    }}
-                  >
-                    🏰 Transport Party to {cityLabel}
-                  </button>
-                )}
-              </>
-            );
-          })()}
           {(beat.beatType === 'settlement_build' ||
             (beat.completionUnlocksGranted &&
               (beat.completionUnlocks || []).some(

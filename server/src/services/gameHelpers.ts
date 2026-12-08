@@ -607,13 +607,20 @@ export function syncCharacterDerived(ctx: ActionRequestContext, charId: string):
   }
 }
 
+export interface MonsterAutoLootResult {
+  xpGained: number;
+  goldGained: number;
+  manaStonesGained: number;
+  items: Array<{ name: string; category: string; qty: number }>;
+}
+
 export function syncMonsterDerived(
   ctx: ActionRequestContext,
   monsterId: string,
   opts?: { skipAutoLoot?: boolean },
-): void {
+): MonsterAutoLootResult | null {
   const mon: Monster | undefined = ctx.state.monsters.find((m) => m.id === monsterId);
-  if (!mon) return;
+  if (!mon) return null;
   const monHp = Number(mon.hp ?? 0);
   const monMaxHp = Number(mon.maxHp ?? 0);
 
@@ -646,16 +653,27 @@ export function syncMonsterDerived(
     const hasDrop = Boolean(mon.loot.itemName || mon.loot.gold > 0 || mon.loot.manaStones > 0 || mon.loot.xp > 0);
     if (hasDrop) {
       mon.loot.dropped = true;
-      if (mon.loot.xp > 0) {
+      const xpGained = Math.max(0, Number(mon.loot.xp || 0));
+      const goldGained = Math.max(0, Number(mon.loot.gold || 0));
+      const manaStonesGained = Math.max(0, Number(mon.loot.manaStones || 0));
+      const items: Array<{ name: string; category: string; qty: number }> = [];
+      if (xpGained > 0) {
         for (const ch of Object.values(ctx.state.characters)) {
-          grantXpToCharacter(ctx.state, ch, mon.loot.xp);
+          grantXpToCharacter(ctx.state, ch, xpGained);
         }
       }
-      if (mon.loot.itemName || mon.loot.gold > 0 || mon.loot.manaStones > 0) {
+      if (mon.loot.itemName || goldGained > 0 || manaStonesGained > 0) {
+        if (mon.loot.itemName) {
+          items.push({
+            name: mon.loot.itemName,
+            category: mon.loot.itemCategory || 'relic',
+            qty: 1,
+          });
+        }
         for (const ch of Object.values(ctx.state.characters)) {
           ch.currency = ch.currency || { gold: 0, manaStones: 0 };
-          ch.currency.gold = Number(ch.currency.gold || 0) + Number(mon.loot.gold || 0);
-          ch.currency.manaStones = Number(ch.currency.manaStones || 0) + Number(mon.loot.manaStones || 0);
+          ch.currency.gold = Number(ch.currency.gold || 0) + goldGained;
+          ch.currency.manaStones = Number(ch.currency.manaStones || 0) + manaStonesGained;
           if (mon.loot.itemName) {
             ch.inventory = ch.inventory || [];
             ch.inventory.push(
@@ -670,17 +688,19 @@ export function syncMonsterDerived(
       }
       const dropParts = [
         mon.loot.itemName || '',
-        mon.loot.gold ? `${mon.loot.gold}G` : '',
-        mon.loot.manaStones ? `${mon.loot.manaStones} Stones` : '',
-        mon.loot.xp ? `+${mon.loot.xp} XP` : '',
+        goldGained ? `${goldGained}G` : '',
+        manaStonesGained ? `${manaStonesGained} Stones` : '',
+        xpGained ? `+${xpGained} XP` : '',
       ].filter(Boolean).join(', ');
       pushSystemToast(ctx, {
         title: 'MONSTER LOOT DROPPED!',
         message: `${mon.name} was defeated and dropped: ${dropParts}`,
         category: 'loot',
       });
+      return { xpGained, goldGained, manaStonesGained, items };
     }
   }
+  return null;
 }
 
 export function createNewCharacterRecord(

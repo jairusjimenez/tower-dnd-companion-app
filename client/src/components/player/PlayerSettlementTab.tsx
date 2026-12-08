@@ -11,12 +11,10 @@ import {
   isPartyInCombat,
   isSettlementPlotVisible,
   type Character,
-  type CityRoyalty,
   type EquipmentSlot,
   type Settlement,
   type SettlementBuildingType,
   type SettlementEventVisitor,
-  type SettlementResident,
 } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 import { SettlementMapCanvas } from '../common/SettlementMapCanvas';
@@ -47,8 +45,8 @@ export function PlayerSettlementTab({
   const [selectedId, setSelectedId] = useState<string>(settlements[0]?.id || 'settlement-primary');
   const [subTab, setSubTab] = useState<'workshops' | 'residents' | 'quests' | 'politics'>('workshops');
   const [activeWorkshop, setActiveWorkshop] = useState<SettlementBuildingType | null>(null);
-  const [activeResident, setActiveResident] = useState<SettlementResident | null>(null);
-  const [activeRoyalty, setActiveRoyalty] = useState<CityRoyalty | null>(null);
+  const [selectedResidentId, setSelectedResidentId] = useState<string | null>(null);
+  const [selectedRoyaltyId, setSelectedRoyaltyId] = useState<string | null>(null);
   const [selectedVisitorId, setSelectedVisitorId] = useState<string | null>(null);
   const [enchantSlot, setEnchantSlot] = useState<EquipmentSlot>('mainHand');
 
@@ -57,8 +55,8 @@ export function PlayerSettlementTab({
     if (settlements.some((s) => s.id === requestedSettlementId)) {
       setSelectedId(requestedSettlementId);
       setActiveWorkshop(null);
-      setActiveResident(null);
-      setActiveRoyalty(null);
+      setSelectedResidentId(null);
+      setSelectedRoyaltyId(null);
       setSelectedVisitorId(null);
       setSubTab('workshops');
       setRequestedSettlementId(null);
@@ -70,6 +68,14 @@ export function PlayerSettlementTab({
   const activeVisitor = useMemo(
     () => eventVisitors.find((v) => v.id === selectedVisitorId) || null,
     [eventVisitors, selectedVisitorId],
+  );
+  const activeResident = useMemo(
+    () => (settlement?.residents || []).find((r) => r.id === selectedResidentId) || null,
+    [settlement?.residents, selectedResidentId],
+  );
+  const activeRoyalty = useMemo(
+    () => (settlement?.royalties || []).find((r) => r.id === selectedRoyaltyId) || null,
+    [settlement?.royalties, selectedRoyaltyId],
   );
   const partyCount = useMemo(
     () => Math.max(1, getActivePartyAdventurers(state).length),
@@ -242,8 +248,8 @@ export function PlayerSettlementTab({
                 onClick={() => {
                   setSelectedId(homeSettlement.id);
                   setActiveWorkshop(null);
-                  setActiveResident(null);
-                  setActiveRoyalty(null);
+                  setSelectedResidentId(null);
+                  setSelectedRoyaltyId(null);
                   setSubTab('workshops');
                 }}
               >
@@ -320,8 +326,8 @@ export function PlayerSettlementTab({
               onChange={(e) => {
                 setSelectedId(e.target.value);
                 setActiveWorkshop(null);
-                setActiveResident(null);
-                setActiveRoyalty(null);
+                setSelectedResidentId(null);
+                setSelectedRoyaltyId(null);
                 setSubTab('workshops');
               }}
             >
@@ -380,8 +386,8 @@ export function PlayerSettlementTab({
                   onClick={async () => {
                     if (!d.unlocked || isCur) return;
                     setActiveWorkshop(null);
-                    setActiveResident(null);
-                    setActiveRoyalty(null);
+                    setSelectedResidentId(null);
+                    setSelectedRoyaltyId(null);
                     await sendAction('settlement_action', {
                       subAction: 'travel_district',
                       settlementId: settlement.id,
@@ -427,27 +433,27 @@ export function PlayerSettlementTab({
             });
           }}
           onSelectBuilding={(buildingType) => {
-            setActiveResident(null);
-            setActiveRoyalty(null);
+            setSelectedResidentId(null);
+            setSelectedRoyaltyId(null);
             setSelectedVisitorId(null);
             setActiveWorkshop(buildingType);
           }}
           onSelectResident={(res) => {
             setActiveWorkshop(null);
-            setActiveRoyalty(null);
+            setSelectedRoyaltyId(null);
             setSelectedVisitorId(null);
-            setActiveResident(res);
+            setSelectedResidentId(res.id);
           }}
           onSelectRoyalty={(roy) => {
             setActiveWorkshop(null);
-            setActiveResident(null);
+            setSelectedResidentId(null);
             setSelectedVisitorId(null);
-            setActiveRoyalty(roy);
+            setSelectedRoyaltyId(roy.id);
           }}
           onSelectVisitor={(vis) => {
             setActiveWorkshop(null);
-            setActiveResident(null);
-            setActiveRoyalty(null);
+            setSelectedResidentId(null);
+            setSelectedRoyaltyId(null);
             setSelectedVisitorId(vis.id);
           }}
           onCutsceneComplete={(cutsceneId) => {
@@ -552,8 +558,8 @@ export function PlayerSettlementTab({
                       } as React.CSSProperties
                     }
                     onClick={() => {
-                      setActiveResident(null);
-                      setActiveRoyalty(null);
+                      setSelectedResidentId(null);
+                      setSelectedRoyaltyId(null);
                       setActiveWorkshop(bType);
                     }}
                   >
@@ -610,8 +616,8 @@ export function PlayerSettlementTab({
                         } as React.CSSProperties
                       }
                       onClick={() => {
-                        setActiveResident(null);
-                        setActiveRoyalty(null);
+                        setSelectedResidentId(null);
+                        setSelectedRoyaltyId(null);
                         setActiveWorkshop(bType);
                       }}
                     >
@@ -669,8 +675,8 @@ export function PlayerSettlementTab({
                     }
                     onClick={() => {
                       setActiveWorkshop(null);
-                      setActiveResident(null);
-                      setActiveRoyalty(null);
+                      setSelectedResidentId(null);
+                      setSelectedRoyaltyId(null);
                       setSelectedVisitorId(vis.id);
                     }}
                   >
@@ -714,8 +720,8 @@ export function PlayerSettlementTab({
                     }
                     onClick={() => {
                       setActiveWorkshop(null);
-                      setActiveResident(null);
-                      setActiveRoyalty(roy);
+                      setSelectedResidentId(null);
+                      setSelectedRoyaltyId(roy.id);
                     }}
                   >
                     <div className="rpg-attr-top" style={{ width: '100%' }}>
@@ -773,8 +779,8 @@ export function PlayerSettlementTab({
                     }
                     onClick={() => {
                       setActiveWorkshop(null);
-                      setActiveRoyalty(null);
-                      setActiveResident(r);
+                      setSelectedRoyaltyId(null);
+                      setSelectedResidentId(r.id);
                     }}
                   >
                     <div className="rpg-attr-top" style={{ width: '100%' }}>
@@ -1006,8 +1012,8 @@ export function PlayerSettlementTab({
         onChangeEnchantSlot={setEnchantSlot}
         onClose={() => {
           setActiveWorkshop(null);
-          setActiveResident(null);
-          setActiveRoyalty(null);
+          setSelectedResidentId(null);
+          setSelectedRoyaltyId(null);
           setSelectedVisitorId(null);
         }}
         onVoteVisitorQuest={async (visitorId, vote, forceAccept) => {
@@ -1055,8 +1061,8 @@ export function PlayerSettlementTab({
             ? () => {
                 setSelectedId(homeSettlement.id);
                 setActiveWorkshop(null);
-                setActiveResident(null);
-                setActiveRoyalty(null);
+                setSelectedResidentId(null);
+                setSelectedRoyaltyId(null);
                 setSelectedVisitorId(null);
                 setSubTab('workshops');
               }
@@ -1114,8 +1120,8 @@ export function PlayerSettlementTab({
           });
           if (res?.ok) {
             setActiveWorkshop(null);
-            setActiveResident(null);
-            setActiveRoyalty(null);
+            setSelectedResidentId(null);
+            setSelectedRoyaltyId(null);
             pushLocalToast({
               title: 'WELL RESTED!',
               message: `Full HP/MP restored + ${curLevel * 5} Temp HP!`,

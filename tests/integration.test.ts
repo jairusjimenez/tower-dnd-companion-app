@@ -7259,8 +7259,8 @@ MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
       const expectedMonXp = Number(spawnedMon.loot?.xp || 0);
       assert.strictEqual(
         resolvedCombatBeat.victorySummary.totalXpGained,
-        0,
-        `victorySummary.totalXpGained must not include flat beat XP for DM hp=0 kill, got ${resolvedCombatBeat.victorySummary.totalXpGained}`,
+        expectedMonXp,
+        `victorySummary.totalXpGained must match monster-kill XP (+${expectedMonXp}) with 0 flat beat XP, got ${resolvedCombatBeat.victorySummary.totalXpGained}`,
       );
       assert.strictEqual(
         afterCombatWin.data.characters[pipId].xp,
@@ -8448,6 +8448,73 @@ MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
         (s: any) => s.id === seedDoneRes.data.settlement.id,
       );
       assert.strictEqual(renamedSett.name, 'Havenwatch');
+
+      // --- Part F: Live QA P1 & P2 Regressions ---
+      // 1. "BEAVERS WILL HELP CONSTRUCT OUR SETTLEMENT" parses into deferred Beaver Builder Pact alongside Mage Job
+      const { parseBeatUnlocksFromNotes } = await import('../server/src/services/beatUnlocks');
+      const qaNotes = `SESSION 1 — FLOOR 1 ARC
+NEXT REGION: RADIAKINS
+  MEET KING WHISKERS OF THE BEAVER TRIBE
+  BEAVERS WILL HELP CONSTRUCT OUR SETTLEMENT
+BOSS BATTLE: DEFEAT THE PIG KING - BOARDARIUS
+  MAGE UNLOCKED`;
+      const qaSkim = parseOutlineFallback(qaNotes, 1);
+      const qaBossOutline = qaSkim.outline.find((o) => o.beatType === 'combat');
+      assert.ok(qaBossOutline, 'Expected Boardarius boss outline item');
+      const qaUnlocks = parseBeatUnlocksFromNotes(qaBossOutline!.sourceNotes, {
+        beatType: 'combat',
+        contextText: qaNotes,
+      });
+      const qaMage = qaUnlocks.find((u) => u.kind === 'job' && u.jobId === 'mage');
+      const qaBeaver = qaUnlocks.find((u) => u.kind === 'builder_pact');
+      assert.ok(qaMage, 'Expected Mage Job unlock parsed from Boardarius notes');
+      assert.ok(qaBeaver, 'Expected Beaver Builder Pact parsed from natural "HELP CONSTRUCT OUR SETTLEMENT" phrasing');
+      assert.strictEqual(qaMage!.grantVia, 'city_royalty');
+      assert.strictEqual(qaBeaver!.grantVia, 'city_royalty');
+      assert.strictEqual(qaBeaver!.targetCityName, 'Radiakins');
+      assert.strictEqual(qaBeaver!.targetRoyaltyName, 'King Whiskers');
+
+      // 2. DM killing a combat beat monster (HP -> 0) populates victorySummary.totalXpGained from monster auto-loot
+      const qaCombatRes = await dm.action('story_action', {
+        subAction: 'add_beat',
+        beatType: 'combat',
+        title: '1F • Victory XP Summary Check',
+        floor: 1,
+        xpReward: 0,
+        presentNow: true,
+        encounters: [
+          {
+            name: 'Summary Goblin',
+            hp: 15,
+            maxHp: 15,
+            ac: 11,
+            floor: 1,
+            loot: { xp: 25, gold: 12, manaStones: 1, itemName: 'Goblin Ear' },
+          },
+        ],
+      });
+      assert.strictEqual(qaCombatRes.status, 200);
+      const qaCombatBeatId = qaCombatRes.data.beat.id as string;
+      const qaMonTok = (qaCombatRes.data.beat.arena?.tokens || []).find((t: any) => t.type === 'monster');
+      assert.ok(qaMonTok, 'Expected combat beat monster auto-spawned on add_beat presentNow');
+      const xpBeforeKill = Number((await dm.get('/api/state')).data.characters[lyraId].xp || 0);
+      const killRes = await dm.action('update_monster', {
+        monsterId: qaMonTok.id,
+        hp: 0,
+      });
+      assert.strictEqual(killRes.status, 200);
+      const stateAfterKill = (await dm.get('/api/state')).data;
+      const xpAfterKill = Number(stateAfterKill.characters[lyraId].xp || 0);
+      assert.strictEqual(xpAfterKill - xpBeforeKill, 25, 'DM monster kill should award monster loot XP');
+      const finishedBeat = stateAfterKill.storyBeats.find((b: any) => b.id === qaCombatBeatId);
+      assert.strictEqual(finishedBeat.status, 'resolved');
+      assert.strictEqual(finishedBeat.victorySummary?.totalXpGained, 25, 'Victory modal totalXpGained must reflect monster-kill XP');
+      assert.strictEqual(finishedBeat.victorySummary?.totalGoldGained, 12);
+      assert.strictEqual(finishedBeat.victorySummary?.totalManaStonesGained, 1);
+      assert.ok(
+        (finishedBeat.victorySummary?.itemsLooted || []).some((it: any) => it.name === 'Goblin Ear'),
+        'Victory modal itemsLooted must include auto-dropped monster loot item',
+      );
 
       console.log('ALL 50 PRODUCTION TEST SUITES PASSED!');
     } finally {
