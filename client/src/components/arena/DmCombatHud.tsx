@@ -263,6 +263,21 @@ export function DmCombatHud({
             >
               <span>AI Familiars: {beat.aiFamiliarsEnabled ? 'ON' : 'OFF'}</span>
             </button>
+            {activeCombatant?.type === 'familiar' && activeCombatant.faction === 'enemy' && (
+              <button
+                type="button"
+                className="btn btn-xs btn-purple"
+                onClick={() =>
+                  void sendAction('companion_combat_action', {
+                    subAction: 'end_turn',
+                    beatId: beat.id,
+                    companionId: activeCombatant.id,
+                  })
+                }
+              >
+                End {activeCombatant.name} Turn
+              </button>
+            )}
 
             <button
               type="button"

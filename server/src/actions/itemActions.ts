@@ -57,7 +57,7 @@ import {
   syncCharacterDerived,
   syncMonsterDerived,
 } from '../services/gameHelpers';
-import { inflictDamageAction } from './combatActions';
+import { applyDirectDamageToCompanion, inflictDamageAction } from './combat/damageAndReactions';
 import type { ActionRequestContext, ActionResult } from './types';
 
 export async function spellAction(ctx: ActionRequestContext, payload: Record<string, unknown>): Promise<ActionResult> {
@@ -435,6 +435,44 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
       return { ok: true, familiar: fam, spell: sp, character: authChar };
     }
 
+    if (payload.targetCompanionId && payload.targetCompanionType === 'familiar' && sp.damageDice && sp.damageDice.trim() !== '0') {
+      const tgtBeat =
+        castBeat ||
+        (payload.beatId ? (ctx.state.storyBeats || []).find((b) => b.id === payload.beatId) : undefined) ||
+        (ctx.state.combat?.activeBeatId
+          ? (ctx.state.storyBeats || []).find((b) => b.id === ctx.state.combat.activeBeatId)
+          : undefined);
+      const famId = String(payload.targetCompanionId);
+      const fam = findFamiliarInBeat(tgtBeat, famId);
+      if (!tgtBeat?.arena || !fam || fam.faction !== 'enemy' || Number(fam.hp ?? 0) <= 0) {
+        return { status: 404, error: 'Living Enemy Familiar target not found.' };
+      }
+      const famTok = tgtBeat.arena.tokens.find((t) => t.id === famId);
+      const casterTok = tgtBeat.arena.tokens.find((t) => t.id === authChar.id);
+      if (!isDm && casterTok && famTok) {
+        const maxRange = Math.max(1, Number(sp.rangeSpaces || 4) + (pMods.bonusSpellRangeSpaces || 0));
+        const dist = spaceDistanceBetweenPoints(casterTok.x, casterTok.y, famTok.x, famTok.y);
+        if (dist > maxRange) {
+          return { status: 400, error: `${sp.name} is out of range (${dist}/${maxRange} spaces).` };
+        }
+      }
+      authChar.mp = Math.max(0, authChar.mp - cost);
+      applyCastSideEffects();
+      if (casterTok && !isReactionCast) casterTok.hasCastSpellThisTurn = true;
+      const dmgRoll = rollDiceServer({ formula: sp.damageDice });
+      const outcome = applyDirectDamageToCompanion(ctx, tgtBeat, famId, 'familiar', Math.max(1, dmgRoll.total), {
+        attackerId: authChar.id,
+        attackerName: authChar.name,
+        damageType: sp.element,
+        fromPos: casterTok ? { x: casterTok.x, y: casterTok.y } : null,
+        fxKind: 'spell',
+        element: sp.element,
+      });
+      syncCharacterDerived(ctx, authChar.id);
+      commitState(ctx);
+      return { ok: true, spell: sp, outcome, directCompanionHit: true };
+    }
+
     if (payload.targetMonsterId) {
       const targetMon = ctx.state.monsters.find((m) => m.id === payload.targetMonsterId);
       if (!targetMon) return { status: 404, error: 'Target monster not found.' };
@@ -629,6 +667,21 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
           applyUnitEffect(ally, castEffectSpec, sp.name, authChar.id);
           recalculateCharacterAcAndDr(ctx.state, ally);
           syncCharacterDerived(ctx, ally.id);
+        }
+        if (castBeat?.arena) {
+          for (const tok of castBeat.arena.tokens || []) {
+            if (tok.type === 'pet') {
+              const pf = findPetById(ctx.state, tok.id);
+              if (pf && !pf.pet.fainted && Number(pf.pet.hp ?? 0) > 0) {
+                applyUnitEffect(pf.pet, castEffectSpec, sp.name, authChar.id);
+              }
+            } else if (tok.type === 'familiar' && tok.faction === 'ally') {
+              const af = findFamiliarInBeat(castBeat, tok.id);
+              if (af && Number(af.hp ?? 0) > 0) {
+                applyUnitEffect(af, castEffectSpec, sp.name, authChar.id);
+              }
+            }
+          }
         }
         effectNotes.push(`Party ${meta.label} (${castEffectSpec.duration}t)`);
       } else {

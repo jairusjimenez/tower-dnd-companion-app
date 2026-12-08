@@ -133,7 +133,7 @@ export function createInventoryItem(spec: Partial<InventoryItem> & { name: strin
       ? 'mainHand'
       : category === 'armor'
         ? 'body'
-        : category === 'consumable' || category === 'material'
+        : category === 'consumable' || category === 'material' || category === 'treat'
           ? ''
           : 'relic';
   return {
@@ -144,6 +144,9 @@ export function createInventoryItem(spec: Partial<InventoryItem> & { name: strin
     healHp: Number(spec.healHp || 0),
     healMp: Number(spec.healMp || 0),
     ...(Number(spec.grantXp || 0) > 0 ? { grantXp: Math.max(0, Number(spec.grantXp)) } : {}),
+    ...(spec.treatIntimacyXp !== undefined ? { treatIntimacyXp: Number(spec.treatIntimacyXp) } : {}),
+    ...(spec.treatTameBonus !== undefined ? { treatTameBonus: Number(spec.treatTameBonus) } : {}),
+    ...(spec.treatHealHp !== undefined ? { treatHealHp: Number(spec.treatHealHp) } : {}),
     slot: (spec.slot ?? defaultSlot) as EquipmentSlot | '',
     attackBonus: Number(spec.attackBonus || 0),
     damageDice: String(spec.damageDice || ''),

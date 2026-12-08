@@ -51,6 +51,7 @@ import {
 import { getUnitTerrainCombatModifiers, type UnitTerrainCombatModifiers } from '../../services/terrainEffects';
 import {
   buildFamiliarCombatant,
+  despawnSummonerFamiliars,
   findFamiliarInBeat,
   findPetById,
   insertCombatantPreservingTurn,
@@ -229,6 +230,7 @@ export function updateMonsterAction(ctx: ActionRequestContext, payload: Record<s
     saveCombatSnapshotToBeat(ctx.state);
     ctx.state.pendingReactions = (ctx.state.pendingReactions || []).filter((r) => r.monsterId !== mon.id);
     for (const beat of affectedBeats) {
+      despawnSummonerFamiliars(ctx.state, beat, mon.id);
       checkAndTriggerBeatVictory(ctx, beat);
     }
   } else {
@@ -274,6 +276,7 @@ export function updateMonsterAction(ctx: ActionRequestContext, payload: Record<s
       saveCombatSnapshotToBeat(ctx.state);
       if (prevHp > 0) {
         for (const beat of affectedBeats) {
+          despawnSummonerFamiliars(ctx.state, beat, mon.id);
           recordNonPlayerMonsterDefeat(ctx, mon, beat, 'Dungeon Master', autoLoot);
           checkAndTriggerBeatVictory(ctx, beat);
         }
@@ -439,7 +442,7 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
     if (!monTok || !compTok) return { status: 404, error: 'Monster or companion token not found.' };
     const dist = spaceDistanceBetweenPoints(monTok.x, monTok.y, compTok.x, compTok.y);
     const maxRange = Math.max(1, Number(mon.rangeSpaces || 1));
-    if (dist > maxRange && !payload.forceAction) {
+    if (dist > Math.max(2, maxRange + 1) && !payload.forceAction) {
       return { status: 400, error: `${mon.name} is out of range (${dist}/${maxRange} spaces).` };
     }
 
@@ -481,7 +484,7 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
     }
 
     const dmgRoll = rollDiceServer({ formula: dmgFormulaStr });
-    const rawDmg = isCrit ? dmgRoll.total * 2 : dmgRoll.total;
+    const rawDmg = Math.max(1, (isCrit ? dmgRoll.total * 2 : dmgRoll.total) + monEffMods.dmgDelta);
     const outcome = applyDirectDamageToCompanion(ctx, compBeat, compId, compType, rawDmg, {
       attackerId: mon.id,
       attackerName: mon.name,
@@ -490,6 +493,15 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
       fromPos: { x: monTok.x, y: monTok.y },
       fxKind: maxRange >= 2 ? 'ranged' : 'melee',
     });
+    if (usedSkill?.effectSpec && !outcome.defeated) {
+      if (compType === 'pet') {
+        const pf = findPetById(ctx.state, compId);
+        if (pf) applyUnitEffect(pf.pet, usedSkill.effectSpec, usedSkill.name);
+      } else {
+        const af = findFamiliarInBeat(compBeat, compId);
+        if (af) applyUnitEffect(af, usedSkill.effectSpec, usedSkill.name);
+      }
+    }
     commitState(ctx);
     return { ok: true, hit: true, attackRoll: atkRoll, targetAc, outcome, directCompanionHit: true };
   }

@@ -682,7 +682,7 @@ export function companionCombatAction(
         commitState(ctx);
         return { ok: true, hit: false, attackRoll: atkRoll, targetAc: mon.ac };
       }
-      // Credit owning Adventurer as killerCharacterId for loot/XP/chronicle
+      // Credit owning Adventurer as killerCharacterId for loot/XP/chronicle; lock attackArea to 'single' so owner weapon AoE is not hijacked
       const dmgRes = inflictDamageAction(
         { ...ctx, role: 'dm' },
         {
@@ -691,6 +691,7 @@ export function companionCombatAction(
           attackerName: compName,
           rawDamage: rawDmg,
           damageType: compDamageType,
+          attackArea: 'single',
           isCrit,
           includeStatMod: false,
           beatId: beat.id,
@@ -812,15 +813,32 @@ export function companionCombatAction(
     const mpCost = Math.max(0, Number(sp.mpCost || 0));
     if (curMp < mpCost) return { status: 400, error: `${compName} does not have enough MP (${curMp}/${mpCost}).` };
 
+    const targetId = payload.targetId ? String(payload.targetId).trim() : '';
+    const targetType = String(payload.targetType || (faction === 'ally' ? 'monster' : 'player'));
+    const isUtilitySpell = Boolean(sp.healFormula || !sp.damageDice || sp.damageDice === '0');
+
+    // Validate target & range BEFORE deducting MP or marking turn action
+    if (!isUtilitySpell) {
+      if (!targetId) {
+        return { status: 400, error: `Select a valid target for ${sp.name}.` };
+      }
+      const tgtTok = beat.arena.tokens.find((t) => t.id === targetId);
+      if (!tgtTok) {
+        return { status: 404, error: 'Target token not found on arena.' };
+      }
+      const maxSpellRange = Math.max(1, Number(sp.rangeSpaces || 3));
+      const dist = spaceDistanceBetweenPoints(compTok.x, compTok.y, tgtTok.x, tgtTok.y);
+      if (dist > maxSpellRange && !payload.forceAction) {
+        return { status: 400, error: `${sp.name} is out of range (${dist}/${maxSpellRange} spaces).` };
+      }
+    }
+
     if (isPet) petFound!.pet.mp = Math.max(0, petFound!.pet.mp - mpCost);
     else famFound!.mp = Math.max(0, famFound!.mp - mpCost);
     compTok.hasCastSpellThisTurn = true;
 
-    const targetId = payload.targetId ? String(payload.targetId) : '';
-    const targetType = String(payload.targetType || (faction === 'ally' ? 'monster' : 'player'));
-
     // Utility heal / buff spell
-    if (sp.healFormula || (!sp.damageDice || sp.damageDice === '0')) {
+    if (isUtilitySpell) {
       const healAmt = sp.healFormula ? Math.max(1, rollDiceServer({ formula: sp.healFormula }).total) : 0;
       if (sp.effectSpec?.target === 'all_allies') {
         for (const ch of Object.values(ctx.state.characters || {})) {
@@ -831,6 +849,31 @@ export function companionCombatAction(
             recalculateCharacterAcAndDr(ctx.state, ch);
           }
           syncCharacterDerived(ctx, ch.id);
+        }
+        for (const tok of beat.arena.tokens || []) {
+          if (tok.type === 'pet') {
+            const pf = findPetById(ctx.state, tok.id);
+            if (pf && !pf.pet.fainted && Number(pf.pet.hp ?? 0) > 0) {
+              if (healAmt > 0) {
+                pf.pet.hp = Math.min(pf.pet.maxHp, pf.pet.hp + healAmt);
+                tok.hp = pf.pet.hp;
+              }
+              if (sp.effectSpec && UNIT_EFFECT_META[sp.effectSpec.kind]) {
+                applyUnitEffect(pf.pet, sp.effectSpec, sp.name, ownerCharacterId || undefined);
+              }
+            }
+          } else if (tok.type === 'familiar' && tok.faction === 'ally') {
+            const af = findFamiliarInBeat(beat, tok.id);
+            if (af && Number(af.hp ?? 0) > 0) {
+              if (healAmt > 0) {
+                af.hp = Math.min(Number(af.maxHp ?? 1), Number(af.hp ?? 0) + healAmt);
+                tok.hp = af.hp;
+              }
+              if (sp.effectSpec && UNIT_EFFECT_META[sp.effectSpec.kind]) {
+                applyUnitEffect(af, sp.effectSpec, sp.name, ownerCharacterId || undefined);
+              }
+            }
+          }
         }
       } else if (targetId && ctx.state.characters?.[targetId]) {
         const ch = ctx.state.characters[targetId];
@@ -870,6 +913,9 @@ export function companionCombatAction(
           attackerName: compName,
           rawDamage: rawDmg,
           damageType: sp.element,
+          isSpell: true,
+          attackArea: 'single',
+          ...(sp.effectSpec ? { effectSpec: sp.effectSpec } : {}),
           includeStatMod: false,
           beatId: beat.id,
         },

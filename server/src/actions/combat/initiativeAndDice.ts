@@ -32,6 +32,8 @@ import {
   clearBeatFamiliars,
   compareCombatantsByInitiative,
   despawnFamiliar,
+  findFamiliarInBeat,
+  findPetById,
   isCombatantValidForBeat,
   pruneCombatantsPreservingTurn,
   saveCombatSnapshotToBeat,
@@ -318,17 +320,39 @@ export function initiativeAction(ctx: ActionRequestContext, payload: Record<stri
         if (famTok) famTok.roundsRemaining = fam.roundsRemaining;
         if (fam.roundsRemaining <= 0) {
           const famName = fam.name;
+          const wasTail = ctx.state.combat.turnIndex === list.length - 1;
           despawnFamiliar(ctx.state, beat, fam.id);
           pushSystemToast(ctx, {
             title: 'FAMILIAR EXPIRED',
             message: `${famName} faded back into Tower mana.`,
             category: 'info',
           });
+          if (wasTail && ctx.state.combat.combatants.length > 0 && ctx.state.combat.turnIndex === 0) {
+            ctx.state.combat.round += 1;
+            const defeated = handleCombatRoundAdvance(ctx);
+            if (defeated) break;
+            for (const bleedRes of tickBleedEffectsOnRoundStart(ctx)) {
+              handleDotKill(bleedRes);
+            }
+          }
           continue;
+        }
+        // Tick activeEffects on Familiar turn start
+        if (Array.isArray(fam.activeEffects) && fam.activeEffects.length > 0) {
+          fam.activeEffects = fam.activeEffects
+            .map((e) => ({ ...e, turnsRemaining: Number(e.turnsRemaining || 1) - 1 }))
+            .filter((e) => e.turnsRemaining > 0);
         }
       }
       resetArenaTurnFlags(ctx.state, [cur.id]);
-      if (cur.type === 'player') {
+      if (cur.type === 'pet') {
+        const pf = findPetById(ctx.state, cur.id);
+        if (pf && Array.isArray(pf.pet.activeEffects) && pf.pet.activeEffects.length > 0) {
+          pf.pet.activeEffects = pf.pet.activeEffects
+            .map((e) => ({ ...e, turnsRemaining: Number(e.turnsRemaining || 1) - 1 }))
+            .filter((e) => e.turnsRemaining > 0);
+        }
+      } else if (cur.type === 'player') {
         triggerStartOfTurnPassives(ctx, cur.id);
         applyTerrainOnTurnStart(ctx, cur.id, 'player');
         handleDotKill(tickUnitEffectsOnTurnStart(ctx, cur.id, 'player'));

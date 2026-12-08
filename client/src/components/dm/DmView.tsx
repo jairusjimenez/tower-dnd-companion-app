@@ -483,15 +483,6 @@ export function DmView() {
         </button>
         <button
           type="button"
-          className={`nav-btn ${activeTab === 'companions' ? 'active' : ''}`}
-          data-dmtab="companions"
-          onClick={() => setActiveTab('companions')}
-        >
-          <PawIcon size={16} />
-          <span>Companions</span>
-        </button>
-        <button
-          type="button"
           className={`dm-dock-btn ${moreOpen || isSecondaryActive ? 'active' : ''}`}
           aria-expanded={moreOpen}
           onClick={() => setMoreOpen((v) => !v)}

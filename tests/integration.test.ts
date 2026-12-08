@@ -9256,6 +9256,167 @@ BOSS BATTLE: DEFEAT THE PIG KING - BOARDARIUS
       fs.rmSync(t4Dir, { recursive: true, force: true });
     }
   }
+
+  // =========================================================================
+  // SUITE 55: Final Review Fix Pass (Critical #1-2 & Important #1-6)
+  // =========================================================================
+  {
+    console.log('--- Running Suite 55: Final Review Fix Pass Regressions ---');
+    const t5Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tower-s55-'));
+    const { app: t5App } = await buildApp({
+      dataDir: t5Dir,
+      stateFile: path.join(t5Dir, 'state.json'),
+      backupDir: path.join(t5Dir, 'backups'),
+      dmPasscode: 'dm123',
+    });
+    await t5App.listen({ port: 0, host: '127.0.0.1' });
+    const t5Url = `http://127.0.0.1:${(t5App.server.address() as AddressInfo).port}`;
+    try {
+      const dm = new CookieClient(t5Url);
+      const p1 = new CookieClient(t5Url);
+      assert.strictEqual((await dm.post('/api/auth/login', { identifier: 'admin', password: 'dm123' })).status, 200);
+      await dm.action('session_control', { action: 'start' });
+      await dm.action('dm_manage_invites', { subAction: 'add', email: 'p1_55@tower.gg', characterId: '__new__', characterName: 'Kira', race: 'Human', className: 'Mage' });
+      assert.strictEqual((await p1.post('/api/auth/login', { identifier: 'p1_55@tower.gg', password: 'play1234' })).status, 200);
+      const p1Id = (await dm.get('/api/state')).data.playerAccounts['p1_55@tower.gg'].characterId as string;
+
+      // Critical #1: Buying Honeyed Fang Biscuit from Merchant preserves treatIntimacyXp: 70, treatTameBonus: 2, treatHealHp: 12
+      await dm.action('update_character', { characterId: p1Id, updates: { currency: { gold: 200, manaStones: 5 }, mp: 40, maxMp: 40, hp: 40, maxHp: 40 } });
+      await dm.action('settlement_action', { subAction: 'dm_add_resident', settlementId: 'settlement-primary', name: 'Milo', role: 'merchant' });
+      const buyRes = await p1.action('settlement_action', { subAction: 'buy_from_merchant', settlementId: 'settlement-primary', itemId: 'shop-honeyed-biscuit' });
+      assert.strictEqual(buyRes.status, 200, 'Buying Honeyed Fang Biscuit must succeed');
+      const boughtTreat = (await dm.get('/api/state')).data.characters[p1Id].inventory.find((it: any) => it.name === 'Honeyed Fang Biscuit');
+      assert.ok(boughtTreat, 'Bought treat must exist in inventory');
+      assert.strictEqual(boughtTreat.treatIntimacyXp, 70, 'Bought treat must preserve treatIntimacyXp=70');
+      assert.strictEqual(boughtTreat.treatTameBonus, 2, 'Bought treat must preserve treatTameBonus=2');
+      assert.strictEqual(boughtTreat.treatHealHp, 12, 'Bought treat must preserve treatHealHp=12');
+
+      // Setup Pet + Combat Beat for Critical #2 and Important #1-4
+      const gPet = await dm.action('pet_action', { subAction: 'dm_grant_pet', characterId: p1Id, templateId: 'pet-ember-pup', name: 'Spark' });
+      const petId = gPet.data.pet.id as string;
+      const beatRes = await dm.action('story_action', {
+        subAction: 'add_beat',
+        beatType: 'combat',
+        title: '10F • Fix Pass Arena',
+        floor: 10,
+        presentNow: true,
+        encounters: [
+          {
+            name: 'Shaman Mob',
+            maxHp: 50,
+            ac: 10,
+            dr: 0,
+            floor: 10,
+            rangeSpaces: 3,
+            startX: 9,
+            startY: 15,
+            attackArea: 'around_1',
+            attackFormula: '1d20+8',
+            damageFormula: '1d6+2',
+            skills: [
+              {
+                id: 'sk-shaman-imp',
+                name: 'Call Imp',
+                damageFormula: '0',
+                attackBonus: 0,
+                baseUsesPerCombat: 5,
+                maxUsesPerCombat: 5,
+                usesRemaining: 5,
+                summonSpec: { familiarTemplateId: 'fam-bone-imp', durationRounds: 3 },
+              },
+              {
+                id: 'sk-tail-imp',
+                name: 'Call Brief Imp',
+                damageFormula: '0',
+                attackBonus: 0,
+                baseUsesPerCombat: 2,
+                maxUsesPerCombat: 2,
+                usesRemaining: 2,
+                summonSpec: { familiarTemplateId: 'fam-bone-imp', durationRounds: 1 },
+              },
+            ],
+          },
+        ],
+      });
+      const beatId = beatRes.data.beat.id as string;
+      await dm.action('initiative_action', { subAction: 'roll_all', beatId });
+
+      // Critical #2: Companion cast_spell with missing targetId on damage spell returns 400 WITHOUT spending MP
+      while ((await dm.get('/api/state')).data.combat.combatants[(await dm.get('/api/state')).data.combat.turnIndex]?.id !== petId) {
+        await dm.action('initiative_action', { subAction: 'next_turn', beatId });
+      }
+      const petBeforeBadSpell = (await dm.get('/api/state')).data.characters[p1Id].pets.find((p: any) => p.id === petId);
+      const mpBefore = petBeforeBadSpell.mp;
+      const badCompSpell = await p1.action('companion_combat_action', {
+        subAction: 'cast_spell',
+        beatId,
+        companionId: petId,
+        spellId: petBeforeBadSpell.spells[0].id,
+      });
+      assert.strictEqual(badCompSpell.status, 400, 'Damage spell without targetId must return 400');
+      const petAfterBadSpell = (await dm.get('/api/state')).data.characters[p1Id].pets.find((p: any) => p.id === petId);
+      assert.strictEqual(petAfterBadSpell.mp, mpBefore, 'Failed companion cast_spell must NOT spend MP');
+
+      // Important #1 & #4: Spawn Enemy Familiar; player can target it with spell_action; DM removing monster despawns it
+      const monTok = (await dm.get('/api/state')).data.storyBeats.find((b: any) => b.id === beatId).arena.tokens.find((t: any) => t.type === 'monster');
+      const efRes = await dm.action('monster_attack', { monsterId: monTok.id, skillId: 'sk-shaman-imp', forceAction: true });
+      assert.strictEqual(efRes.status, 200);
+      const efId = efRes.data.familiar.id as string;
+
+      // Put Kira on turn and cast Ember Spark at Enemy Familiar
+      while ((await dm.get('/api/state')).data.combat.combatants[(await dm.get('/api/state')).data.combat.turnIndex]?.id !== p1Id) {
+        await dm.action('initiative_action', { subAction: 'next_turn', beatId });
+      }
+      const spHitFam = await p1.action('spell_action', {
+        subAction: 'cast',
+        spellId: 'sp-ember-spark',
+        beatId,
+        targetCompanionId: efId,
+        targetCompanionType: 'familiar',
+      });
+      assert.strictEqual(spHitFam.status, 200, 'Player spell_action must be able to target Enemy Familiar directly');
+
+      // Important #3: all_allies buff (Mending Light regen) applies to living Ally Pet & ticks down on Pet turn
+      await dm.action('initiative_action', { subAction: 'next_turn', beatId });
+      while ((await dm.get('/api/state')).data.combat.combatants[(await dm.get('/api/state')).data.combat.turnIndex]?.id !== p1Id) {
+        await dm.action('initiative_action', { subAction: 'next_turn', beatId });
+      }
+      await p1.action('spell_action', { subAction: 'cast', spellId: 'sp-mending-light', beatId });
+      const petWithBuff = (await dm.get('/api/state')).data.characters[p1Id].pets.find((p: any) => p.id === petId);
+      assert.ok((petWithBuff.activeEffects || []).some((e: any) => e.kind === 'regen'), 'all_allies buff must apply to living Ally Pet');
+
+      // Important #2: Tail Familiar expiration increments combat.round (bump monster to 10F for cap=2)
+      await dm.action('update_monster', { monsterId: monTok.id, floor: 10 });
+      const efTailRes = await dm.action('monster_attack', { monsterId: monTok.id, skillId: 'sk-tail-imp', forceAction: true });
+      assert.strictEqual(efTailRes.status, 200);
+      const efTailId = efTailRes.data.familiar.id as string;
+      await dm.action('initiative_action', { subAction: 'set_initiative', combatantId: efTailId, initiative: -5 });
+      const stBeforeTail = (await dm.get('/api/state')).data;
+      const combList = stBeforeTail.combat.combatants;
+      assert.strictEqual(combList[combList.length - 1].id, efTailId, 'Tail familiar must be last in turn order');
+      // Advance until just before tail familiar
+      while ((await dm.get('/api/state')).data.combat.turnIndex !== combList.length - 2) {
+        await dm.action('initiative_action', { subAction: 'next_turn', beatId });
+      }
+      const roundBeforeTailExpiry = (await dm.get('/api/state')).data.combat.round;
+      await dm.action('initiative_action', { subAction: 'next_turn', beatId });
+      const stAfterTailExpiry = (await dm.get('/api/state')).data;
+      assert.strictEqual(stAfterTailExpiry.combat.round, roundBeforeTailExpiry + 1, 'Tail Familiar expiring on its turn must increment combat.round');
+
+      // Important #4: DM killing monster via update_monster despawns its Enemy Familiars
+      const ef3Res = await dm.action('monster_attack', { monsterId: monTok.id, skillId: 'sk-shaman-imp', forceAction: true });
+      assert.strictEqual(ef3Res.status, 200);
+      const ef3Id = ef3Res.data.familiar.id as string;
+      await dm.action('update_monster', { monsterId: monTok.id, hp: 0 });
+      const stAfterDmKill = (await dm.get('/api/state')).data;
+      assert.ok(!(stAfterDmKill.storyBeats.find((b: any) => b.id === beatId).familiars || []).some((f: any) => f.id === ef3Id), 'DM killing monster must despawn its Enemy Familiars');
+
+      console.log('ALL 55 PRODUCTION TEST SUITES PASSED!');
+    } finally {
+      await t5App.close();
+      fs.rmSync(t5Dir, { recursive: true, force: true });
+    }
+  }
 }
 
 runTests().catch((err) => {

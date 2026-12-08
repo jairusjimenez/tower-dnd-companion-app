@@ -62,7 +62,7 @@ import {
 import { rollSingleDie } from '../services/dice';
 import { manifestBeatFromPrompt, type BeatPresetId } from '../services/beatCrafter';
 import { manifestExplorationBeat } from '../services/explorationCrafter';
-import { pruneCombatantsPreservingTurn, saveCombatSnapshotToBeat, syncCombatToBeat } from '../services/beatCombatSync';
+import { clearBeatFamiliars, pruneCombatantsPreservingTurn, saveCombatSnapshotToBeat, syncCombatToBeat } from '../services/beatCombatSync';
 import { applyTerrainOnEnter } from '../services/terrainEffects';
 import {
   advanceSettlementConstructionOnBeatResolved,
@@ -120,6 +120,7 @@ function applyStoryBeatStatusTransition(ctx: ActionRequestContext, beat: StoryBe
       beatXp = awardBeatCompletionXpOnce(ctx, beat);
     }
     if (isCombatBeat(beat) && !beat.victorySummary) {
+      clearBeatFamiliars(ctx.state, beat);
       const log = beat.defeatedLog || [];
       beat.victorySummary = {
         timestamp: new Date().toISOString(),
@@ -134,6 +135,7 @@ function applyStoryBeatStatusTransition(ctx: ActionRequestContext, beat: StoryBe
     }
   } else if (nextStatus === 'failed' && prevStatus !== 'failed') {
     if (isCombatBeat(beat)) {
+      clearBeatFamiliars(ctx.state, beat);
       clearPartyCombatEffects(ctx);
     }
     syncLinkedExplorationOnCombatEnd(ctx, beat, 'failed');
@@ -2732,44 +2734,9 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       tok.hasCastSpellThisTurn = false;
     }
 
-    const nextCombatants: typeof ctx.state.combat.combatants = [];
-    for (const ch of Object.values(ctx.state.characters || {})) {
-      const agiScore = ch.stats?.AGI ?? ch.stats?.DEX ?? 10;
-      const pMods = computePassiveModifiers(ch);
-      const mod = computeStatModifier(agiScore, ctx.state.mechanics, ch) + pMods.bonusInitiative;
-      const init = pMods.actFirstInInitiative ? 99 + mod : rollSingleDie(20) + mod;
-      nextCombatants.push({
-        id: ch.id,
-        name: ch.name,
-        type: 'player',
-        hp: ch.hp,
-        maxHp: ch.maxHp,
-        ac: ch.ac,
-        initiative: init,
-        initMod: mod,
-      });
-    }
-    for (const mId of beatMonIds) {
-      const mon = ctx.state.monsters.find((m) => m.id === mId);
-      if (!mon || Number(mon.hp ?? 0) <= 0) continue;
-      const mod = Math.floor(((mon.agi ?? mon.ac ?? 12) - 10) / 2);
-      nextCombatants.push({
-        id: mon.id,
-        name: mon.name,
-        type: 'monster',
-        hp: Number(mon.hp ?? mon.maxHp ?? 0),
-        maxHp: Number(mon.maxHp ?? 0),
-        ac: mon.ac,
-        initiative: rollSingleDie(20) + mod,
-        initMod: mod,
-      });
-    }
-    nextCombatants.sort((a, b) => b.initiative - a.initiative);
-    ctx.state.combat.combatants = nextCombatants;
-    ctx.state.combat.turnIndex = 0;
-    ctx.state.combat.round = 1;
-    ctx.state.combat.activeBeatId = beat.id;
-    saveCombatSnapshotToBeat(ctx.state, beat.id);
+    clearBeatFamiliars(ctx.state, beat);
+    beat.savedCombat = null;
+    syncCombatToBeat(ctx.state, beat.id, { forceRebuild: true });
 
     pushSystemToast(ctx, {
       title: `BATTLE RETRY: ${beat.title}`,
