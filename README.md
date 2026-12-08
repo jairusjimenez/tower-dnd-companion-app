@@ -1,6 +1,8 @@
-# The Tower — DnD Companion App (`v1.3`)
+# The Tower — DnD Companion App (`v1.4`)
 
 A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** virtual tabletop and companion app built with **Full-Stack TypeScript, React 18 (Vite), and Fastify**, synchronized live across Dungeon Masters and Adventurers via **Server-Sent Events (SSE)**.
+
+> **New in `v1.4` — Pets & Summoned Familiars:** Permanent auto-growing, treat-fed, 3-stage evolvable **Pets** (*Base → Awakened at Lv 10 + Intimacy 3 → Sovereign at Lv 35 + Intimacy 6*) with **In-Combat Taming** (`≤30% HP` + Treats), plus spell- and monster-summoned temporary **Familiars** with own Initiative turns, level-scaled caps (`1` below Lv 10 / `2` at Lv 10+), direct AC/DR combat resolution, automatic Player HUD companion takeover, and DM **Companions Forge** + **AI Familiars** toggle.
 
 ![The Tower Login Screen](docs/images/login.png)
 

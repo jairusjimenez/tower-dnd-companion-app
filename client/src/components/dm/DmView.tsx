@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useVtt } from '../../context/VttContext';
 import { DmChestsTab } from './DmChestsTab';
+import { DmCompanionsTab } from './DmCompanionsTab';
 import { DmMapTab } from './DmMapTab';
 import { DmMonstersTab } from './DmMonstersTab';
 import { DmNpcsTab } from './DmNpcsTab';
@@ -12,9 +13,12 @@ import { DmSettlementTab } from './DmSettlementTab';
 import { DmStoryTab } from './DmStoryTab';
 import { DmTreasuresTab } from './DmTreasuresTab';
 
-type DmTab = 'sessions' | 'story' | 'map' | 'monsters' | 'npcs' | 'treasures' | 'chests' | 'rules' | 'party' | 'settlement' | 'session';
+import { PawIcon } from '../Icons';
+
+type DmTab = 'sessions' | 'story' | 'map' | 'monsters' | 'companions' | 'npcs' | 'treasures' | 'chests' | 'rules' | 'party' | 'settlement' | 'session';
 
 const SECONDARY_DM_TABS: Array<{ id: DmTab; label: string; sub: string }> = [
+  { id: 'companions', label: 'Companions', sub: 'Pets, Familiars & Treats' },
   { id: 'map', label: 'Tower Map', sub: 'Floors & tokens' },
   { id: 'settlement', label: 'Settlements', sub: 'Towns & Shrine' },
   { id: 'npcs', label: 'NPCs', sub: 'Roster & gifts' },
@@ -213,6 +217,15 @@ export function DmView() {
         </button>
         <button
           type="button"
+          className={`nav-btn ${activeTab === 'companions' ? 'active' : ''}`}
+          data-dmtab="companions"
+          onClick={() => setActiveTab('companions')}
+        >
+          <PawIcon size={16} />
+          <span>Companions</span>
+        </button>
+        <button
+          type="button"
           className={`nav-btn ${activeTab === 'npcs' ? 'active' : ''}`}
           data-dmtab="npcs"
           onClick={() => setActiveTab('npcs')}
@@ -327,6 +340,11 @@ export function DmView() {
         {visitedTabs.has('monsters') && (
           <div style={{ display: activeTab === 'monsters' ? undefined : 'none' }}>
             <DmMonstersTab />
+          </div>
+        )}
+        {visitedTabs.has('companions') && (
+          <div style={{ display: activeTab === 'companions' ? undefined : 'none' }}>
+            <DmCompanionsTab />
           </div>
         )}
         {visitedTabs.has('npcs') && (
@@ -462,6 +480,15 @@ export function DmView() {
             <circle cx="14" cy="9.5" r="1" />
           </svg>
           <span>Monsters</span>
+        </button>
+        <button
+          type="button"
+          className={`nav-btn ${activeTab === 'companions' ? 'active' : ''}`}
+          data-dmtab="companions"
+          onClick={() => setActiveTab('companions')}
+        >
+          <PawIcon size={16} />
+          <span>Companions</span>
         </button>
         <button
           type="button"

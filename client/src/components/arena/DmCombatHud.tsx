@@ -246,6 +246,26 @@ export function DmCombatHud({
 
             <button
               type="button"
+              id="btn-dm-toggle-ai-familiars"
+              className={`dmhud-auto-pill ${beat.aiFamiliarsEnabled ? 'is-on' : 'is-off'}`}
+              title={
+                beat.aiFamiliarsEnabled
+                  ? 'AI Familiars ON — Enemy Familiars act automatically on their turns'
+                  : 'AI Familiars OFF — DM controls Enemy Familiars manually'
+              }
+              onClick={() =>
+                void sendAction('companion_combat_action', {
+                  subAction: 'toggle_familiar_ai',
+                  beatId: beat.id,
+                  enabled: !beat.aiFamiliarsEnabled,
+                })
+              }
+            >
+              <span>AI Familiars: {beat.aiFamiliarsEnabled ? 'ON' : 'OFF'}</span>
+            </button>
+
+            <button
+              type="button"
               className={`btn btn-xs ${activeSheet === 'scene' ? 'btn-gold' : 'btn-outline'}`}
               onClick={() => toggleSheet('scene')}
             >
