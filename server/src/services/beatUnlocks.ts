@@ -18,9 +18,13 @@ import {
 import type { ActionRequestContext } from '../actions/types';
 import { manifestCityFromPrompt } from './cityCrafter';
 import {
+  applyGoldBonus,
   findOrCreatePartyFloorSettlement,
+  grantXpToCharacter,
+  logPlayerHistory,
   pushSystemToast,
   recordChronicleEvent,
+  syncCharacterDerived,
 } from './gameHelpers';
 
 const VALID_BUILDING_TYPES: SettlementBuildingType[] = [
@@ -481,7 +485,7 @@ export function grantBeatCompletionUnlocks(
   const unlockedLabels: string[] = [];
   const now = new Date().toISOString();
 
-  // 1. Always auto-complete any linked CityQuest pointing at this beat (idempotent by quest.status)
+  // 1. Always auto-complete any linked CityQuest pointing at this beat (idempotent by quest.status & rewardsGranted)
   for (const city of ctx.state.settlements || []) {
     if (!Array.isArray(city.quests)) continue;
     for (const q of city.quests) {
@@ -494,6 +498,29 @@ export function grantBeatCompletionUnlocks(
           );
           city.economy.standing = nextStanding;
           city.economy.standingTier = computeStandingTier(nextStanding);
+        }
+        if (!q.rewardsGranted) {
+          q.rewardsGranted = true;
+          const xpAmt = Math.max(0, Math.round(Number(q.rewardXp || 0)));
+          const goldAmt = Math.max(0, Math.round(Number(q.rewardGold || 0)));
+          for (const ch of Object.values(ctx.state.characters || {})) {
+            if (!ch) continue;
+            if (xpAmt > 0) grantXpToCharacter(ctx.state, ch, xpAmt);
+            if (goldAmt > 0) {
+              const goldGained = applyGoldBonus(ch, goldAmt, false);
+              ch.currency = ch.currency || { gold: 0, manaStones: 0 };
+              ch.currency.gold = Number(ch.currency.gold || 0) + goldGained;
+            }
+            if (xpAmt > 0 || goldAmt > 0) {
+              syncCharacterDerived(ctx, ch.id);
+              logPlayerHistory(
+                ctx.state,
+                ch.id,
+                'loot',
+                `Completed city quest "${q.title}" in ${city.name} (+${goldAmt}G, +${xpAmt} XP)`,
+              );
+            }
+          }
         }
         unlockedLabels.push(`📜 Completed Quest: ${q.title}`);
       }

@@ -758,7 +758,7 @@ export function settlementBuildAction(ctx: ActionRequestContext, payload: Record
       dmSecret: themed.dmSecret,
       presented: true,
       status: 'active',
-      xpReward: Math.max(50, themed.xpReward),
+      xpReward: 0,
       maxRounds: DEFAULT_COMBAT_MAX_ROUNDS,
       aiDmEnabled: Boolean(beat.aiDmEnabled),
       arena: combatArena,

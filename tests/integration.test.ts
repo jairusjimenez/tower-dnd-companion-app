@@ -4553,8 +4553,8 @@ async function runTests(): Promise<void> {
     const postCompleteState = await dm.get('/api/state');
     assert.strictEqual(
       Number(postCompleteState.data.characters[heroCharId].xp || 0),
-      heroXpBeforeComplete + Number(expBeat.xpReward || 0),
-      'complete_journey must award beat.xpReward',
+      heroXpBeforeComplete,
+      'complete_journey must not award flat beat.xpReward (milestone XP moved to Main Quests)',
     );
     const doubleCompleteRes = await dm.action('exploration_action', {
       subAction: 'complete_journey',
@@ -7199,7 +7199,7 @@ MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
       assert.ok(pipAfterHeal.hp > 10, `Pip HP should increase from 10, got ${pipAfterHeal.hp}`);
       assert.ok(lyraAfterHeal.mp < lyraPostAwaken.mp, 'Lyra MP must decrease after casting Mend Light');
 
-      // P0-2: Kill monster via DM -> Beat resolves, +100 XP awarded once, victorySummary.totalXpGained >= 100
+      // P0-2: Kill monster via DM -> Beat resolves, monster XP awarded (0 flat beat XP), re-resolve idempotent
       const xpBeforeCombat = afterHealState.data.characters[pipId].xp;
       const spawnedMon = afterHealState.data.monsters.find((m: any) =>
         (afterHealState.data.storyBeats.find((b: any) => b.id === cBeatId)?.arena?.tokens || []).some((t: any) => t.id === m.id),
@@ -7210,29 +7210,29 @@ MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
       const afterCombatWin = await dm.get('/api/state');
       const resolvedCombatBeat = afterCombatWin.data.storyBeats.find((b: any) => b.id === cBeatId);
       assert.strictEqual(resolvedCombatBeat.status, 'resolved');
-      assert.strictEqual(resolvedCombatBeat.xpAwarded, true);
-      assert.ok(
-        resolvedCombatBeat.victorySummary.totalXpGained >= 100,
-        `victorySummary.totalXpGained should include +100 beat XP, got ${resolvedCombatBeat.victorySummary.totalXpGained}`,
-      );
       const expectedMonXp = Number(spawnedMon.loot?.xp || 0);
       assert.strictEqual(
+        resolvedCombatBeat.victorySummary.totalXpGained,
+        0,
+        `victorySummary.totalXpGained must not include flat beat XP for DM hp=0 kill, got ${resolvedCombatBeat.victorySummary.totalXpGained}`,
+      );
+      assert.strictEqual(
         afterCombatWin.data.characters[pipId].xp,
-        xpBeforeCombat + expectedMonXp + 100,
-        `Pip must receive monster XP (+${expectedMonXp}) + beat completion XP (+100)`,
+        xpBeforeCombat + expectedMonXp,
+        `Pip must receive monster XP (+${expectedMonXp}) with 0 flat beat completion XP`,
       );
 
-      // Re-open & re-resolve must NOT double-award beat XP
+      // Re-open & re-resolve must NOT double-award beat or monster XP
       await dm.action('story_action', { subAction: 'set_status', beatId: cBeatId, status: 'active' });
       await dm.action('story_action', { subAction: 'set_status', beatId: cBeatId, status: 'resolved' });
       const afterReResolve = await dm.get('/api/state');
       assert.strictEqual(
         afterReResolve.data.characters[pipId].xp,
-        xpBeforeCombat + expectedMonXp + 100,
+        xpBeforeCombat + expectedMonXp,
         'Re-resolving beat must not double-award XP',
       );
 
-      // P0-2 (Narration beat): Resolving a narration beat with xpReward 75 must award +75 XP once
+      // P0-2 (Narration beat): Resolving a narration beat with xpReward 75 must award 0 flat beat XP
       const narrCreate = await dm.action('story_action', {
         subAction: 'add_beat',
         title: 'P0 Narration XP Check',
@@ -7245,8 +7245,7 @@ MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
       const xpBeforeNarr = afterReResolve.data.characters[pipId].xp;
       await dm.action('story_action', { subAction: 'set_status', beatId: nBeatId, status: 'resolved' });
       const afterNarr = await dm.get('/api/state');
-      assert.strictEqual(afterNarr.data.characters[pipId].xp, xpBeforeNarr + 75, 'Resolving narration beat must award +75 XP');
-      assert.strictEqual(afterNarr.data.storyBeats.find((b: any) => b.id === nBeatId).xpAwarded, true);
+      assert.strictEqual(afterNarr.data.characters[pipId].xp, xpBeforeNarr, 'Resolving narration beat must award 0 flat beat XP');
 
       console.log('--- Suite 47 Passed ---');
     } finally {
@@ -7683,6 +7682,193 @@ MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
     } finally {
       await p2App.close();
       fs.rmSync(p2TempDir, { recursive: true, force: true });
+    }
+  }
+
+  // --- Suite 50: Main Quests, Beat XP Rebalance, Naming Poll, Radiakins Turn-In & Settlement Cutscenes ---
+  {
+    console.log('--- Running Suite 50: Main Quests, Beat XP Rebalance, Naming Poll, Radiakins Turn-In & Cutscenes ---');
+    const mqTempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dnd-vtt-s50-'));
+    const { app: mqApp } = await buildApp({
+      dataDir: mqTempDir,
+      stateFile: path.join(mqTempDir, 'state.json'),
+      backupDir: path.join(mqTempDir, 'backups'),
+      dmPasscode: 'dm123',
+    });
+    await mqApp.listen({ port: 0, host: '127.0.0.1' });
+    const mqAddr = mqApp.server.address() as AddressInfo;
+    const mqUrl = `http://127.0.0.1:${mqAddr.port}`;
+
+    try {
+      const dm = new CookieClient(mqUrl);
+      const pLyra = new CookieClient(mqUrl);
+      const pPip = new CookieClient(mqUrl);
+
+      assert.strictEqual((await dm.post('/api/auth/login', { identifier: 'admin', password: 'dm123' })).status, 200);
+      await dm.action('session_control', { action: 'start' });
+
+      await dm.action('dm_manage_invites', {
+        subAction: 'add',
+        email: 'lyra.s50@tower.gg',
+        characterId: '__new__',
+        characterName: 'Lyra',
+        race: 'Human',
+        className: 'Adventurer',
+      });
+      await dm.action('dm_manage_invites', {
+        subAction: 'add',
+        email: 'pip.s50@tower.gg',
+        characterId: '__new__',
+        characterName: 'Pip',
+        race: 'Human',
+        className: 'Adventurer',
+      });
+      assert.strictEqual((await pLyra.post('/api/auth/login', { identifier: 'lyra.s50@tower.gg', password: 'play1234' })).status, 200);
+      assert.strictEqual((await pPip.post('/api/auth/login', { identifier: 'pip.s50@tower.gg', password: 'play1234' })).status, 200);
+
+      const s0 = (await dm.get('/api/state')).data;
+      const lyraId = s0.playerAccounts['lyra.s50@tower.gg'].characterId;
+      const pipId = s0.playerAccounts['pip.s50@tower.gg'].characterId;
+
+      // Part A1: Non-DM calling quest_action gets 403
+      const playerCreateRes = await pLyra.action('quest_action', {
+        subAction: 'create',
+        title: 'Unauthorized Quest',
+      });
+      assert.strictEqual(playerCreateRes.status, 403, 'Non-DM calling quest_action must return 403');
+
+      // Part A2: DM creates Main Quest, toggles objective, adds Corruption clue, pins & completes idempotently
+      const createMqRes = await dm.action('quest_action', {
+        subAction: 'create',
+        title: 'Hunt the Hollowed Pack',
+        summary: 'Track black-veined beasts near the frontier.',
+        factionTag: 'The Corruption',
+        floorIntroduced: 1,
+        objectives: ['Scout the ridge', 'Clear the den'],
+        xpReward: 200,
+        goldReward: 80,
+        favorReward: 1,
+      });
+      assert.strictEqual(createMqRes.status, 200, `Expected 200 creating Main Quest, got ${createMqRes.status}: ${createMqRes.text}`);
+      const mqId = createMqRes.data.quest.id;
+      assert.strictEqual(createMqRes.data.quest.status, 'active');
+      assert.strictEqual(createMqRes.data.quest.objectives.length, 2);
+
+      const obj0Id = createMqRes.data.quest.objectives[0].id;
+      const toggleRes = await dm.action('quest_action', {
+        subAction: 'toggle_objective',
+        questId: mqId,
+        objectiveId: obj0Id,
+        completed: true,
+      });
+      assert.strictEqual(toggleRes.status, 200);
+      assert.strictEqual(toggleRes.data.quest.objectives[0].completed, true);
+
+      const clueRes = await dm.action('quest_action', {
+        subAction: 'add_clue',
+        questId: mqId,
+        text: 'Black ichor stains the South Gate stones.',
+        floor: 1,
+      });
+      assert.strictEqual(clueRes.status, 200);
+      assert.strictEqual(clueRes.data.quest.clues.length, 1);
+
+      const pinRes = await dm.action('quest_action', {
+        subAction: 'set_active',
+        questId: mqId,
+      });
+      assert.strictEqual(pinRes.status, 200);
+      assert.strictEqual((await dm.get('/api/state')).data.activeMainQuestId, mqId);
+
+      const preComplete = (await dm.get('/api/state')).data;
+      const lyraPreXp = Number(preComplete.characters[lyraId].xp || 0);
+      const lyraPreGold = Number(preComplete.characters[lyraId].currency.gold || 0);
+      const lyraPreFavor = Number(preComplete.characters[lyraId].favor || 0);
+      const pipPreXp = Number(preComplete.characters[pipId].xp || 0);
+
+      const completeMqRes = await dm.action('quest_action', {
+        subAction: 'complete',
+        questId: mqId,
+      });
+      assert.strictEqual(completeMqRes.status, 200);
+      assert.strictEqual(completeMqRes.data.quest.status, 'completed');
+      assert.strictEqual(completeMqRes.data.quest.rewardsGranted, true);
+
+      const afterMqComplete = (await dm.get('/api/state')).data;
+      assert.strictEqual(afterMqComplete.characters[lyraId].xp, lyraPreXp + 200);
+      assert.strictEqual(afterMqComplete.characters[lyraId].currency.gold, lyraPreGold + 80);
+      assert.strictEqual(afterMqComplete.characters[lyraId].favor, lyraPreFavor + 1);
+      assert.strictEqual(afterMqComplete.characters[pipId].xp, pipPreXp + 200);
+
+      // Review Focus #2: Reopen & complete again must NOT double-grant XP, Gold, or Favor
+      assert.strictEqual((await dm.action('quest_action', { subAction: 'reopen', questId: mqId })).status, 200);
+      assert.strictEqual((await dm.action('quest_action', { subAction: 'complete', questId: mqId })).status, 200);
+      const afterMqReComplete = (await dm.get('/api/state')).data;
+      assert.strictEqual(afterMqReComplete.characters[lyraId].xp, lyraPreXp + 200, 'Re-completing Main Quest must not double-grant XP');
+      assert.strictEqual(afterMqReComplete.characters[lyraId].currency.gold, lyraPreGold + 80, 'Re-completing Main Quest must not double-grant Gold');
+      assert.strictEqual(afterMqReComplete.characters[lyraId].favor, lyraPreFavor + 1, 'Re-completing Main Quest must not double-grant Favor');
+
+      // Part A3: Resolving a narration beat with xpReward: 100 grants 0 XP
+      const narrBeatRes = await dm.action('story_action', {
+        subAction: 'add_beat',
+        title: 'Silent Campfire Reflection',
+        beatType: 'narration',
+        floor: 1,
+        xpReward: 100,
+        narration: 'No flat beat XP.',
+      });
+      assert.strictEqual(narrBeatRes.status, 200);
+      await dm.action('story_action', { subAction: 'set_status', beatId: narrBeatRes.data.beat.id, status: 'resolved' });
+      const afterNarrState = (await dm.get('/api/state')).data;
+      assert.strictEqual(afterNarrState.characters[lyraId].xp, lyraPreXp + 200, 'Narration beat resolution must award 0 XP');
+
+      // Part A4: CityQuest auto-complete pays q.rewardXp + q.rewardGold + q.rewardStanding once
+      const cqCreateRes = await dm.action('settlement_action', {
+        subAction: 'dm_create_quest',
+        settlementId: 'settlement-primary',
+        title: 'Clear Timber Wolves',
+        questType: 'bounty',
+        giverType: 'npc',
+        giverName: 'Gate Watchman',
+        summary: 'Drive off wolves bothering the woodcutters.',
+        rewardGold: 45,
+        rewardXp: 60,
+        rewardStanding: 10,
+      });
+      assert.strictEqual(cqCreateRes.status, 200);
+      const cqId = cqCreateRes.data.quest.id;
+      const cqLaunchRes = await dm.action('settlement_action', {
+        subAction: 'dm_launch_quest_beat',
+        settlementId: 'settlement-primary',
+        questId: cqId,
+        beatType: 'narration',
+      });
+      assert.strictEqual(cqLaunchRes.status, 200);
+      const cqBeatId = cqLaunchRes.data.beat.id;
+
+      const preCqState = (await dm.get('/api/state')).data;
+      const lyraBeforeCqXp = Number(preCqState.characters[lyraId].xp || 0);
+      const lyraBeforeCqGold = Number(preCqState.characters[lyraId].currency.gold || 0);
+
+      assert.strictEqual((await dm.action('story_action', { subAction: 'set_status', beatId: cqBeatId, status: 'resolved' })).status, 200);
+      const afterCqState = (await dm.get('/api/state')).data;
+      const cqUpdated = afterCqState.settlements.find((s: any) => s.id === 'settlement-primary').quests.find((q: any) => q.id === cqId);
+      assert.strictEqual(cqUpdated.status, 'completed');
+      assert.strictEqual(cqUpdated.rewardsGranted, true);
+      assert.strictEqual(afterCqState.characters[lyraId].xp, lyraBeforeCqXp + 60, 'CityQuest beat auto-complete must award q.rewardXp');
+      assert.strictEqual(afterCqState.characters[lyraId].currency.gold, lyraBeforeCqGold + 45, 'CityQuest beat auto-complete must award q.rewardGold');
+
+      // Re-resolving linked CityQuest beat must not double-pay
+      await dm.action('story_action', { subAction: 'set_status', beatId: cqBeatId, status: 'active' });
+      await dm.action('story_action', { subAction: 'set_status', beatId: cqBeatId, status: 'resolved' });
+      const afterCqReResolve = (await dm.get('/api/state')).data;
+      assert.strictEqual(afterCqReResolve.characters[lyraId].xp, lyraBeforeCqXp + 60, 'Re-resolving CityQuest beat must not double-pay XP');
+      assert.strictEqual(afterCqReResolve.characters[lyraId].currency.gold, lyraBeforeCqGold + 45, 'Re-resolving CityQuest beat must not double-pay Gold');
+
+      console.log('ALL 50 PRODUCTION TEST SUITES PASSED!');
+    } finally {
+      await mqApp.close();
+      fs.rmSync(mqTempDir, { recursive: true, force: true });
     }
   }
 }

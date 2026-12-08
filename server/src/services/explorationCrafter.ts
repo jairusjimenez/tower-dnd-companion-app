@@ -790,7 +790,7 @@ export async function manifestExplorationBeat(opts: {
     exploration,
     title,
     narration,
-    xpReward: 80 + floor * 40,
+    xpReward: 0,
     usedAi,
   };
 }

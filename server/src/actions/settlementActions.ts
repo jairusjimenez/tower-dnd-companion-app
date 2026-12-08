@@ -886,7 +886,8 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
     const wasCompleted = quest.status === 'completed';
     quest.status = nextStatus;
 
-    if (nextStatus === 'completed' && !wasCompleted) {
+    if (nextStatus === 'completed' && !wasCompleted && !quest.rewardsGranted) {
+      quest.rewardsGranted = true;
       const acceptedIds = (quest.acceptedBy || []).filter((id) => Boolean(ctx.state.characters[id]));
       const recipients =
         acceptedIds.length > 0
@@ -1016,7 +1017,7 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
       dmSecret: `Spawned from City Quest "${quest.title}" (${settlement.name}). Rewards on completion: ${quest.rewardGold}G, ${quest.rewardXp} XP, ${quest.rewardStanding >= 0 ? `+${quest.rewardStanding}` : quest.rewardStanding} Standing.`.slice(0, 500),
       presented: presentNow,
       status: presentNow ? 'active' : 'upcoming',
-      xpReward: quest.rewardXp,
+      xpReward: 0,
       ...(beatType === 'combat' ? { maxRounds: clampCombatMaxRounds(payload.maxRounds) } : {}),
       arena,
       encounters: [],

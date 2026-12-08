@@ -181,25 +181,19 @@ function resolvePresetAndBeatType(opts: {
   return { preset, beatType };
 }
 
-function getPresetDefaults(preset: BeatPresetId, floor: number): { xpReward: number; maxRounds: number } {
+function getPresetDefaults(preset: BeatPresetId, _floor: number): { xpReward: number; maxRounds: number } {
   switch (preset) {
     case 'boss':
-      return { xpReward: 120 + floor * 60, maxRounds: 25 };
+      return { xpReward: 0, maxRounds: 25 };
     case 'camp_npc':
-      return { xpReward: 40 + floor * 20, maxRounds: 20 };
     case 'choice':
-      return { xpReward: 50 + floor * 25, maxRounds: 20 };
     case 'treasure':
-      return { xpReward: 60 + floor * 30, maxRounds: 20 };
     case 'exploration':
-      return { xpReward: 80 + floor * 40, maxRounds: 20 };
     case 'settlement_build':
-      return { xpReward: 60 + floor * 30, maxRounds: 20 };
     case 'exploration_hub':
-      return { xpReward: 80 + floor * 40, maxRounds: 20 };
     case 'ambush':
     default:
-      return { xpReward: 60 + floor * 40, maxRounds: 20 };
+      return { xpReward: 0, maxRounds: 20 };
   }
 }
 
@@ -1050,7 +1044,7 @@ export async function manifestBeatFromPrompt(opts: {
       preset: 'settlement_build',
       title: sanitizeAdventurersText(`${floor}F • ${settlementBuild.settlementName} Founding`),
       floor,
-      xpReward: 60 + floor * 30,
+      xpReward: 0,
       maxRounds: 20,
       gridSize,
       narration: sanitizeAdventurersText(
@@ -1087,7 +1081,7 @@ export async function manifestBeatFromPrompt(opts: {
       preset: 'exploration_hub',
       title: sanitizeAdventurersText(`${floor}F • Explore the Surrounding Area`),
       floor,
-      xpReward: 80 + floor * 40,
+      xpReward: 0,
       maxRounds: 20,
       gridSize,
       narration: sanitizeAdventurersText(

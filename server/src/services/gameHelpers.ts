@@ -179,19 +179,28 @@ export function grantXpToCharacter(state: GameState, ch: Character, xpAmount: nu
 }
 
 /**
- * Idempotently grants a StoryBeat's completion XP reward to every adventurer
- * once, returning the per-adventurer XP granted (or 0 if already awarded/zero).
+ * Legacy beat-conclusion XP helper — flat beat-conclusion XP has been moved onto
+ * Campaign Main Quests (`quest_action`). Always returns 0 without mutating XP.
  */
-export function awardBeatCompletionXpOnce(ctx: ActionRequestContext, beat: StoryBeat | null | undefined): number {
-  if (!beat || beat.xpAwarded) return 0;
-  const xpAmt = Math.max(0, Math.round(Number(beat.xpReward || 0)));
-  if (xpAmt <= 0) return 0;
-  for (const ch of Object.values(ctx.state.characters || {})) {
-    if (!ch) continue;
-    grantXpToCharacter(ctx.state, ch, xpAmt);
+export function awardBeatCompletionXpOnce(_ctx: ActionRequestContext, _beat: StoryBeat | null | undefined): number {
+  return 0;
+}
+
+const MOCK_ACCOUNT_EMAILS = ['mock.player@tower.gg', 'story.showcase@tower.gg', 'new.climber@tower.gg'];
+
+/**
+ * Returns active party Adventurers (excluding seeded mock/demo accounts whenever
+ * real player characters exist in `state`).
+ */
+export function getActivePartyAdventurers(state: GameState): Character[] {
+  const all = Object.values(state.characters || {}).filter((ch): ch is Character => Boolean(ch && ch.id));
+  const mockCharIds = new Set<string>();
+  for (const email of MOCK_ACCOUNT_EMAILS) {
+    const cid = state.playerAccounts?.[email]?.characterId;
+    if (cid) mockCharIds.add(cid);
   }
-  beat.xpAwarded = true;
-  return xpAmt;
+  const real = all.filter((ch) => !mockCharIds.has(ch.id) && !/^Mock Adventurer/i.test(ch.name || ''));
+  return real.length > 0 ? real : all;
 }
 
 /** Clears lingering combat activeEffects (such as Armor Break, Poison, Burn) from all adventurers when combat ends. */
