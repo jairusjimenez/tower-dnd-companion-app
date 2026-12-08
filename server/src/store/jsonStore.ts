@@ -38,6 +38,11 @@ export function migrateGameState(raw: unknown): GameState {
   }
   if (!Array.isArray(parsed.sessionChronicle)) parsed.sessionChronicle = [];
   if (!Array.isArray(parsed.sessionRecaps)) parsed.sessionRecaps = [];
+  if (!Array.isArray(parsed.mainQuests)) parsed.mainQuests = [];
+  if (parsed.activeMainQuestId === undefined) parsed.activeMainQuestId = null;
+  if (parsed.session && parsed.session.partyNavigation === undefined) {
+    parsed.session.partyNavigation = null;
+  }
   if (!Array.isArray(parsed.settlements) || parsed.settlements.length === 0) {
     parsed.settlements = [
       {
@@ -50,12 +55,16 @@ export function migrateGameState(raw: unknown): GameState {
         residents: [],
         playerPositions: {},
         restedCharacterIdsByBeat: {},
+        eventVisitors: [],
+        activeCutscene: null,
         createdAt: new Date().toISOString(),
       },
     ];
   } else {
     for (const s of parsed.settlements) {
       if (s && !s.playerPositions) s.playerPositions = {};
+      if (s && !Array.isArray(s.eventVisitors)) s.eventVisitors = [];
+      if (s && s.activeCutscene === undefined) s.activeCutscene = null;
     }
   }
 

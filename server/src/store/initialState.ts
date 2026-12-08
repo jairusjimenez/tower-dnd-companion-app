@@ -287,6 +287,7 @@ export function getInitialState(): GameState {
       title: 'Tower of the Crimson Sovereign — Climb 1F–5F',
       pausedMessage: 'Waiting for the Dungeon Master to start the session...',
       startedAt: nowIso,
+      partyNavigation: null,
     },
     mechanics: defaultMechanics,
     grimoire: DEFAULT_TOWER_GRIMOIRE.map((s) => ({ ...s })),
@@ -324,6 +325,8 @@ export function getInitialState(): GameState {
         residents: [],
         playerPositions: {},
         restedCharacterIdsByBeat: {},
+        eventVisitors: [],
+        activeCutscene: null,
         createdAt: new Date().toISOString(),
       },
     ],
@@ -596,6 +599,8 @@ export function getInitialState(): GameState {
       },
     ],
     playerHistory: [],
+    mainQuests: [],
+    activeMainQuestId: null,
     rollLog: [
       {
         id: 'roll-init-1',

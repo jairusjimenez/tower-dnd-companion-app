@@ -271,5 +271,7 @@ export function filterStateForRole(
       : undefined,
     settlements: (srcState.settlements || []).filter((s, idx) => isDm || idx === 0 || s.allowVisitors),
     unlockedJobs: srcState.unlockedJobs || [],
+    mainQuests: srcState.mainQuests || [],
+    activeMainQuestId: srcState.activeMainQuestId ?? null,
   };
 }

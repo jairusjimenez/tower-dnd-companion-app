@@ -7,4 +7,5 @@ export * from './terrain';
 export * from './balance';
 export * from './tokenIcons';
 export * from './settlements';
+export * from './settlementCutscenes';
 export * from './jobs';

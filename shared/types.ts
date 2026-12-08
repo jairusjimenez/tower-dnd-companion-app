@@ -1036,6 +1036,7 @@ export interface SessionOutlineItem {
   summary: string;
   sourceNotes: string;
   generatedBeatId?: string | null;
+  cutscenePresetId?: string;
 }
 
 export type SettlementBuildRole = 'gather' | 'build' | 'defend';
@@ -1102,6 +1103,22 @@ export interface SettlementBuildRoundResult {
   }>;
 }
 
+export interface SettlementNamingSubmission {
+  characterId: string;
+  playerName: string;
+  proposedName: string;
+  submittedAt: string;
+}
+
+export interface SettlementNamingPollState {
+  stage: 'idle' | 'nominate' | 'vote' | 'resolved';
+  submissions: Record<string, SettlementNamingSubmission>;
+  votes: Record<string, string>;
+  winningName?: string;
+  startedAt?: string;
+  resolvedAt?: string;
+}
+
 export interface SettlementBuildState {
   settlementName: string;
   targetSettlementId?: string | null;
@@ -1128,6 +1145,7 @@ export interface SettlementBuildState {
   clearedSkirmishBeatIds?: string[];
   participants: Record<string, SettlementBuildParticipant>;
   roundLog: SettlementBuildRoundResult[];
+  namingPoll?: SettlementNamingPollState;
   syncedSettlementId?: string | null;
   completedAt?: string | null;
 }
@@ -1163,7 +1181,7 @@ export type HubUnlockReward =
   | { id: string; kind: 'npc'; role: SettlementNpcRole; name: string; label: string }
   | { id: string; kind: 'building'; buildingType: SettlementBuildingType; label: string };
 
-export type BeatUnlockReward =
+export type BeatUnlockReward = (
   | HubUnlockReward
   | {
       id: string;
@@ -1175,7 +1193,12 @@ export type BeatUnlockReward =
       residentName?: string;
       targetSettlementId?: string;
       label: string;
-    };
+    }
+) & {
+  grantVia?: 'immediate' | 'city_royalty';
+  targetCityName?: string;
+  targetRoyaltyName?: string;
+};
 
 export interface ExplorationHubZone {
   id: string;
@@ -1246,6 +1269,7 @@ export interface StoryBeat {
   returnToBeatId?: string | null;
   hubZoneId?: string | null;
   linkedSettlementId?: string | null;
+  postVictoryReturnCityId?: string | null;
   completionUnlocks?: BeatUnlockReward[];
   completionUnlocksGranted?: boolean;
   exploration?: ExplorationBeatState | null;
@@ -1484,6 +1508,15 @@ export interface PartyGroup {
   memberIds: string[];
 }
 
+export interface PartyNavigationSignal {
+  id: string;
+  targetTab: 'settlement' | 'tower';
+  settlementId?: string;
+  districtId?: string;
+  bannerText?: string;
+  triggeredAt: string;
+}
+
 export interface SessionState {
   status: SessionStatus;
   sessionNumber: number;
@@ -1493,6 +1526,7 @@ export interface SessionState {
   parties?: PartyGroup[];
   activePartyId?: string | null;
   activePlannedSessionId?: string | null;
+  partyNavigation?: PartyNavigationSignal | null;
 }
 
 export interface PlayerAccountRecord {
@@ -1598,6 +1632,39 @@ export interface ArenaFxEvent {
   unitPopups?: ArenaFxUnitPopup[];
 }
 
+export interface CampaignQuestObjective {
+  id: string;
+  text: string;
+  completed: boolean;
+  linkedProjectId?: string;
+}
+
+export interface CampaignQuestClue {
+  id: string;
+  text: string;
+  floor: number;
+  discoveredAt: string;
+}
+
+export interface CampaignQuest {
+  id: string;
+  title: string;
+  summary: string;
+  factionTag?: string;
+  status: 'active' | 'completed';
+  floorIntroduced: number;
+  linkedBeatId?: string;
+  linkedVisitorId?: string;
+  objectives: CampaignQuestObjective[];
+  clues: CampaignQuestClue[];
+  xpReward: number;
+  goldReward: number;
+  favorReward: number;
+  rewardsGranted: boolean;
+  createdAt: string;
+  completedAt?: string;
+}
+
 export interface GameState {
   version: number;
   schemaVersion?: number;
@@ -1637,6 +1704,8 @@ export interface GameState {
   chronicleIntegrations?: ChronicleIntegrationStatus;
   settlements?: Settlement[];
   unlockedJobs?: JobDefinition[];
+  mainQuests?: CampaignQuest[];
+  activeMainQuestId?: string | null;
   rollLog: RollLogEntry[];
 }
 
@@ -1658,6 +1727,17 @@ export interface CityDistrict {
   unlocked: boolean;
 }
 
+export interface RoyaltyPendingTurnIn {
+  id: string;
+  sourceBeatId: string;
+  sourceBeatTitle: string;
+  questTitle: string;
+  turnInDialogue: string;
+  rewards: BeatUnlockReward[];
+  claimed: boolean;
+  claimedAt?: string;
+}
+
 export interface CityRoyalty {
   id: string;
   name: string;
@@ -1668,6 +1748,7 @@ export interface CityRoyalty {
   dialogue: string;
   districtId: string;
   iconId?: TokenIconId;
+  pendingTurnIns?: RoyaltyPendingTurnIn[];
 }
 
 export interface CityDecree {
@@ -1720,6 +1801,7 @@ export interface CityQuest {
   rewardStanding: number;
   status: 'available' | 'accepted' | 'completed' | 'failed';
   acceptedBy?: string[];
+  rewardsGranted?: boolean;
   createdAt: string;
 }
 
@@ -1778,6 +1860,50 @@ export interface SettlementBuilderPact {
   grantedAt: string;
 }
 
+export type SettlementTrailFxKind = 'blood_drips' | 'corruption_mist' | 'embers' | 'none';
+
+export interface SettlementVisitorQuestOffer {
+  title: string;
+  summary: string;
+  factionTag?: string;
+  objectives: string[];
+  xpReward: number;
+  goldReward: number;
+  favorReward: number;
+}
+
+export interface SettlementEventVisitor {
+  id: string;
+  presetId?: string;
+  name: string;
+  title: string;
+  iconId: string;
+  x: number;
+  y: number;
+  trailFx: SettlementTrailFxKind;
+  trailTiles: Array<{ x: number; y: number }>;
+  woundedAura?: boolean;
+  dialogue: string[];
+  factionTag?: string;
+  questOffer?: SettlementVisitorQuestOffer;
+  votes: Record<string, 'accept' | 'decline'>;
+  questAccepted: boolean;
+  spawnedQuestId?: string;
+  createdAt: string;
+}
+
+export interface SettlementCutscene {
+  id: string;
+  presetId?: string;
+  title: string;
+  subtitle: string;
+  visitorId: string;
+  status: 'staged' | 'playing' | 'completed';
+  path: Array<{ x: number; y: number }>;
+  stepMs: number;
+  startedAt?: string;
+}
+
 export interface Settlement {
   id: string;
   name: string;
@@ -1806,6 +1932,8 @@ export interface Settlement {
   isSpawnCity?: boolean;
   playerPositions?: Record<string, SettlementPlayerToken>;
   restedCharacterIdsByBeat?: Record<string, string[]>;
+  eventVisitors?: SettlementEventVisitor[];
+  activeCutscene?: SettlementCutscene | null;
   createdAt: string;
 }
 
@@ -1902,6 +2030,8 @@ export interface FilteredGameState {
   chronicleIntegrations?: ChronicleIntegrationStatus;
   settlements?: Settlement[];
   unlockedJobs?: JobDefinition[];
+  mainQuests?: CampaignQuest[];
+  activeMainQuestId?: string | null;
   rollLog: RollLogEntry[];
 }
 
