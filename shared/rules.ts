@@ -363,3 +363,28 @@ export function computeStatModifier(
   const extra = character ? computePassiveModifiers(character).allAttributesInCombat : 0;
   return baseMod + extra;
 }
+
+export const MOCK_ACCOUNT_EMAILS = ['mock.player@tower.gg', 'story.showcase@tower.gg', 'new.climber@tower.gg'] as const;
+
+/**
+ * Returns active party Adventurers (excluding seeded mock/demo accounts whenever
+ * real player characters exist in `state`).
+ */
+export function getActivePartyAdventurers(
+  state:
+    | {
+        characters?: Record<string, Character>;
+        playerAccounts?: Record<string, { characterId?: string | null }>;
+      }
+    | null
+    | undefined,
+): Character[] {
+  const all = Object.values(state?.characters || {}).filter((ch): ch is Character => Boolean(ch && ch.id));
+  const mockCharIds = new Set<string>();
+  for (const email of MOCK_ACCOUNT_EMAILS) {
+    const cid = state?.playerAccounts?.[email]?.characterId;
+    if (cid) mockCharIds.add(cid);
+  }
+  const real = all.filter((ch) => !mockCharIds.has(ch.id) && !/^Mock Adventurer/i.test(ch.name || ''));
+  return real.length > 0 ? real : all;
+}

@@ -710,7 +710,7 @@ function executePromptBranchSideEffects(
       dmSecret: matchedBranch.dmNote || themed.dmSecret,
       presented: Boolean(beat.presented),
       status: beat.presented ? 'active' : 'upcoming',
-      xpReward: Math.max(100, themed.xpReward),
+      xpReward: 0,
       maxRounds: beat.maxRounds ?? DEFAULT_COMBAT_MAX_ROUNDS,
       aiDmEnabled: Boolean(beat.aiDmEnabled),
       arena: combatArena,
@@ -1167,7 +1167,8 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       settlementBuild = craftSettlementBuildState({
         prompt: String(payload.narration || title),
         floor: beatFloor,
-        settlementName: rawSb.settlementName,
+        settlementName:
+          rawSb.settlementName || (typeof payload.settlementName === 'string' ? payload.settlementName : undefined),
         projects: rawSb.projects,
         ambushChancePct: rawSb.ambushChancePct,
         xpPerAction: rawSb.xpPerAction,

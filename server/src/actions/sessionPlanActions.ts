@@ -24,7 +24,7 @@ function toReadableTitle(raw: string): string {
   if (letters.length >= 4 && letters === letters.toUpperCase()) {
     return cleaned
       .toLowerCase()
-      .replace(/(^|[\s\-–—/(\[])([a-z])/g, (_m, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`);
+      .replace(/(^|[\s\-–—/(\["“'])([a-z])/g, (_m, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`);
   }
   return cleaned;
 }
@@ -61,6 +61,14 @@ function inferBeatTypeFromText(text: string): 'narration' | 'combat' | 'explorat
   }
   const hasMultiStops =
     /(?:(?:1st|2nd|3rd|4th)\s+(?!sub\s*chapter\b)|\b1[.)]\s|\b2[.)]\s|\bencounters?\s+unlocked)/i.test(text);
+  const explicitBossHeader = /\b(boss\s*[:\-]|pig\s+king)\b/.test(lower);
+  const isCutsceneArrivalHook =
+    /(?:main\s+story\s+continues|bloodied\s+mercenary|first\s+main\s+quest|haunted\s+town|cutscene|arrives?\s+at\s+(?:the\s+)?settlement)/i.test(
+      lower,
+    );
+  if (isCutsceneArrivalHook && !hasMultiStops && !explicitBossHeader) {
+    return 'narration';
+  }
   const isBossOrCombat = /\b(boss|defeat|pig\s+king|ambush|fight|battle|combat|raid|slay|attack)\b/.test(lower);
   if (isBossOrCombat && !hasMultiStops) {
     return 'combat';
@@ -69,13 +77,6 @@ function inferBeatTypeFromText(text: string): 'narration' | 'combat' | 'explorat
     /\b(go\s+to\s+the\s+next\s+region|next\s+region|region\s+of)\b/.test(lower) &&
     /\b(king|queen|emperor|empress|ruler|race|kingdom|city|tribe|clan|court)\b/.test(lower);
   if (isRegionArrivalScene && !hasMultiStops) {
-    return 'narration';
-  }
-  const isCutsceneArrivalHook =
-    /(?:main\s+story\s+continues|bloodied\s+mercenary|first\s+main\s+quest|haunted\s+town|cutscene|arrives?\s+at\s+(?:the\s+)?settlement)/i.test(
-      lower,
-    );
-  if (isCutsceneArrivalHook && !hasMultiStops) {
     return 'narration';
   }
   if (
@@ -121,6 +122,10 @@ export function parseOutlineFallback(
   let sessionTitle = String(titleHint || '').trim();
   let startIdx = 0;
 
+  const sectionHeaderRe =
+    /^\s*(?:[-*•]\s+)?(?:option\s+\d+\b|after\s+[a-z0-9\s]+|part\s+\d+\b|act\s+\d+\b|scene\s+\d+\b|chapter\s+\d+\b|\d+(?:st|nd|rd|th)\s+sub\s*chapter\b|go\s+to\s+the\s+next\s+region\b|help\s+defeat\b|defeat\s+the\b|boss\s*[:\-]|##+\s+)/i;
+  const bareSubChapterRe = /^\s*(?:[-*•]\s+)?(?:\d+(?:st|nd|rd|th)\s+sub\s*chapter|sub\s*chapter)\s*[:\-–—.]?$/i;
+
   // Detect a leading Chapter / Session / Markdown H1 heading
   const firstNonEmptyIdx = allLines.findIndex((l) => l.trim().length > 0);
   if (firstNonEmptyIdx >= 0) {
@@ -129,7 +134,10 @@ export function parseOutlineFallback(
       !sessionTitle &&
       (/^(?:chapter|session|arc|episode|act|\d+(?:st|nd|rd|th)\s+sub\s*chapter|sub\s*chapter)\b/i.test(firstLine) ||
         /^#\s+/.test(firstLine) ||
-        (allLines.length > 2 && firstLine.length <= 80 && firstLine === firstLine.toUpperCase()))
+        (allLines.length > 2 &&
+          firstLine.length <= 80 &&
+          firstLine === firstLine.toUpperCase() &&
+          !sectionHeaderRe.test(firstLine)))
     ) {
       sessionTitle = toReadableTitle(firstLine).slice(0, 80);
       startIdx = firstNonEmptyIdx + 1;
@@ -140,9 +148,6 @@ export function parseOutlineFallback(
   }
 
   const bodyLines = allLines.slice(startIdx);
-  const sectionHeaderRe =
-    /^\s*(?:[-*•]\s+)?(?:option\s+\d+\b|after\s+[a-z0-9\s]+|part\s+\d+\b|act\s+\d+\b|scene\s+\d+\b|chapter\s+\d+\b|\d+(?:st|nd|rd|th)\s+sub\s*chapter\b|go\s+to\s+the\s+next\s+region\b|help\s+defeat\b|defeat\s+the\b|boss\s*[:\-]|##+\s+)/i;
-  const bareSubChapterRe = /^\s*(?:[-*•]\s+)?(?:\d+(?:st|nd|rd|th)\s+sub\s*chapter|sub\s*chapter)\s*[:\-–—.]?$/i;
 
   const blocks: string[][] = [];
   let current: string[] = [];

@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import type {
-  SettlementBuildProject,
-  SettlementBuildRole,
-  StoryBeat,
+import {
+  getActivePartyAdventurers,
+  type SettlementBuildProject,
+  type SettlementBuildRole,
+  type StoryBeat,
 } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 
@@ -48,12 +49,13 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
 
   const sb = beat.settlementBuild;
   const deities = state?.deities || [];
+  const activeAdventurers = useMemo(
+    () => getActivePartyAdventurers(state),
+    [state],
+  );
   const partyChars = useMemo(
-    () =>
-      Object.values(state?.characters || {}).filter(
-        (c) => Number(c.hp ?? 1) > 0 && !c.name.toLowerCase().includes('test'),
-      ),
-    [state?.characters],
+    () => activeAdventurers.filter((c) => Number(c.hp ?? 1) > 0),
+    [activeAdventurers],
   );
   const allChars = useMemo(() => Object.values(state?.characters || {}), [state?.characters]);
   const actingCharId = !isDm ? session?.characterId || '' : dmCharId || partyChars[0]?.id || allChars[0]?.id || '';
@@ -68,6 +70,37 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
     () => Object.values(sb?.participants || {}).sort((a, b) => b.xpEarned - a.xpEarned),
     [sb?.participants],
   );
+  const namingPoll = sb?.namingPoll;
+  const namingCandidates = useMemo(() => {
+    const subs = Object.values(namingPoll?.submissions || {}).sort((a, b) =>
+      String(a.submittedAt || '').localeCompare(String(b.submittedAt || '')),
+    );
+    const map = new Map<
+      string,
+      { key: string; displayName: string; nominators: string[]; voterNames: string[]; voteCount: number }
+    >();
+    for (const s of subs) {
+      const clean = String(s.proposedName || '').trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      const cur = map.get(key);
+      if (cur) {
+        if (!cur.nominators.includes(s.playerName)) cur.nominators.push(s.playerName);
+      } else {
+        map.set(key, { key, displayName: clean, nominators: [s.playerName], voterNames: [], voteCount: 0 });
+      }
+    }
+    for (const [cid, vKey] of Object.entries(namingPoll?.votes || {})) {
+      const normalizedKey = String(vKey || '').trim().replace(/\s+/g, ' ').toLowerCase();
+      const cand = map.get(normalizedKey);
+      if (cand) {
+        cand.voteCount += 1;
+        const voterName = state?.characters?.[cid]?.name;
+        if (voterName) cand.voterNames.push(voterName);
+      }
+    }
+    return Array.from(map.values());
+  }, [namingPoll?.submissions, namingPoll?.votes, state?.characters]);
 
   if (!sb) {
     return (
@@ -110,43 +143,12 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
   const isResolved = beat.status === 'resolved';
   const threatPct = Math.max(0, Math.min(100, Number(sb.threatLevel || 0)));
 
-  const namingPoll = sb.namingPoll;
-  const namingCandidates = useMemo(() => {
-    const subs = Object.values(namingPoll?.submissions || {}).sort((a, b) =>
-      String(a.submittedAt || '').localeCompare(String(b.submittedAt || '')),
-    );
-    const map = new Map<
-      string,
-      { key: string; displayName: string; nominators: string[]; voterNames: string[]; voteCount: number }
-    >();
-    for (const s of subs) {
-      const clean = String(s.proposedName || '').trim();
-      if (!clean) continue;
-      const key = clean.toLowerCase();
-      const cur = map.get(key);
-      if (cur) {
-        if (!cur.nominators.includes(s.playerName)) cur.nominators.push(s.playerName);
-      } else {
-        map.set(key, { key, displayName: clean, nominators: [s.playerName], voterNames: [], voteCount: 0 });
-      }
-    }
-    for (const [cid, vKey] of Object.entries(namingPoll?.votes || {})) {
-      const cand = map.get(String(vKey || '').trim().toLowerCase());
-      if (cand) {
-        cand.voteCount += 1;
-        const voterName = state?.characters?.[cid]?.name;
-        if (voterName) cand.voterNames.push(voterName);
-      }
-    }
-    return Array.from(map.values());
-  }, [namingPoll?.submissions, namingPoll?.votes, state?.characters]);
-
   const maxNamingVotes = namingCandidates.reduce((m, c) => Math.max(m, c.voteCount), 0);
   const topTiedCount = maxNamingVotes > 0 ? namingCandidates.filter((c) => c.voteCount === maxNamingVotes).length : 0;
   const mySubmittedName = actingCharId ? namingPoll?.submissions?.[actingCharId]?.proposedName : undefined;
   const myNameVote = actingCharId ? namingPoll?.votes?.[actingCharId] : undefined;
   const submittedCount = Object.keys(namingPoll?.submissions || {}).length;
-  const expectedVoterCount = Math.max(1, partyChars.length || allChars.length);
+  const expectedVoterCount = Math.max(1, activeAdventurers.length || allChars.length);
 
   return (
     <div className="sb-shell" data-testid="settlement-build-view">

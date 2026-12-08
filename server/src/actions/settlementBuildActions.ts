@@ -231,8 +231,13 @@ function syncCompletedProjectsToSettlement(ctx: ActionRequestContext, beat: Stor
     }
   }
 
-  if (sb.settlementName && (sb.namingPoll?.stage === 'resolved' || !settlement.name)) {
-    settlement.name = sb.namingPoll?.winningName || sb.settlementName;
+  const nextName = sb.namingPoll?.winningName || sb.settlementName;
+  const isGenericName =
+    !settlement.name ||
+    settlement.name === 'Camp Zero — First Clearing' ||
+    /^Floor \d+\s+(?:Sanctuary|Outpost)$/i.test(settlement.name.trim());
+  if (nextName && (sb.namingPoll?.stage === 'resolved' || (isGenericName && nextName !== settlement.name))) {
+    settlement.name = nextName;
   }
   sb.targetSettlementId = settlement.id;
   sb.syncedSettlementId = settlement.id;
@@ -883,7 +888,10 @@ export function settlementBuildAction(ctx: ActionRequestContext, payload: Record
     );
     if (auth.error) return auth.error;
     const ch = auth.ch!;
-    const candidateKey = String(payload.candidateKey || '').trim().toLowerCase();
+    const candidateKey = String(payload.candidateKey || '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .toLowerCase();
     const candidates = collectNamingCandidates(sb);
     if (!candidateKey || !candidates.some((c) => c.key === candidateKey)) {
       return { status: 400, error: 'Select a valid submitted city name candidate.' };
@@ -917,7 +925,7 @@ export function settlementBuildAction(ctx: ActionRequestContext, payload: Record
         return { status: 400, error: 'Chosen settlement name must be between 2 and 36 characters.' };
       }
       const matched = candidates.find((c) => c.key === chosenRaw.toLowerCase());
-      winningName = matched ? chosenRaw : chosenRaw;
+      winningName = matched ? matched.displayName : chosenRaw;
     } else {
       if (candidates.length === 0) {
         return { status: 400, error: 'No submitted names or custom chosenName provided.' };

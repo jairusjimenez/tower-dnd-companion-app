@@ -968,7 +968,21 @@ export function DmStoryTab({
       } else if (d.beatType !== 'exploration_hub') {
         setDraftExplorationHub(null);
       }
-      setDraftCompletionUnlocks(Array.isArray(d.completionUnlocks) ? d.completionUnlocks : []);
+      const nextUnlocks = Array.isArray(d.completionUnlocks) ? d.completionUnlocks : [];
+      setDraftCompletionUnlocks(nextUnlocks);
+      const firstRoyal = nextUnlocks.find((u) => u.grantVia === 'city_royalty');
+      if (firstRoyal) {
+        setComposerUnlockDelivery('city_royalty');
+        const matchedCity = (state.settlements || []).find(
+          (s) =>
+            s.kind === 'city' &&
+            (!firstRoyal.targetCityName || s.name.toLowerCase() === firstRoyal.targetCityName.toLowerCase()),
+        );
+        setComposerUnlockCityId(matchedCity?.id || '');
+      } else {
+        setComposerUnlockDelivery('immediate');
+        setComposerUnlockCityId('');
+      }
       const nextNewRoster: DraftNewRosterEntries = {
         monsters: d.newRosterEntries?.monsters || [],
         npcs: d.newRosterEntries?.npcs || [],
@@ -1138,6 +1152,8 @@ export function DmStoryTab({
     setDraftSettlementBuild(null);
     setDraftExplorationHub(null);
     setDraftCompletionUnlocks([]);
+    setComposerUnlockDelivery('immediate');
+    setComposerUnlockCityId('');
     setComposerUnlockJobFlavor('');
     setComposerPactAlly('');
     setComposerPactRegion('');
@@ -1282,12 +1298,20 @@ export function DmStoryTab({
             return {
               ...(composerUnlockDelivery === 'city_royalty' && targetCity ? { postVictoryReturnCityId: targetCity.id } : {}),
               completionUnlocks: draftCompletionUnlocks.map((u) =>
-                composerUnlockDelivery === 'city_royalty' && targetCity
+                composerUnlockDelivery === 'city_royalty'
                   ? {
                       ...u,
                       grantVia: 'city_royalty' as const,
-                      targetCityName: targetCity.name,
-                      ...(targetRoyalty ? { targetRoyaltyName: targetRoyalty.name } : {}),
+                      ...(targetCity
+                        ? { targetCityName: targetCity.name }
+                        : u.targetCityName
+                          ? { targetCityName: u.targetCityName }
+                          : {}),
+                      ...(targetRoyalty
+                        ? { targetRoyaltyName: targetRoyalty.name }
+                        : u.targetRoyaltyName
+                          ? { targetRoyaltyName: u.targetRoyaltyName }
+                          : {}),
                     }
                   : { ...u, grantVia: 'immediate' as const },
               ),

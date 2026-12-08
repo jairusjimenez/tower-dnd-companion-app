@@ -381,7 +381,7 @@ export function explorationHubAction(
         dmSecret: `Linked Exploration Hub Zone (${zone.rewards.map((r) => r.label).join(', ') || 'Area Clear'}).`,
         presented: true,
         status: 'active',
-        xpReward: zone.xpReward ?? 60 + floor * 20,
+        xpReward: 0,
         maxRounds: DEFAULT_COMBAT_MAX_ROUNDS,
         arena,
         encounters,

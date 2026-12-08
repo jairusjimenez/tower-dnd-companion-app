@@ -754,14 +754,6 @@ async function runTests(): Promise<void> {
 
     const rockCell = { x: heroTokNow.x + 1, y: heroTokNow.y };
     const existingAtRock = (arenaStateNow.terrain || []).find((t: any) => t.x === rockCell.x && t.y === rockCell.y);
-    if (existingAtRock && !isTerrainImpassable(existingAtRock)) {
-      await dm.action('story_action', {
-        subAction: 'toggle_beat_terrain',
-        beatId,
-        x: rockCell.x,
-        y: rockCell.y,
-      });
-    }
     if (!existingAtRock || !isTerrainImpassable(existingAtRock)) {
       await dm.action('story_action', {
         subAction: 'toggle_beat_terrain',
@@ -771,6 +763,15 @@ async function runTests(): Promise<void> {
         terrainType: 'rock',
       });
       blockedSet.add(`${rockCell.x},${rockCell.y}`);
+    }
+    // Ensure initiative is on heroCharId's turn before testing player movement
+    let initCheckState = await dm.get('/api/state');
+    const maxTurns = (initCheckState.data.combat?.combatants || []).length || 1;
+    for (let step = 0; step < maxTurns; step++) {
+      const curComb = initCheckState.data.combat?.combatants?.[initCheckState.data.combat?.turnIndex ?? 0];
+      if (!curComb || curComb.id === heroCharId) break;
+      await dm.action('initiative_action', { subAction: 'next_turn' });
+      initCheckState = await dm.get('/api/state');
     }
     const blockedMove = await heroPlayer.action('story_action', {
       subAction: 'move_beat_token',
@@ -806,15 +807,6 @@ async function runTests(): Promise<void> {
     });
     const openCell: { x: number; y: number } | null = reachableNow.cells.find((c) => !blockedSet.has(`${c.x},${c.y}`)) || null;
     assert.ok(openCell, 'Expected open cell within BFS movement range');
-    // Ensure initiative is on heroCharId's turn before testing player movement
-    let initCheckState = await dm.get('/api/state');
-    const maxTurns = (initCheckState.data.combat?.combatants || []).length || 1;
-    for (let step = 0; step < maxTurns; step++) {
-      const curComb = initCheckState.data.combat?.combatants?.[initCheckState.data.combat?.turnIndex ?? 0];
-      if (!curComb || curComb.id === heroCharId) break;
-      await dm.action('initiative_action', { subAction: 'next_turn' });
-      initCheckState = await dm.get('/api/state');
-    }
     const validDiagMove = await heroPlayer.action('story_action', {
       subAction: 'move_beat_token',
       beatId,
@@ -8332,6 +8324,130 @@ MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
       assert.strictEqual(dismissRes.status, 200);
       assert.strictEqual((dismissRes.data.settlement.eventVisitors || []).length, 0);
       assert.strictEqual(dismissRes.data.settlement.activeCutscene, null);
+
+      // --- Part E: Final Review Hardening Regressions ---
+      // 1. Staged cutscene & visitor MUST NOT leak to players via filtered /api/state until presented
+      const stageRes = await dm.action('settlement_action', {
+        subAction: 'stage_cutscene',
+        settlementId: 'settlement-primary',
+        presetId: 'corrupted_omen',
+      });
+      assert.strictEqual(stageRes.status, 200);
+      assert.strictEqual(stageRes.data.cutscene?.status, 'staged');
+      const dmStagedView = (await dm.get('/api/state')).data.settlements.find((s: any) => s.id === 'settlement-primary');
+      assert.strictEqual(dmStagedView.activeCutscene?.status, 'staged');
+      const playerStagedView = (await pLyra.get('/api/state')).data.settlements.find((s: any) => s.id === 'settlement-primary');
+      assert.strictEqual(playerStagedView.activeCutscene, null, 'Players must not see staged activeCutscene');
+      assert.strictEqual((playerStagedView.eventVisitors || []).length, 0, 'Players must not see staged cutscene visitor');
+
+      // Presenting staged cutscene reveals it and transitions playing -> completed via complete_cutscene
+      const playStagedRes = await dm.action('settlement_action', {
+        subAction: 'present_cutscene',
+        settlementId: 'settlement-primary',
+        cutsceneId: stageRes.data.cutscene.id,
+      });
+      assert.strictEqual(playStagedRes.status, 200);
+      const playerPlayingView = (await pLyra.get('/api/state')).data.settlements.find((s: any) => s.id === 'settlement-primary');
+      assert.strictEqual(playerPlayingView.activeCutscene?.status, 'playing');
+      assert.strictEqual((playerPlayingView.eventVisitors || []).length, 1);
+
+      const finishCsRes = await dm.action('settlement_action', {
+        subAction: 'complete_cutscene',
+        settlementId: 'settlement-primary',
+        cutsceneId: stageRes.data.cutscene.id,
+      });
+      assert.strictEqual(finishCsRes.status, 200);
+      assert.strictEqual(finishCsRes.data.settlement.activeCutscene?.status, 'completed');
+
+      await dm.action('settlement_action', {
+        subAction: 'dismiss_visitor',
+        settlementId: 'settlement-primary',
+        visitorId: stageRes.data.visitor.id,
+      });
+
+      // 2. Completing pinned active Main Quest advances activeMainQuestId to next active Main Quest
+      const qFirstRes = await dm.action('quest_action', {
+        subAction: 'create',
+        title: 'First Arc',
+        floorIntroduced: 1,
+        xpReward: 50,
+        goldReward: 10,
+        favorReward: 0,
+        pinActive: true,
+      });
+      const qSecondRes = await dm.action('quest_action', {
+        subAction: 'create',
+        title: 'Second Arc',
+        floorIntroduced: 2,
+        xpReward: 75,
+        goldReward: 20,
+        favorReward: 1,
+        pinActive: false,
+      });
+      assert.strictEqual(qFirstRes.status, 200);
+      assert.strictEqual(qSecondRes.status, 200);
+      await dm.action('quest_action', { subAction: 'set_active', questId: qFirstRes.data.quest.id });
+      const completeFirstRes = await dm.action('quest_action', { subAction: 'complete', questId: qFirstRes.data.quest.id });
+      assert.strictEqual(completeFirstRes.status, 200);
+      const stateAfterFirstDone = (await dm.get('/api/state')).data;
+      assert.strictEqual(
+        stateAfterFirstDone.activeMainQuestId,
+        qSecondRes.data.quest.id,
+        'Completing pinned Main Quest must advance activeMainQuestId to next active quest',
+      );
+      await dm.action('quest_action', { subAction: 'delete', questId: qFirstRes.data.quest.id });
+      await dm.action('quest_action', { subAction: 'delete', questId: qSecondRes.data.quest.id });
+
+      // 3. Session parser edge cases: unhinted closing notes must not steal AFTER header as title, quote titlecase, & cutscene verbs
+      const combatVerbClosingNotes = `AFTER SETTLEMENT CREATION
+  MAIN STORY CONTINUES - “THE DARK JOURNEY”
+    WILL MEET A BLOODIED MERCENARY
+      DEFEND AGAINST ATTACK ON A HAUNTED TOWN
+        IDENTIFY WHERE THE CORRUPTION IS COMING FROM`;
+      const combatVerbParsed = parseOutlineFallback(combatVerbClosingNotes, 1);
+      assert.strictEqual(combatVerbParsed.outline.length, 1, 'AFTER header must remain outline block when no titleHint');
+      assert.strictEqual(combatVerbParsed.outline[0].beatType, 'narration', 'Cutscene hook with attack verb stays narration');
+      assert.strictEqual(combatVerbParsed.outline[0].cutscenePresetId, 'bloodied_mercenary');
+      assert.ok(
+        /“The Dark Journey”|The Dark Journey/.test(combatVerbParsed.outline[0].title) &&
+          !/“the Dark Journey”/.test(combatVerbParsed.outline[0].title),
+        `Expected capitalized quoted title in "${combatVerbParsed.outline[0].title}"`,
+      );
+
+      // 4. complete_build renames default generic settlement even if naming poll was skipped
+      const f2SeedRes = await dm.action('story_action', {
+        subAction: 'add_beat',
+        title: 'Seed Floor 2 Camp',
+        floor: 2,
+        beatType: 'settlement_build',
+        presentNow: true,
+      });
+      assert.strictEqual(f2SeedRes.status, 200);
+      const seedDoneRes = await dm.action('settlement_build_action', {
+        subAction: 'complete_build',
+        beatId: f2SeedRes.data.beat.id,
+      });
+      assert.strictEqual(seedDoneRes.status, 200);
+      assert.strictEqual(seedDoneRes.data.settlement?.name, 'Floor 2 Outpost');
+
+      const sbRenameRes = await dm.action('story_action', {
+        subAction: 'add_beat',
+        title: 'Quick Haven Build',
+        floor: 2,
+        beatType: 'settlement_build',
+        settlementName: 'Havenwatch',
+        presentNow: true,
+      });
+      assert.strictEqual(sbRenameRes.status, 200);
+      const doneBuildRes = await dm.action('settlement_build_action', {
+        subAction: 'complete_build',
+        beatId: sbRenameRes.data.beat.id,
+      });
+      assert.strictEqual(doneBuildRes.status, 200);
+      const renamedSett = (await dm.get('/api/state')).data.settlements.find(
+        (s: any) => s.id === seedDoneRes.data.settlement.id,
+      );
+      assert.strictEqual(renamedSett.name, 'Havenwatch');
 
       console.log('ALL 50 PRODUCTION TEST SUITES PASSED!');
     } finally {

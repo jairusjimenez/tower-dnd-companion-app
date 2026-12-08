@@ -60,6 +60,16 @@ function completeMainQuestWithRewards(ctx: ActionRequestContext, quest: Campaign
   const now = new Date().toISOString();
   quest.status = 'completed';
   quest.completedAt = quest.completedAt || now;
+  if (ctx.state.activeMainQuestId === quest.id) {
+    const allQuests = ctx.state.mainQuests || [];
+    const curIdx = allQuests.findIndex((q) => q.id === quest.id);
+    const nextActive =
+      (curIdx >= 0 ? allQuests.slice(curIdx + 1).find((q) => q.status === 'active') : undefined) ||
+      allQuests.find((q) => q.id !== quest.id && q.status === 'active');
+    if (nextActive) {
+      ctx.state.activeMainQuestId = nextActive.id;
+    }
+  }
   if (quest.rewardsGranted) {
     return false;
   }

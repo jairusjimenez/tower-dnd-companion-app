@@ -438,28 +438,56 @@ export function StoryBeatFinishedModal() {
           </div>
         )}
 
-        {/* Granted Story Completion Unlocks */}
-        {beat.completionUnlocks && beat.completionUnlocks.length > 0 && beat.completionUnlocksGranted && (
-          <div id="beat-finish-unlocks-section" className="beat-finish-section">
-            <div className="beat-finish-sec-head">
-              <span>🏆 STORY UNLOCKS GRANTED</span>
-            </div>
-            <div className="beat-finish-loot-list">
-              {beat.completionUnlocks.map((u) => (
-                <div key={u.id} className="beat-finish-loot-item is-green">
-                  <div>
-                    <strong>{u.label}</strong>
-                    {u.kind === 'job' && u.flavorText && (
-                      <div className="small muted" style={{ marginTop: '2px' }}>
-                        {u.flavorText}
+        {/* Granted Story Completion Unlocks & Deferred Royal Court Rewards */}
+        {(() => {
+          const allUnlocks = beat.completionUnlocks || [];
+          const immediateUnlocks = allUnlocks.filter((u) => u.grantVia !== 'city_royalty');
+          const royalUnlocks = allUnlocks.filter((u) => u.grantVia === 'city_royalty');
+          return (
+            <>
+              {beat.completionUnlocksGranted && immediateUnlocks.length > 0 && (
+                <div id="beat-finish-unlocks-section" className="beat-finish-section">
+                  <div className="beat-finish-sec-head">
+                    <span>🏆 STORY UNLOCKS GRANTED</span>
+                  </div>
+                  <div className="beat-finish-loot-list">
+                    {immediateUnlocks.map((u) => (
+                      <div key={u.id} className="beat-finish-loot-item is-green">
+                        <div>
+                          <strong>{u.label}</strong>
+                          {u.kind === 'job' && u.flavorText && (
+                            <div className="small muted" style={{ marginTop: '2px' }}>
+                              {u.flavorText}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    )}
+                    ))}
                   </div>
                 </div>
-              ))}
-            </div>
-          </div>
-        )}
+              )}
+              {royalUnlocks.length > 0 && (
+                <div id="beat-finish-royal-unlocks-section" className="beat-finish-section">
+                  <div className="beat-finish-sec-head">
+                    <span>👑 RETURN TO ROYAL COURT TO CLAIM</span>
+                  </div>
+                  <div className="beat-finish-loot-list">
+                    {royalUnlocks.map((u) => (
+                      <div key={u.id} className="beat-finish-loot-item is-gold">
+                        <div>
+                          <strong>{u.label}</strong>
+                          <div className="small muted" style={{ marginTop: '2px' }}>
+                            Speak with {u.targetRoyaltyName || 'the Ruler'} in {u.targetCityName || 'the City'} to receive this reward.
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          );
+        })()}
 
         {/* Loot & Rewards Summary */}
         <div className="beat-finish-section">
@@ -599,7 +627,7 @@ export function StoryBeatFinishedModal() {
             </button>
           )}
           {beat.completionUnlocksGranted &&
-            (beat.completionUnlocks || []).some((u) => u.kind === 'job') &&
+            (beat.completionUnlocks || []).some((u) => u.kind === 'job' && u.grantVia !== 'city_royalty') &&
             session.role === 'player' && (
               <button
                 type="button"
@@ -614,17 +642,73 @@ export function StoryBeatFinishedModal() {
                 ⚔️ Open Job Picker
               </button>
             )}
+          {(() => {
+            const royalUnlocks = (beat.completionUnlocks || []).filter((u) => u.grantVia === 'city_royalty');
+            const hintedCityName = royalUnlocks.find((u) => u.targetCityName)?.targetCityName;
+            const targetCity =
+              (beat.postVictoryReturnCityId
+                ? (state.settlements || []).find((s) => s.id === beat.postVictoryReturnCityId)
+                : undefined) ||
+              (hintedCityName
+                ? (state.settlements || []).find(
+                    (s) => s.kind === 'city' && s.name.toLowerCase() === hintedCityName.toLowerCase(),
+                  )
+                : undefined);
+            if (!targetCity && royalUnlocks.length === 0) return null;
+            const cityLabel = targetCity?.name || hintedCityName || 'Radiakins';
+            return (
+              <>
+                {targetCity && (
+                  <button
+                    type="button"
+                    id="btn-beat-finish-return-city"
+                    className="btn btn-gold"
+                    onClick={() => {
+                      dismiss();
+                      setRequestedSettlementId(targetCity.id);
+                      setActiveBeatDetailId(null);
+                      setRequestedNavTab('settlement');
+                    }}
+                  >
+                    👑 Return to {cityLabel}
+                  </button>
+                )}
+                {session.role === 'dm' && targetCity && (
+                  <button
+                    type="button"
+                    id="btn-beat-finish-transport-party"
+                    className="btn btn-cyan"
+                    onClick={async () => {
+                      await sendAction('settlement_action', {
+                        subAction: 'transport_party',
+                        settlementId: targetCity.id,
+                        bannerText: `Adventurers return to ${cityLabel} to meet ${royalUnlocks[0]?.targetRoyaltyName || 'the Ruler'}!`,
+                      });
+                      dismiss();
+                      setActiveBeatDetailId(null);
+                    }}
+                  >
+                    🏰 Transport Party to {cityLabel}
+                  </button>
+                )}
+              </>
+            );
+          })()}
           {(beat.beatType === 'settlement_build' ||
             (beat.completionUnlocksGranted &&
               (beat.completionUnlocks || []).some(
-                (u) => u.kind === 'builder_pact' || u.kind === 'npc' || u.kind === 'building',
+                (u) =>
+                  u.grantVia !== 'city_royalty' &&
+                  (u.kind === 'builder_pact' || u.kind === 'npc' || u.kind === 'building'),
               ))) && (
             <button
               type="button"
               id="btn-beat-finish-visit-settlement"
               className="btn btn-cyan"
               onClick={() => {
-                const pact = (beat.completionUnlocks || []).find((u) => u.kind === 'builder_pact');
+                const pact = (beat.completionUnlocks || []).find(
+                  (u) => u.kind === 'builder_pact' && u.grantVia !== 'city_royalty',
+                );
                 const targetId = pact && pact.kind === 'builder_pact' && pact.targetSettlementId
                   ? pact.targetSettlementId
                   : 'settlement-primary';

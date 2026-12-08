@@ -164,12 +164,20 @@ export function BeatEditDrawer({ beat, onClose }: BeatEditDrawerProps) {
         : undefined;
     const targetRoyalty = targetCity?.royalties?.find((r) => r.role === 'monarch') || targetCity?.royalties?.[0];
     const finalUnlocks = editUnlocks.map((u) =>
-      editUnlockDelivery === 'city_royalty' && targetCity
+      editUnlockDelivery === 'city_royalty'
         ? {
             ...u,
             grantVia: 'city_royalty' as const,
-            targetCityName: targetCity.name,
-            ...(targetRoyalty ? { targetRoyaltyName: targetRoyalty.name } : {}),
+            ...(targetCity
+              ? { targetCityName: targetCity.name }
+              : u.targetCityName
+                ? { targetCityName: u.targetCityName }
+                : {}),
+            ...(targetRoyalty
+              ? { targetRoyaltyName: targetRoyalty.name }
+              : u.targetRoyaltyName
+                ? { targetRoyaltyName: u.targetRoyaltyName }
+                : {}),
           }
         : {
             ...u,
@@ -191,7 +199,8 @@ export function BeatEditDrawer({ beat, onClose }: BeatEditDrawerProps) {
       encounters: editEncounters,
       treasures: editTreasures,
       linkedSettlementId: editLinkedSettlementId || null,
-      postVictoryReturnCityId: editUnlockDelivery === 'city_royalty' && targetCity ? targetCity.id : null,
+      postVictoryReturnCityId:
+        editUnlockDelivery === 'city_royalty' ? targetCity?.id || beat.postVictoryReturnCityId || null : null,
       completionUnlocks: finalUnlocks,
     });
     onClose();

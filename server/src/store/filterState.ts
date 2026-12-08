@@ -269,7 +269,17 @@ export function filterStateForRole(
           targetFolderUrl: 'https://drive.google.com/drive/folders/1fY8URu1zmJKB6sKNtDza-V0fNsGdFRNW?usp=sharing',
         }
       : undefined,
-    settlements: (srcState.settlements || []).filter((s, idx) => isDm || idx === 0 || s.allowVisitors),
+    settlements: (srcState.settlements || [])
+      .filter((s, idx) => isDm || idx === 0 || s.allowVisitors)
+      .map((s) => {
+        if (isDm || s.activeCutscene?.status !== 'staged') return s;
+        const stagedVisitorId = s.activeCutscene.visitorId;
+        return {
+          ...s,
+          activeCutscene: null,
+          eventVisitors: (s.eventVisitors || []).filter((v) => v.id !== stagedVisitorId),
+        };
+      }),
     unlockedJobs: srcState.unlockedJobs || [],
     mainQuests: srcState.mainQuests || [],
     activeMainQuestId: srcState.activeMainQuestId ?? null,

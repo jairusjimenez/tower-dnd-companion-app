@@ -1559,22 +1559,27 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
       (q) => q.id === visitor.spawnedQuestId || q.linkedVisitorId === visitor.id,
     );
 
-    if (consensusReached && !visitor.questAccepted) {
-      visitor.questAccepted = true;
-      if (visitor.questOffer) {
-        mainQuest = createMainQuestFromVisitorOffer(ctx, settlement.floor || 1, visitor.id, visitor.questOffer);
-        visitor.spawnedQuestId = mainQuest.id;
-        pushSystemToast(ctx, {
-          title: `MAIN QUEST ACCEPTED: ${mainQuest.title.toUpperCase()}`,
-          message: `The party agreed to aid ${visitor.name}. Pinned as active Main Quest.`,
-          category: 'story',
-        });
-        recordChronicleEvent(ctx.state, {
-          floor: settlement.floor || 1,
-          category: 'story',
-          actor: visitor.name,
-          summary: `Main Quest Accepted: ${mainQuest.title} — ${visitor.name} warned the Adventurers${mainQuest.factionTag ? ` of ${mainQuest.factionTag}` : ''}.`,
-        });
+    if (consensusReached) {
+      if (settlement.activeCutscene?.visitorId === visitor.id && settlement.activeCutscene.status === 'playing') {
+        settlement.activeCutscene.status = 'completed';
+      }
+      if (!visitor.questAccepted) {
+        visitor.questAccepted = true;
+        if (visitor.questOffer) {
+          mainQuest = createMainQuestFromVisitorOffer(ctx, settlement.floor || 1, visitor.id, visitor.questOffer);
+          visitor.spawnedQuestId = mainQuest.id;
+          pushSystemToast(ctx, {
+            title: `MAIN QUEST ACCEPTED: ${mainQuest.title.toUpperCase()}`,
+            message: `The party agreed to aid ${visitor.name}. Pinned as active Main Quest.`,
+            category: 'story',
+          });
+          recordChronicleEvent(ctx.state, {
+            floor: settlement.floor || 1,
+            category: 'story',
+            actor: visitor.name,
+            summary: `Main Quest Accepted: ${mainQuest.title} — ${visitor.name} warned the Adventurers${mainQuest.factionTag ? ` of ${mainQuest.factionTag}` : ''}.`,
+          });
+        }
       }
     }
 
@@ -1585,6 +1590,22 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
       visitor,
       ...(mainQuest ? { mainQuest } : {}),
     };
+  }
+
+  if (sub === 'complete_cutscene') {
+    if (payload.settlementId && settlement.id !== String(payload.settlementId)) {
+      return { status: 404, error: 'Target settlement not found.' };
+    }
+    const cutsceneId = String(payload.cutsceneId || '').trim();
+    if (
+      settlement.activeCutscene &&
+      (!cutsceneId || settlement.activeCutscene.id === cutsceneId) &&
+      settlement.activeCutscene.status === 'playing'
+    ) {
+      settlement.activeCutscene.status = 'completed';
+      commitState(ctx);
+    }
+    return { ok: true, settlement, cutscene: settlement.activeCutscene || null };
   }
 
   if (sub === 'dismiss_visitor') {

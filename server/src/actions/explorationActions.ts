@@ -2179,7 +2179,7 @@ function createLinkedCombatBeatFromExploration(
     dmSecret: themed.dmSecret,
     presented: true,
     status: 'active',
-    xpReward: Math.max(80, themed.xpReward),
+    xpReward: 0,
     maxRounds: DEFAULT_COMBAT_MAX_ROUNDS,
     aiDmEnabled: Boolean(expBeat.aiDmEnabled),
     arena: combatArena,

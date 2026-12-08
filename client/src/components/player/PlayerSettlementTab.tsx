@@ -7,6 +7,7 @@ import {
   computeCityPriceMultiplier,
   computeSettlementConstructionModifiers,
   computeSettlementTier,
+  getActivePartyAdventurers,
   isPartyInCombat,
   isSettlementPlotVisible,
   type Character,
@@ -70,11 +71,10 @@ export function PlayerSettlementTab({
     () => eventVisitors.find((v) => v.id === selectedVisitorId) || null,
     [eventVisitors, selectedVisitorId],
   );
-  const partyCount = useMemo(() => {
-    const all = Object.values(state?.characters || {});
-    const real = all.filter((c) => !/^Mock Adventurer/i.test(c.name || ''));
-    return Math.max(1, (real.length > 0 ? real : all).length);
-  }, [state?.characters]);
+  const partyCount = useMemo(
+    () => Math.max(1, getActivePartyAdventurers(state).length),
+    [state],
+  );
   const isLocked = state ? isPartyInCombat(state) : false;
   const gold = Number(ch.currency?.gold || 0);
   const stones = Number(ch.currency?.manaStones || 0);
@@ -449,6 +449,13 @@ export function PlayerSettlementTab({
             setActiveResident(null);
             setActiveRoyalty(null);
             setSelectedVisitorId(vis.id);
+          }}
+          onCutsceneComplete={(cutsceneId) => {
+            void sendAction('settlement_action', {
+              subAction: 'complete_cutscene',
+              settlementId: settlement.id,
+              cutsceneId,
+            });
           }}
         />
       </section>

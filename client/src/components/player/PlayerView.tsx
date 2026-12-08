@@ -68,6 +68,22 @@ export function PlayerView() {
     }
   }, [isLive, showOnboarding, activeBeat?.id, lastAutoOpenedBeatId, setLastAutoOpenedBeatId, setActiveBeatDetailId]);
 
+  const mainQuests = state?.mainQuests || [];
+  const pinnedQuest = useMemo(
+    () =>
+      mainQuests.find((q) => q.id === state?.activeMainQuestId) ||
+      mainQuests.find((q) => q.status === 'active') ||
+      mainQuests[0] ||
+      null,
+    [mainQuests, state?.activeMainQuestId],
+  );
+  const nextObjective =
+    pinnedQuest?.objectives.find((o) => !o.completed)?.text ||
+    (pinnedQuest?.status === 'completed' ? 'Completed — check Quest Journal' : pinnedQuest?.objectives[0]?.text || 'Open Quest Journal');
+  const questDoneCount = pinnedQuest ? pinnedQuest.objectives.filter((o) => o.completed).length : 0;
+  const questTotalCount = pinnedQuest ? pinnedQuest.objectives.length : 0;
+  const isCorruptionQuest = Boolean(pinnedQuest?.factionTag && /corruption/i.test(pinnedQuest.factionTag));
+
   if (!session || !state || !ch) return null;
 
   const pendingReaction = (state.pendingReactions || []).find((r) => r.targetCharacterId === ch.id);
@@ -88,21 +104,6 @@ export function PlayerView() {
   };
 
   const isDead = Number(ch.hp ?? 0) <= 0;
-  const mainQuests = state.mainQuests || [];
-  const pinnedQuest = useMemo(
-    () =>
-      mainQuests.find((q) => q.id === state.activeMainQuestId) ||
-      mainQuests.find((q) => q.status === 'active') ||
-      mainQuests[0] ||
-      null,
-    [mainQuests, state.activeMainQuestId],
-  );
-  const nextObjective =
-    pinnedQuest?.objectives.find((o) => !o.completed)?.text ||
-    (pinnedQuest?.status === 'completed' ? 'Completed — check Quest Journal' : pinnedQuest?.objectives[0]?.text || 'Open Quest Journal');
-  const questDoneCount = pinnedQuest ? pinnedQuest.objectives.filter((o) => o.completed).length : 0;
-  const questTotalCount = pinnedQuest ? pinnedQuest.objectives.length : 0;
-  const isCorruptionQuest = Boolean(pinnedQuest?.factionTag && /corruption/i.test(pinnedQuest.factionTag));
 
   return (
     <section id="player-view" className={`view active app-shell player-shell pview-shell${isDead ? ' is-dead-view' : ''}`}>

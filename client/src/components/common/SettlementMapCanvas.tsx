@@ -35,6 +35,7 @@ interface SettlementMapCanvasProps {
   onSelectResident?: (resident: SettlementResident) => void;
   onSelectRoyalty?: (royalty: CityRoyalty) => void;
   onSelectVisitor?: (visitor: SettlementEventVisitor) => void;
+  onCutsceneComplete?: (cutsceneId: string) => void;
 }
 
 const STEP_MS = 135;
@@ -51,7 +52,10 @@ export function SettlementMapCanvas({
   onSelectResident,
   onSelectRoyalty,
   onSelectVisitor,
+  onCutsceneComplete,
 }: SettlementMapCanvasProps) {
+  const onCutsceneCompleteRef = useRef(onCutsceneComplete);
+  onCutsceneCompleteRef.current = onCutsceneComplete;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hoveredBuilding, setHoveredBuilding] = useState<SettlementBuildingType | null>(null);
   const [hoveredTile, setHoveredTile] = useState<{ x: number; y: number } | null>(null);
@@ -139,10 +143,12 @@ export function SettlementMapCanvas({
       setCutsceneBannerVisible(false);
     }
 
+    let disposed = false;
     let rafId = 0;
     const renderFrame = (ts: number) => {
+      rafId = 0;
       const canvas = canvasRef.current;
-      if (!canvas) return;
+      if (!canvas || disposed) return;
       const motionPoses: Record<string, TokenMotionPose> = {};
       const visitorPoses: Record<string, TokenMotionPose> = {};
       const remainingPaths: Array<Array<{ x: number; y: number }>> = [];
@@ -222,6 +228,7 @@ export function SettlementMapCanvas({
           } else {
             vAnim.completed = true;
             cutsceneStepIndex = vAnim.path.length;
+            onCutsceneCompleteRef.current?.(activeCs.id);
           }
         } else {
           cutsceneStepIndex = vAnim.path.length;
@@ -254,26 +261,12 @@ export function SettlementMapCanvas({
         remainingPaths,
         visitorPoses,
         bloodDrops: bloodDropsRef.current,
-        cutsceneVisitorId: activeCs?.status === 'playing' ? activeCs.visitorId : null,
-        cutsceneStepIndex,
+        cutsceneVisitorId: activeCs ? activeCs.visitorId : null,
+        cutsceneStepIndex: activeCs?.status === 'staged' ? 0 : cutsceneStepIndex,
         now: ts,
         onPortraitLoaded: () => {
-          if (canvasRef.current) {
-            drawSettlementMapCanvas({
-              canvas: canvasRef.current,
-              settlement,
-              cellPx,
-              characters,
-              currentCharacterId,
-              hoveredBuilding,
-              hoveredTile,
-              activeDistrictId,
-              dmShowHiddenPlots: readOnly,
-              visitorPoses,
-              bloodDrops: bloodDropsRef.current,
-              cutsceneVisitorId: activeCs?.status === 'playing' ? activeCs.visitorId : null,
-              cutsceneStepIndex,
-            });
+          if (!disposed && !rafId) {
+            rafId = requestAnimationFrame(renderFrame);
           }
         },
       });
@@ -285,12 +278,13 @@ export function SettlementMapCanvas({
         bloodDropsRef.current.length > 0 ||
         pendingOpenRef.current
       ) {
-        rafId = requestAnimationFrame(renderFrame);
+        if (!rafId) rafId = requestAnimationFrame(renderFrame);
       }
     };
 
     renderFrame(performance.now());
     return () => {
+      disposed = true;
       if (rafId) cancelAnimationFrame(rafId);
       if (bannerTimeout) clearTimeout(bannerTimeout);
     };

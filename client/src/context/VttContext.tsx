@@ -355,6 +355,8 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
     async (newSession: SessionIdentity, opts?: { showOnboarding?: boolean; preserveBeat?: boolean }) => {
       seenDefeatIdsRef.current.clear();
       seededDefeatsRef.current = false;
+      hydratedNavRef.current = false;
+      lastHandledNavIdRef.current = null;
       setSession(newSession);
       if (!opts?.preserveBeat) {
         setActiveBeatDetailId(null);
@@ -384,6 +386,8 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
     setState(null);
     seenDefeatIdsRef.current.clear();
     seededDefeatsRef.current = false;
+    hydratedNavRef.current = false;
+    lastHandledNavIdRef.current = null;
     setDefeatQueue([]);
     setShowOnboarding(false);
     setActiveBeatDetailId(null);
