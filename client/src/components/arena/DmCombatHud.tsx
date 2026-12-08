@@ -1089,21 +1089,6 @@ export function DmCombatHud({
                   >
                     Rest Spot (50% HP/MP)
                   </button>
-                  {Boolean(beat.xpReward) && (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-purple"
-                      onClick={() =>
-                        void sendAction('story_action', {
-                          subAction: 'award_beat_xp',
-                          beatId: beat.id,
-                          characterId: 'all',
-                        })
-                      }
-                    >
-                      Award XP (+{beat.xpReward})
-                    </button>
-                  )}
                   {beat.status !== 'resolved' && (
                     <button
                       type="button"

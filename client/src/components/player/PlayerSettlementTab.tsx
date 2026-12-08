@@ -92,6 +92,7 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
   }, [settlements]);
 
   const camps = useMemo(() => settlements.filter((s) => s.kind !== 'city'), [settlements]);
+  const homeSettlement = camps[0] || settlements.find((s) => s.id === 'settlement-primary');
 
   if (!state || !settlement) {
     return (
@@ -215,6 +216,21 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
           </div>
 
           <div className="rpg-treasury-row">
+            {isCity && homeSettlement && homeSettlement.id !== settlement.id && (
+              <button
+                type="button"
+                className="btn btn-xs btn-cyan readonly-allow"
+                onClick={() => {
+                  setSelectedId(homeSettlement.id);
+                  setActiveWorkshop(null);
+                  setActiveResident(null);
+                  setActiveRoyalty(null);
+                  setSubTab('workshops');
+                }}
+              >
+                🏕️ Return to {homeSettlement.name}
+              </button>
+            )}
             <span className="rpg-treasury-pill is-gold">
               <GoldCoinSvg size={15} />
               <span>{gold}G</span>
@@ -630,7 +646,11 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
                       <span className="tag" style={{ borderColor: dispColor, color: dispColor, background: 'rgba(6,10,20,0.85)' }}>
                         👑 {roy.disposition.toUpperCase()}
                       </span>
-                      <span className="tag tag-gold">{roy.role}</span>
+                      {(roy.pendingTurnIns || []).some((t) => !t.claimed) ? (
+                        <span className="tag tag-gold">★ Victory Reward Ready</span>
+                      ) : (
+                        <span className="tag tag-gold">{roy.role}</span>
+                      )}
                     </div>
 
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '5px', padding: '4px 0' }}>
@@ -911,6 +931,36 @@ export function PlayerSettlementTab({ ch }: { ch: Character }) {
           setActiveRoyalty(null);
         }}
         onAcceptQuest={(questId, questTitle) => void handleAcceptQuest(questId, questTitle)}
+        onClaimRoyaltyTurnIn={async (royaltyId, turnInId) => {
+          const res = await sendAction<{ ok?: boolean; alreadyClaimed?: boolean; unlockedLabels?: string[] }>(
+            'settlement_action',
+            {
+              subAction: 'claim_royalty_turn_in',
+              settlementId: settlement.id,
+              royaltyId,
+              turnInId,
+            },
+          );
+          if (res?.ok) {
+            const labels = res.unlockedLabels || [];
+            pushLocalToast({
+              title: res.alreadyClaimed ? 'ALREADY CLAIMED' : 'ROYAL BLESSING RECEIVED!',
+              message: labels.length > 0 ? labels.join(' • ') : 'Royal rewards unlocked!',
+              category: 'loot',
+            });
+          }
+        }}
+        onReturnToHomeSettlement={
+          homeSettlement
+            ? () => {
+                setSelectedId(homeSettlement.id);
+                setActiveWorkshop(null);
+                setActiveResident(null);
+                setActiveRoyalty(null);
+                setSubTab('workshops');
+              }
+            : undefined
+        }
         onPetitionRoyalty={async (petitionType, royaltyId, amount) => {
           const res = await sendAction<{ ok?: boolean; standingGain?: number }>('settlement_action', {
             subAction: 'petition_royalty',

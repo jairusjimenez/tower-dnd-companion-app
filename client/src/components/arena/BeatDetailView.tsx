@@ -844,9 +844,6 @@ export function BeatDetailView() {
               AI DM ACTIVE
             </span>
           )}
-          {Boolean(beat.xpReward) && (
-            <span id="beat-detail-xp" className="tag tag-purple">+{beat.xpReward} XP</span>
-          )}
         </div>
         <div className="topbar-right" style={{ gap: '8px' }}>
           {linkedCity && (

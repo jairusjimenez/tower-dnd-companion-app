@@ -22,6 +22,7 @@ import {
   getMonsterXpReward,
   getPassiveOddsForFloor,
   isCombatBeat,
+  isFreshPartyNavigation,
   isPartyInCombat,
   isStatsAndEquipmentLocked,
   isTerrainImpassable,
@@ -6869,7 +6870,7 @@ MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
     assert.strictEqual(bossBeatRes.status, 200);
     const bossBeatId = bossBeatRes.data.beat.id;
 
-    // 46.4 Resolve Floor 2 Boss Beat -> Mage unlocked + Beaver Builders attached to Floor 1 Home Settlement (idempotent)
+    // 46.4 Resolve Floor 2 Boss Beat -> Queues deferred Royal Turn-In on King Whiskers in Radiakins (NOT immediate Mage unlock)
     const resolveBoss1 = await dm.action('story_action', {
       subAction: 'update_beat',
       beatId: bossBeatId,
@@ -6878,7 +6879,7 @@ MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
     assert.strictEqual(resolveBoss1.status, 200);
     assert.strictEqual(resolveBoss1.data.beat.completionUnlocksGranted, true);
 
-    // Re-resolving must NOT duplicate unlocked jobs, builder pacts, or Beaver Builder resident
+    // Re-resolving must NOT duplicate pendingTurnIns
     const resolveBoss2 = await dm.action('story_action', {
       subAction: 'update_beat',
       beatId: bossBeatId,
@@ -6887,16 +6888,68 @@ MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
     assert.strictEqual(resolveBoss2.status, 200);
 
     const afterBossState = await dm.get('/api/state');
-    const unlockedMages = (afterBossState.data.unlockedJobs || []).filter((j: any) => j.id === 'mage');
-    assert.strictEqual(unlockedMages.length, 1, 'Mage job must be unlocked exactly once');
+    assert.strictEqual(
+      (afterBossState.data.unlockedJobs || []).filter((j: any) => j.id === 'mage').length,
+      0,
+      'Defeating Boardarius must NOT immediately unlock Mage before returning to King Whiskers',
+    );
+    const floor1PreClaim = afterBossState.data.settlements.find((s: any) => s.id === 'settlement-primary');
+    assert.strictEqual(
+      (floor1PreClaim?.builderPacts || []).length,
+      0,
+      'Beaver Builder Pact must wait until King Whiskers turn-in is claimed',
+    );
+
+    const radCityAfterBoss = afterBossState.data.settlements.find(
+      (s: any) => s.kind === 'city' && /radiakins/i.test(s.name),
+    );
+    assert.ok(radCityAfterBoss, 'Radiakins city must exist');
+    const kingAfterBoss = (radCityAfterBoss.royalties || []).find((r: any) => /whiskers/i.test(r.name));
+    assert.ok(kingAfterBoss, 'King Whiskers must exist in Radiakins');
+    assert.strictEqual(
+      (kingAfterBoss.pendingTurnIns || []).filter((t: any) => t.sourceBeatId === bossBeatId).length,
+      1,
+      'Boardarius completion must queue exactly 1 unclaimed Royal Turn-In on King Whiskers',
+    );
+    const turnInEntry = kingAfterBoss.pendingTurnIns.find((t: any) => t.sourceBeatId === bossBeatId);
+    assert.strictEqual(turnInEntry.claimed, false);
+
+    // Speaking with King Whiskers & claiming royal turn-in unlocks Mage + Beaver Builder Pact idempotently
+    const claimRes1 = await heroPlayer.action('settlement_action', {
+      subAction: 'claim_royalty_turn_in',
+      settlementId: radCityAfterBoss.id,
+      royaltyId: kingAfterBoss.id,
+      turnInId: turnInEntry.id,
+    });
+    assert.strictEqual(claimRes1.status, 200, `Expected 200 claiming royal turn-in, got ${claimRes1.status}: ${claimRes1.text}`);
+    assert.strictEqual(claimRes1.data.alreadyClaimed, false);
+
+    // Review Focus #2: Second claim must be strictly idempotent
+    const claimRes2 = await heroPlayer.action('settlement_action', {
+      subAction: 'claim_royalty_turn_in',
+      settlementId: radCityAfterBoss.id,
+      royaltyId: kingAfterBoss.id,
+      turnInId: turnInEntry.id,
+    });
+    assert.strictEqual(claimRes2.status, 200);
+    assert.strictEqual(claimRes2.data.alreadyClaimed, true, 'Repeat claim_royalty_turn_in must be idempotent');
+
+    const afterClaimState = await dm.get('/api/state');
+    const unlockedMages = (afterClaimState.data.unlockedJobs || []).filter((j: any) => j.id === 'mage');
+    assert.strictEqual(unlockedMages.length, 1, 'Mage job must be unlocked exactly once via King Whiskers');
     assert.match(unlockedMages[0].description, /Spirits of Nature/i, 'Mage job must include Spirits of Nature flavor');
 
-    const floor1Home = afterBossState.data.settlements.find((s: any) => s.id === 'settlement-primary');
+    const radCityAfterClaim = afterClaimState.data.settlements.find((s: any) => s.id === radCityAfterBoss.id);
+    const kingAfterClaim = radCityAfterClaim.royalties.find((r: any) => r.id === kingAfterBoss.id);
+    assert.strictEqual(kingAfterClaim.disposition, 'allied', 'King Whiskers must become allied after blessing');
+    assert.strictEqual(kingAfterClaim.pendingTurnIns[0].claimed, true);
+
+    const floor1Home = afterClaimState.data.settlements.find((s: any) => s.id === 'settlement-primary');
     assert.ok(floor1Home, 'Floor 1 Home Settlement must exist');
     assert.strictEqual(
       (floor1Home.builderPacts || []).length,
       1,
-      'Floor 2 Boss builder_pact must attach to unified Floor 1 Home Settlement exactly once',
+      'King Whiskers blessing must attach Beaver Builder Pact to Floor 1 Home Settlement exactly once',
     );
     assert.strictEqual(floor1Home.builderPacts[0].goldDiscountPct, 30);
     assert.strictEqual(floor1Home.builderPacts[0].beatReduction, 1);
@@ -8036,6 +8089,133 @@ MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
       assert.strictEqual(mq1Done.rewardsGranted, true);
       assert.strictEqual(postCompState.characters[lyraId].xp, lyraBeforeCompXp + 150, 'Main Quest #1 must award +150 XP');
       assert.strictEqual(postCompState.characters[lyraId].currency.gold, lyraBeforeCompGold + 50, 'Main Quest #1 must award +50G');
+
+      // --- Part C: Deferred Royal Turn-In Stacking, Party Transport & Stale Nav Guard ---
+      const radCreateRes = await dm.action('settlement_action', {
+        subAction: 'dm_create_city',
+        floor: 2,
+        biome: 'forest',
+        name: 'Radiakins',
+        prompt: 'Region of Animals ruled by King Whiskers',
+        royalties: [
+          {
+            id: 'king-whiskers-s50',
+            name: 'King Whiskers',
+            title: 'King of Animals',
+            role: 'monarch',
+            disposition: 'friendly',
+            dialogue: 'Defeat Boardarius and return to me!',
+            districtId: 'dist-royal-1',
+          },
+        ],
+      });
+      assert.strictEqual(radCreateRes.status, 200);
+      const radId = radCreateRes.data.settlement.id;
+      const whiskersId = radCreateRes.data.settlement.royalties[0].id;
+
+      // Review Focus #3: Stack two separate unclaimed royal turn-ins before claiming
+      const boss1Res = await dm.action('story_action', {
+        subAction: 'add_beat',
+        title: 'Defeat Pig King Boardarius',
+        beatType: 'combat',
+        floor: 2,
+        postVictoryReturnCityId: radId,
+        completionUnlocks: [
+          {
+            id: 'rew-mage-s50',
+            kind: 'job',
+            jobId: 'mage',
+            label: '🔮 Mage Job — Spirits of Nature',
+            flavorText: 'With the Spirits of Nature helping you',
+            grantVia: 'city_royalty',
+            targetCityName: 'Radiakins',
+            targetRoyaltyName: 'King Whiskers',
+          },
+        ],
+      });
+      const boss2Res = await dm.action('story_action', {
+        subAction: 'add_beat',
+        title: 'Clear Pig Vanguard',
+        beatType: 'combat',
+        floor: 2,
+        postVictoryReturnCityId: radId,
+        completionUnlocks: [
+          {
+            id: 'rew-pact-s50',
+            kind: 'builder_pact',
+            allyName: "King Whiskers' Beaver Builders",
+            allyRegion: 'Radiakins',
+            goldDiscountPct: 30,
+            beatReduction: 1,
+            residentName: 'Master Timberpaw (Beaver Builder)',
+            label: "🦫 King Whiskers' Beaver Builders (-30% Gold, -1 Beat)",
+            grantVia: 'city_royalty',
+            targetCityName: 'Radiakins',
+            targetRoyaltyName: 'King Whiskers',
+          },
+        ],
+      });
+      assert.strictEqual(boss1Res.status, 200);
+      assert.strictEqual(boss2Res.status, 200);
+
+      assert.strictEqual(
+        (await dm.action('story_action', { subAction: 'set_status', beatId: boss1Res.data.beat.id, status: 'resolved' })).status,
+        200,
+      );
+      assert.strictEqual(
+        (await dm.action('story_action', { subAction: 'set_status', beatId: boss2Res.data.beat.id, status: 'resolved' })).status,
+        200,
+      );
+
+      const sAfterTwoBosses = (await dm.get('/api/state')).data;
+      const whiskersStacked = sAfterTwoBosses.settlements
+        .find((s: any) => s.id === radId)
+        .royalties.find((r: any) => r.id === whiskersId);
+      assert.strictEqual(
+        (whiskersStacked.pendingTurnIns || []).length,
+        2,
+        'Two separate royal-routed boss beats must stack in pendingTurnIns without overwriting',
+      );
+      assert.ok((whiskersStacked.pendingTurnIns || []).every((t: any) => !t.claimed));
+
+      // Non-DM calling transport_party gets 403; DM moves party + sets partyNavigation
+      assert.strictEqual(
+        (await pLyra.action('settlement_action', { subAction: 'transport_party', settlementId: radId })).status,
+        403,
+      );
+      const transRes = await dm.action('settlement_action', {
+        subAction: 'transport_party',
+        settlementId: radId,
+        bannerText: 'The party returns in triumph to Radiakins!',
+      });
+      assert.strictEqual(transRes.status, 200);
+      assert.strictEqual(transRes.data.partyNavigation.settlementId, radId);
+      assert.strictEqual(transRes.data.partyNavigation.targetTab, 'settlement');
+      const sAfterTrans = (await dm.get('/api/state')).data;
+      assert.ok(
+        sAfterTrans.settlements.find((s: any) => s.id === radId).playerPositions[lyraId],
+        'transport_party must place Adventurer tokens inside target city',
+      );
+
+      // Review Focus #4: isFreshPartyNavigation 2-minute staleness boundary
+      const baseNow = Date.now();
+      assert.strictEqual(
+        isFreshPartyNavigation(
+          { id: 'nav-fresh', targetTab: 'settlement', settlementId: radId, triggeredAt: new Date(baseNow - 60_000).toISOString() },
+          baseNow,
+        ),
+        true,
+        'Navigation signal within 120s must be fresh',
+      );
+      assert.strictEqual(
+        isFreshPartyNavigation(
+          { id: 'nav-stale', targetTab: 'settlement', settlementId: radId, triggeredAt: new Date(baseNow - 180_000).toISOString() },
+          baseNow,
+        ),
+        false,
+        'Navigation signal older than 120s must be ignored as stale',
+      );
+      assert.strictEqual(isFreshPartyNavigation(null, baseNow), false);
 
       console.log('ALL 50 PRODUCTION TEST SUITES PASSED!');
     } finally {

@@ -72,7 +72,7 @@ const BEAT_PRESETS: PresetOption[] = [
     label: 'Ambush',
     beatType: 'combat',
     placeholder: 'e.g. 2 goblins ambush at a mossy river bridge with a locked rare chest...',
-    getDefaults: (f) => ({ xpReward: 60 + f * 40, maxRounds: 20 }),
+    getDefaults: () => ({ xpReward: 0, maxRounds: 20 }),
   },
   {
     id: 'boss',
@@ -80,7 +80,7 @@ const BEAT_PRESETS: PresetOption[] = [
     label: 'Boss',
     beatType: 'combat',
     placeholder: 'e.g. Floor Guardian blocks the obsidian gate with lava fissures...',
-    getDefaults: (f) => ({ xpReward: 120 + f * 60, maxRounds: 25 }),
+    getDefaults: () => ({ xpReward: 0, maxRounds: 25 }),
   },
   {
     id: 'camp_npc',
@@ -88,7 +88,7 @@ const BEAT_PRESETS: PresetOption[] = [
     label: 'Camp / NPC',
     beatType: 'narration',
     placeholder: 'e.g. A wounded scout rests by a flickering campfire with floor rumors...',
-    getDefaults: (f) => ({ xpReward: 40 + f * 20, maxRounds: 20 }),
+    getDefaults: () => ({ xpReward: 0, maxRounds: 20 }),
   },
   {
     id: 'choice',
@@ -96,7 +96,7 @@ const BEAT_PRESETS: PresetOption[] = [
     label: 'Choice / Riddle',
     beatType: 'narration',
     placeholder: 'e.g. Twin rune doors ask Adventurers to choose between shadow and light...',
-    getDefaults: (f) => ({ xpReward: 50 + f * 25, maxRounds: 20 }),
+    getDefaults: () => ({ xpReward: 0, maxRounds: 20 }),
   },
   {
     id: 'treasure',
@@ -104,7 +104,7 @@ const BEAT_PRESETS: PresetOption[] = [
     label: 'Treasure Room',
     beatType: 'combat',
     placeholder: 'e.g. A vault guarded by a stone golem with an epic chest...',
-    getDefaults: (f) => ({ xpReward: 60 + f * 30, maxRounds: 20 }),
+    getDefaults: () => ({ xpReward: 0, maxRounds: 20 }),
   },
   {
     id: 'exploration',
@@ -112,7 +112,7 @@ const BEAT_PRESETS: PresetOption[] = [
     label: 'Exploration',
     beatType: 'exploration',
     placeholder: 'e.g. Travel from Ashgate City through haunted ruins to Obsidian Gate...',
-    getDefaults: (f) => ({ xpReward: 80 + f * 30, maxRounds: 20 }),
+    getDefaults: () => ({ xpReward: 0, maxRounds: 20 }),
   },
   {
     id: 'settlement_build',
@@ -120,7 +120,7 @@ const BEAT_PRESETS: PresetOption[] = [
     label: 'Settlement Build',
     beatType: 'settlement_build',
     placeholder: 'e.g. Gather Materials & Build Circular Wall, Resting Station, Religion Spot (Deity of Choice)...',
-    getDefaults: (f) => ({ xpReward: 60 + f * 30, maxRounds: 20 }),
+    getDefaults: () => ({ xpReward: 0, maxRounds: 20 }),
   },
   {
     id: 'exploration_hub',
@@ -128,7 +128,7 @@ const BEAT_PRESETS: PresetOption[] = [
     label: 'Exploration Hub',
     beatType: 'exploration_hub',
     placeholder: 'e.g. Explore the surrounding area: 1st Goblins (Warrior Job), 2nd Caravan (Merchant), 3rd Ruins (Healer Job), 4th Mine (Blacksmith + Anvil)...',
-    getDefaults: (f) => ({ xpReward: 80 + f * 40, maxRounds: 20 }),
+    getDefaults: () => ({ xpReward: 0, maxRounds: 20 }),
   },
 ];
 
@@ -468,13 +468,15 @@ export function DmStoryTab({
   // Core beat fields
   const [title, setTitle] = useState('');
   const [floor, setFloor] = useState(1);
-  const [xpReward, setXpReward] = useState(100);
+  const [xpReward, setXpReward] = useState(0);
   const [maxRounds, setMaxRounds] = useState(20);
   const [gridSize, setGridSize] = useState(20);
   const [narration, setNarration] = useState('');
   const [dmSecret, setDmSecret] = useState('');
   const [presentNow, setPresentNow] = useState(false);
   const [draftCompletionUnlocks, setDraftCompletionUnlocks] = useState<BeatUnlockReward[]>([]);
+  const [composerUnlockDelivery, setComposerUnlockDelivery] = useState<'immediate' | 'city_royalty'>('immediate');
+  const [composerUnlockCityId, setComposerUnlockCityId] = useState('');
   const [composerUnlockJobId, setComposerUnlockJobId] = useState('mage');
   const [composerUnlockJobFlavor, setComposerUnlockJobFlavor] = useState('');
   const [composerPactAlly, setComposerPactAlly] = useState('');
@@ -1268,7 +1270,29 @@ export function DmStoryTab({
       presentNow,
       ...(scenePrompt.trim() ? { sourcePrompt: scenePrompt.trim() } : {}),
       ...(activePlannedSession ? { sessionId: activePlannedSession.id } : {}),
-      ...(draftCompletionUnlocks.length > 0 ? { completionUnlocks: draftCompletionUnlocks } : {}),
+      ...(draftCompletionUnlocks.length > 0
+        ? (() => {
+            const targetCity =
+              composerUnlockDelivery === 'city_royalty'
+                ? (state.settlements || []).find((s) => s.id === composerUnlockCityId) ||
+                  (state.settlements || []).find((s) => s.kind === 'city')
+                : undefined;
+            const targetRoyalty = targetCity?.royalties?.find((r) => r.role === 'monarch') || targetCity?.royalties?.[0];
+            return {
+              ...(composerUnlockDelivery === 'city_royalty' && targetCity ? { postVictoryReturnCityId: targetCity.id } : {}),
+              completionUnlocks: draftCompletionUnlocks.map((u) =>
+                composerUnlockDelivery === 'city_royalty' && targetCity
+                  ? {
+                      ...u,
+                      grantVia: 'city_royalty' as const,
+                      targetCityName: targetCity.name,
+                      ...(targetRoyalty ? { targetRoyaltyName: targetRoyalty.name } : {}),
+                    }
+                  : { ...u, grantVia: 'immediate' as const },
+              ),
+            };
+          })()
+        : {}),
       encounters,
       npcs,
       treasures,
@@ -1542,11 +1566,6 @@ export function DmStoryTab({
                     {b.dmSecret && (
                       <div className="story-secret">
                         <strong>DM Secret:</strong> {b.dmSecret}
-                      </div>
-                    )}
-                    {Boolean(b.xpReward) && (
-                      <div className="small">
-                        <span className="tag tag-purple">XP REWARD</span> +{b.xpReward} XP
                       </div>
                     )}
                     {monSummary && (
@@ -1835,21 +1854,6 @@ export function DmStoryTab({
                       >
                         {b.presented ? 'Hide from Adventurers' : 'Present to Adventurers'}
                       </button>
-                      {Boolean(b.xpReward) && (
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-purple"
-                          onClick={() =>
-                            sendAction('story_action', {
-                              subAction: 'award_beat_xp',
-                              beatId: b.id,
-                              characterId: lootTarget || 'all',
-                            })
-                          }
-                        >
-                          Award XP (+{b.xpReward})
-                        </button>
-                      )}
                       {(b.encounters || []).length > 0 && (
                         <button
                           type="button"
@@ -2168,7 +2172,6 @@ export function DmStoryTab({
                       : '💬 Narration'}
                 </span>
                 <span className="tag tag-gold">{floor}F</span>
-                <span className="tag tag-outline">{xpReward} XP</span>
                 {beatType === 'exploration' && draftExploration && (
                   <span className="tag tag-cyan">{draftExploration.nodes.length} Nodes</span>
                 )}
@@ -2449,10 +2452,9 @@ export function DmStoryTab({
                           )}
                         </select>
                       </label>
-                      <label>
-                        <span>XP Reward</span>
-                        <input type="number" min={0} value={xpReward} onChange={(e) => setXpReward(Number(e.target.value || 0))} />
-                      </label>
+                      <div className="small muted" style={{ alignSelf: 'center' }}>
+                        Milestone XP is awarded via Main Quests
+                      </div>
                     </div>
                     {beatType === 'combat' && (
                       <div className="dm-grid-compact-2">
@@ -3276,6 +3278,33 @@ export function DmStoryTab({
             <details className="sub-details" style={{ marginTop: '10px' }}>
               <summary>🏆 Completion Unlocks ({draftCompletionUnlocks.length})</summary>
               <div className="stack-form mt-sm">
+                <div className="grid-2">
+                  <label>
+                    <span>Unlock Delivery</span>
+                    <select
+                      value={composerUnlockDelivery}
+                      onChange={(e) => setComposerUnlockDelivery(e.target.value === 'city_royalty' ? 'city_royalty' : 'immediate')}
+                    >
+                      <option value="immediate">Immediate on Beat End</option>
+                      <option value="city_royalty">Claim from City Ruler</option>
+                    </select>
+                  </label>
+                  {composerUnlockDelivery === 'city_royalty' && (
+                    <label>
+                      <span>Return City</span>
+                      <select value={composerUnlockCityId} onChange={(e) => setComposerUnlockCityId(e.target.value)}>
+                        <option value="">-- Auto / First City --</option>
+                        {(state.settlements || [])
+                          .filter((s) => s.kind === 'city')
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              🏰 {c.name} ({c.floor || 1}F)
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
                 {draftCompletionUnlocks.length > 0 && (
                   <div className="list-stack">
                     {draftCompletionUnlocks.map((u, idx) => (

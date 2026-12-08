@@ -32,7 +32,6 @@ export function BeatEditDrawer({ beat, onClose }: BeatEditDrawerProps) {
 
   const [editTitle, setEditTitle] = useState(beat.title || '');
   const [editFloor, setEditFloor] = useState(initialFloor);
-  const [editXp, setEditXp] = useState(beat.xpReward || 0);
   const [editMaxRounds, setEditMaxRounds] = useState(beat.maxRounds || DEFAULT_COMBAT_MAX_ROUNDS);
   const [editGridSize, setEditGridSize] = useState(String(beat.arena?.cols || 20));
   const [editStatus, setEditStatus] = useState(beat.status || 'upcoming');
@@ -86,6 +85,19 @@ export function BeatEditDrawer({ beat, onClose }: BeatEditDrawerProps) {
   const [editUnlocks, setEditUnlocks] = useState<BeatUnlockReward[]>(() =>
     JSON.parse(JSON.stringify(beat.completionUnlocks || [])),
   );
+  const initialRoyalCity =
+    beat.postVictoryReturnCityId ||
+    (state?.settlements || []).find((s) =>
+      s.kind === 'city' &&
+      beat.completionUnlocks?.some(
+        (u) => u.grantVia === 'city_royalty' && u.targetCityName?.toLowerCase() === s.name.toLowerCase(),
+      ),
+    )?.id ||
+    '';
+  const [editUnlockDelivery, setEditUnlockDelivery] = useState<'immediate' | 'city_royalty'>(() =>
+    beat.completionUnlocks?.some((u) => u.grantVia === 'city_royalty') ? 'city_royalty' : 'immediate',
+  );
+  const [editUnlockCityId, setEditUnlockCityId] = useState<string>(initialRoyalCity);
   const [quickJobId, setQuickJobId] = useState<string>('mage');
   const [quickJobFlavor, setQuickJobFlavor] = useState<string>('');
   const [quickPactAlly, setQuickPactAlly] = useState<string>('');
@@ -145,12 +157,31 @@ export function BeatEditDrawer({ beat, onClose }: BeatEditDrawerProps) {
 
   const handleSaveEdit = async (ev: React.FormEvent) => {
     ev.preventDefault();
+    const targetCity =
+      editUnlockDelivery === 'city_royalty'
+        ? (state?.settlements || []).find((s) => s.id === editUnlockCityId) ||
+          (state?.settlements || []).find((s) => s.kind === 'city')
+        : undefined;
+    const targetRoyalty = targetCity?.royalties?.find((r) => r.role === 'monarch') || targetCity?.royalties?.[0];
+    const finalUnlocks = editUnlocks.map((u) =>
+      editUnlockDelivery === 'city_royalty' && targetCity
+        ? {
+            ...u,
+            grantVia: 'city_royalty' as const,
+            targetCityName: targetCity.name,
+            ...(targetRoyalty ? { targetRoyaltyName: targetRoyalty.name } : {}),
+          }
+        : {
+            ...u,
+            grantVia: 'immediate' as const,
+          },
+    );
     await sendAction('story_action', {
       subAction: 'update_beat',
       beatId: beat.id,
       title: editTitle.trim(),
       floor: editFloor,
-      xpReward: editXp,
+      xpReward: 0,
       maxRounds: editMaxRounds,
       gridSize: Number(editGridSize || 20),
       status: editStatus,
@@ -160,7 +191,8 @@ export function BeatEditDrawer({ beat, onClose }: BeatEditDrawerProps) {
       encounters: editEncounters,
       treasures: editTreasures,
       linkedSettlementId: editLinkedSettlementId || null,
-      completionUnlocks: editUnlocks,
+      postVictoryReturnCityId: editUnlockDelivery === 'city_royalty' && targetCity ? targetCity.id : null,
+      completionUnlocks: finalUnlocks,
     });
     onClose();
     pushLocalToast({ title: 'STORY BEAT UPDATED', message: 'Story beat changes saved!', category: 'info' });
@@ -181,7 +213,6 @@ export function BeatEditDrawer({ beat, onClose }: BeatEditDrawerProps) {
                     setEditTitle(gen.title);
                     setEditNarration(gen.narration);
                     setEditSecret(gen.dmSecret);
-                    setEditXp(gen.xpReward);
                     await sendAction('story_action', {
                       subAction: 'generate_beat_terrain',
                       beatId: beat.id,
@@ -229,7 +260,9 @@ export function BeatEditDrawer({ beat, onClose }: BeatEditDrawerProps) {
                 </label>
               </div>
               <div className="grid-4">
-                <label><span>XP Reward</span><input type="number" min={0} value={editXp} onChange={(e) => setEditXp(Number(e.target.value || 0))} /></label>
+                <div className="small muted" style={{ alignSelf: 'center' }}>
+                  Milestone XP is awarded via Main Quests
+                </div>
                 {beat.beatType !== 'narration' && (
                   <label><span>Max Combat Rounds</span><input type="number" min={1} max={100} value={editMaxRounds} onChange={(e) => setEditMaxRounds(Number(e.target.value || DEFAULT_COMBAT_MAX_ROUNDS))} /></label>
                 )}
@@ -754,6 +787,33 @@ export function BeatEditDrawer({ beat, onClose }: BeatEditDrawerProps) {
                       ))}
                     </select>
                   </label>
+                  <div className="grid-2">
+                    <label>
+                      <span>Unlock Delivery</span>
+                      <select
+                        value={editUnlockDelivery}
+                        onChange={(e) => setEditUnlockDelivery(e.target.value === 'city_royalty' ? 'city_royalty' : 'immediate')}
+                      >
+                        <option value="immediate">Immediate on Beat End</option>
+                        <option value="city_royalty">Claim from City Ruler</option>
+                      </select>
+                    </label>
+                    {editUnlockDelivery === 'city_royalty' && (
+                      <label>
+                        <span>Return City</span>
+                        <select value={editUnlockCityId} onChange={(e) => setEditUnlockCityId(e.target.value)}>
+                          <option value="">-- Auto / First City --</option>
+                          {(state?.settlements || [])
+                            .filter((s) => s.kind === 'city')
+                            .map((c) => (
+                              <option key={c.id} value={c.id}>
+                                🏰 {c.name} ({c.floor || 1}F)
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                    )}
+                  </div>
 
                   {editUnlocks.length > 0 && (
                     <div className="list-stack">

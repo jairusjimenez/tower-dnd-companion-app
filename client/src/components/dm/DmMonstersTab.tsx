@@ -516,7 +516,7 @@ export function DmMonstersTab() {
         beatType: 'combat',
         title: titleText,
         floor: previewFloor,
-        xpReward: encounters.length * getMonsterXpReward(previewFloor),
+        xpReward: 0,
         maxRounds: 20,
         gridSize: 20,
         biome,

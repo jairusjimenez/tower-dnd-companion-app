@@ -127,6 +127,15 @@ export function sanitizeBeatUnlockRewards(raw: unknown): BeatUnlockReward[] {
     if (!item || typeof item !== 'object') continue;
     const kind = String(item.kind || '');
     const id = String(item.id || `unlock-${i}-${crypto.randomInt(10, 99)}`).slice(0, 60);
+    const deliveryMeta: Pick<BeatUnlockReward, 'grantVia' | 'targetCityName' | 'targetRoyaltyName'> = {
+      ...(item.grantVia === 'city_royalty' || item.grantVia === 'immediate' ? { grantVia: item.grantVia } : {}),
+      ...(typeof item.targetCityName === 'string' && item.targetCityName.trim()
+        ? { targetCityName: item.targetCityName.trim().slice(0, 60) }
+        : {}),
+      ...(typeof item.targetRoyaltyName === 'string' && item.targetRoyaltyName.trim()
+        ? { targetRoyaltyName: item.targetRoyaltyName.trim().slice(0, 60) }
+        : {}),
+    };
     if (kind === 'job') {
       const jobId = String(item.jobId || '').trim().toLowerCase().slice(0, 40);
       if (!jobId) continue;
@@ -135,7 +144,7 @@ export function sanitizeBeatUnlockRewards(raw: unknown): BeatUnlockReward[] {
         ? item.flavorText.trim().slice(0, 220)
         : undefined;
       const label = String(item.label || `${def.icon} ${def.name} Job`).trim().slice(0, 120);
-      out.push({ id, kind: 'job', jobId: def.id, label, ...(flavorText ? { flavorText } : {}) });
+      out.push({ id, kind: 'job', jobId: def.id, label, ...(flavorText ? { flavorText } : {}), ...deliveryMeta });
     } else if (kind === 'npc') {
       const role = VALID_NPC_ROLES.includes(String(item.role) as SettlementNpcRole)
         ? (String(item.role) as SettlementNpcRole)
@@ -143,13 +152,13 @@ export function sanitizeBeatUnlockRewards(raw: unknown): BeatUnlockReward[] {
       const name = String(item.name || '').trim().slice(0, 60);
       if (!name) continue;
       const label = String(item.label || name).trim().slice(0, 120);
-      out.push({ id, kind: 'npc', role, name, label });
+      out.push({ id, kind: 'npc', role, name, label, ...deliveryMeta });
     } else if (kind === 'building') {
       const buildingType = String(item.buildingType || '') as SettlementBuildingType;
       if (!VALID_BUILDING_TYPES.includes(buildingType)) continue;
       const bp = BUILDING_BLUEPRINTS[buildingType];
       const label = String(item.label || bp?.name || buildingType).trim().slice(0, 120);
-      out.push({ id, kind: 'building', buildingType, label });
+      out.push({ id, kind: 'building', buildingType, label, ...deliveryMeta });
     } else if (kind === 'builder_pact') {
       const allyName = String(item.allyName || '').trim().slice(0, 80);
       const allyRegion = String(item.allyRegion || '').trim().slice(0, 60) || 'Allied Region';
@@ -175,6 +184,7 @@ export function sanitizeBeatUnlockRewards(raw: unknown): BeatUnlockReward[] {
         ...(residentName ? { residentName } : {}),
         ...(targetSettlementId ? { targetSettlementId } : {}),
         label,
+        ...deliveryMeta,
       });
     }
   }
@@ -236,6 +246,13 @@ export function parseBeatUnlocksFromNotes(
     'quest',
     'quests',
   ]);
+
+  const contextRegion = extractRegionName(fullContext);
+  const contextRuler = extractAllyRulerName(fullContext);
+  const isNamedBossOrClimax =
+    /\b(defeat|boss|slay|vanquish|pig\s+king|overlord)\b/i.test(src) ||
+    /\[Allied Reward Context:/i.test(src);
+  const routeViaRoyalty = opts?.beatType !== 'exploration_hub' && Boolean(contextRegion && contextRuler && isNamedBossOrClimax);
 
   const lines = src.split(/\r?\n/);
   const seenJobIds = new Set<string>();
@@ -299,6 +316,13 @@ export function parseBeatUnlocksFromNotes(
           jobId: def.id,
           label: `${def.icon} ${def.name} Job${flavorText ? ` — ${flavorText.slice(0, 72)}` : ''}`,
           ...(flavorText ? { flavorText } : {}),
+          ...(routeViaRoyalty && contextRegion && contextRuler
+            ? {
+                grantVia: 'city_royalty' as const,
+                targetCityName: contextRegion,
+                targetRoyaltyName: contextRuler,
+              }
+            : {}),
         });
       }
     }
@@ -309,9 +333,6 @@ export function parseBeatUnlocksFromNotes(
     /\b(?:help\s+(?:with\s+)?(?:the\s+)?construction\s+of\s+(?:the\s+)?settlement|construct(?:ion)?\s+of\s+(?:the\s+)?settlement|builder\s+pact|allied\s+builders?)\b/i;
   const hasConstructionInNotes = constructionRe.test(src);
   const hasConstructionInContext = Boolean(contextText && constructionRe.test(contextText));
-  const isNamedBossOrClimax =
-    /\b(defeat|boss|slay|vanquish|pig\s+king|overlord)\b/i.test(src) ||
-    /\[Allied Reward Context:/i.test(src);
   const isExplicitBuilderPact = /\bbuilder\s+pact\b/i.test(src);
 
   const shouldAttachBuilderPact =
@@ -320,8 +341,8 @@ export function parseBeatUnlocksFromNotes(
       (hasConstructionInNotes || (hasConstructionInContext && isNamedBossOrClimax)));
 
   if (shouldAttachBuilderPact) {
-    const region = extractRegionName(fullContext) || 'Allied Region';
-    const ruler = extractAllyRulerName(fullContext);
+    const region = contextRegion || 'Allied Region';
+    const ruler = contextRuler;
     const isBeaver = /\bbeaver\b/i.test(fullContext);
     const allyName = ruler
       ? `${ruler}'${ruler.endsWith('s') ? '' : 's'} ${isBeaver ? 'Beaver Builders' : 'Builders'}`
@@ -340,6 +361,13 @@ export function parseBeatUnlocksFromNotes(
       beatReduction: 1,
       residentName,
       label: `🦫 ${allyName} (-30% Gold, -1 Beat)`,
+      ...(routeViaRoyalty && contextRegion && contextRuler
+        ? {
+            grantVia: 'city_royalty' as const,
+            targetCityName: contextRegion,
+            targetRoyaltyName: contextRuler,
+          }
+        : {}),
     });
   }
 
@@ -476,6 +504,162 @@ export function autoLinkRegionCityForBeat(
   return city;
 }
 
+/**
+ * Grants a list of BeatUnlockReward entries (jobs, residents, buildings, builder pacts)
+ * idempotently across the party/settlement, returning human-readable labels unlocked.
+ */
+export function grantUnlockRewardList(
+  ctx: ActionRequestContext,
+  rewards: BeatUnlockReward[],
+  sourceLabel: string,
+  sourceBeatId: string,
+  floor: number,
+): string[] {
+  if (!rewards || rewards.length === 0) return [];
+  const unlockedLabels: string[] = [];
+  const now = new Date().toISOString();
+  ctx.state.unlockedJobs = ctx.state.unlockedJobs || [];
+  const partyFounderNames = Object.values(ctx.state.characters || {})
+    .map((c) => String(c.name || '').trim())
+    .filter(Boolean);
+
+  const resolveTargetHomeSettlement = (targetSettlementId?: string): Settlement => {
+    if (targetSettlementId) {
+      const found = (ctx.state.settlements || []).find((s) => s.id === targetSettlementId);
+      if (found) return found;
+    }
+    return findOrCreatePartyFloorSettlement(ctx.state, 1);
+  };
+
+  for (const reward of rewards) {
+    if (reward.kind === 'job') {
+      const def = resolveJobDefinition(reward.jobId);
+      const already = ctx.state.unlockedJobs.find((j) => j.id.toLowerCase() === def.id.toLowerCase());
+      const desc =
+        reward.flavorText && !def.description.toLowerCase().includes(reward.flavorText.toLowerCase().slice(0, 24))
+          ? `${def.description} ${reward.flavorText}`.trim()
+          : def.description;
+      if (!already) {
+        ctx.state.unlockedJobs.push({
+          ...def,
+          description: desc,
+          unlockedAt: now,
+          sourceBeatTitle: sourceLabel,
+        });
+      } else if (
+        reward.flavorText &&
+        !already.description.toLowerCase().includes(reward.flavorText.toLowerCase().slice(0, 24))
+      ) {
+        already.description = `${already.description} ${reward.flavorText}`.trim();
+      }
+      unlockedLabels.push(reward.label || `${def.icon} ${def.name} Job`);
+    } else if (reward.kind === 'npc') {
+      const settlement = resolveTargetHomeSettlement();
+      settlement.residents = settlement.residents || [];
+      const exists = settlement.residents.some((r) =>
+        reward.role === 'villager'
+          ? r.name.toLowerCase() === (reward.name || reward.label).toLowerCase()
+          : r.role === reward.role,
+      );
+      if (!exists) {
+        settlement.residents.push({
+          id: `res-${reward.role}-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          name: reward.name || reward.label,
+          role: reward.role,
+          iconId: reward.role === 'merchant' ? 'merchant' : reward.role === 'blacksmith' ? 'blacksmith' : 'villager',
+          dialogue: `Ready to serve the Adventurers at ${settlement.name}!`,
+          recruitedBy: 'Adventurers',
+          recruitedFloor: floor || 1,
+          recruitedAt: now,
+          sourceBeatId,
+        });
+      }
+      if (reward.role === 'merchant' && (!settlement.merchantStock || settlement.merchantStock.length === 0)) {
+        settlement.merchantStock = DEFAULT_MERCHANT_STOCK.map((item) => ({ ...item }));
+      }
+      settlement.settlementTier = computeSettlementTier(settlement);
+      unlockedLabels.push(reward.label);
+    } else if (reward.kind === 'building') {
+      const settlement = resolveTargetHomeSettlement();
+      settlement.buildings = settlement.buildings || [];
+      const bType = reward.buildingType;
+      const bp = BUILDING_BLUEPRINTS[bType];
+      let bld = settlement.buildings.find((b) => b.type === bType);
+      if (!bld && bp) {
+        const spec = bp.levels[0];
+        bld = {
+          id: `bld-${bType}-${Date.now().toString(36)}`,
+          type: bType,
+          level: 1,
+          targetLevel: 1,
+          status: 'active',
+          fundedGold: spec?.requiredGold ?? 0,
+          requiredGold: spec?.requiredGold ?? 0,
+          fundedManaStones: spec?.requiredManaStones ?? 0,
+          requiredManaStones: spec?.requiredManaStones ?? 0,
+          beatsCompleted: 1,
+          beatsRequired: 1,
+          startedAt: now,
+          completedAt: now,
+        };
+        settlement.buildings.push(bld);
+      } else if (bld && bld.level < 1) {
+        bld.level = 1;
+        bld.targetLevel = Math.max(1, bld.targetLevel);
+        bld.status = 'active';
+        bld.completedAt = now;
+      }
+      settlement.settlementTier = computeSettlementTier(settlement);
+      unlockedLabels.push(reward.label);
+    } else if (reward.kind === 'builder_pact') {
+      const settlement = resolveTargetHomeSettlement(reward.targetSettlementId);
+      settlement.builderPacts = settlement.builderPacts || [];
+      const exists = settlement.builderPacts.some(
+        (p) =>
+          p.allyRegion.toLowerCase() === reward.allyRegion.toLowerCase() &&
+          p.allyName.toLowerCase() === reward.allyName.toLowerCase(),
+      );
+      if (!exists) {
+        const pact: SettlementBuilderPact = {
+          id: `pact-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+          allyName: reward.allyName,
+          allyRegion: reward.allyRegion,
+          goldDiscountPct: Math.max(5, Math.min(50, Math.round(Number(reward.goldDiscountPct) || 30))),
+          beatReduction: Math.max(0, Math.min(2, Math.trunc(Number(reward.beatReduction ?? 1)))),
+          sourceBeatId,
+          grantedAt: now,
+        };
+        settlement.builderPacts.push(pact);
+      }
+      if (reward.residentName) {
+        settlement.residents = settlement.residents || [];
+        const hasResident = settlement.residents.some(
+          (r) => r.name.toLowerCase() === reward.residentName!.toLowerCase(),
+        );
+        if (!hasResident) {
+          settlement.residents.push({
+            id: `res-builder-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
+            name: reward.residentName,
+            role: 'villager',
+            iconId: 'villager',
+            dialogue: `${reward.allyName} reporting for duty! Construction in ${settlement.name} now costs -${Math.max(5, Math.min(50, Math.round(Number(reward.goldDiscountPct) || 30)))}% Gold and takes -${Math.max(0, Math.min(2, Math.trunc(Number(reward.beatReduction ?? 1))))} Beat!`,
+            recruitedBy: 'Adventurers',
+            recruitedFloor: floor || 1,
+            recruitedAt: now,
+            sourceBeatId,
+          });
+        }
+      }
+      if ((!settlement.founderNames || settlement.founderNames.length === 0) && partyFounderNames.length > 0) {
+        settlement.founderNames = [...partyFounderNames];
+      }
+      settlement.settlementTier = computeSettlementTier(settlement);
+      unlockedLabels.push(reward.label);
+    }
+  }
+  return unlockedLabels;
+}
+
 export function grantBeatCompletionUnlocks(
   ctx: ActionRequestContext,
   beat: StoryBeat | null | undefined,
@@ -483,7 +667,6 @@ export function grantBeatCompletionUnlocks(
   if (!beat) return [];
 
   const unlockedLabels: string[] = [];
-  const now = new Date().toISOString();
 
   // 1. Always auto-complete any linked CityQuest pointing at this beat (idempotent by quest.status & rewardsGranted)
   for (const city of ctx.state.settlements || []) {
@@ -527,145 +710,90 @@ export function grantBeatCompletionUnlocks(
     }
   }
 
-  // 2. Grant structured beat.completionUnlocks strictly once
+  // 2. Grant structured beat.completionUnlocks strictly once (splitting immediate vs city_royalty turn-ins)
   if (beat.completionUnlocks?.length && !beat.completionUnlocksGranted) {
     beat.completionUnlocksGranted = true;
-    ctx.state.unlockedJobs = ctx.state.unlockedJobs || [];
-    const partyFounderNames = Object.values(ctx.state.characters || {})
-      .map((c) => String(c.name || '').trim())
-      .filter(Boolean);
 
-    const resolveTargetHomeSettlement = (targetSettlementId?: string): Settlement => {
-      if (targetSettlementId) {
-        const found = (ctx.state.settlements || []).find((s) => s.id === targetSettlementId);
-        if (found) return found;
+    const immediateRewards = beat.completionUnlocks.filter((r) => r.grantVia !== 'city_royalty');
+    const royalRewards = beat.completionUnlocks.filter((r) => r.grantVia === 'city_royalty');
+
+    if (immediateRewards.length > 0) {
+      unlockedLabels.push(
+        ...grantUnlockRewardList(ctx, immediateRewards, beat.title, beat.id, beat.floor || 1),
+      );
+    }
+
+    if (royalRewards.length > 0) {
+      const settlements = ctx.state.settlements || [];
+      const targetCityName = royalRewards.find((r) => r.targetCityName)?.targetCityName;
+      const targetRoyaltyName = royalRewards.find((r) => r.targetRoyaltyName)?.targetRoyaltyName;
+
+      let targetCity =
+        (beat.postVictoryReturnCityId && settlements.find((s) => s.id === beat.postVictoryReturnCityId)) ||
+        (targetCityName &&
+          settlements.find(
+            (s) => s.kind === 'city' && s.name.trim().toLowerCase() === targetCityName.trim().toLowerCase(),
+          )) ||
+        settlements.find((s) => s.kind === 'city');
+
+      if (!targetCity && targetCityName) {
+        const synthesized = autoLinkRegionCityForBeat(
+          ctx,
+          { ...beat },
+          `Next Region: ${targetCityName}\n${targetRoyaltyName || ''}`,
+        );
+        if (synthesized) targetCity = synthesized;
       }
-      return findOrCreatePartyFloorSettlement(ctx.state, 1);
-    };
 
-    for (const reward of beat.completionUnlocks) {
-      if (reward.kind === 'job') {
-        const def = resolveJobDefinition(reward.jobId);
-        const already = ctx.state.unlockedJobs.find(
-          (j) => j.id.toLowerCase() === def.id.toLowerCase(),
-        );
-        const desc =
-          reward.flavorText && !def.description.toLowerCase().includes(reward.flavorText.toLowerCase().slice(0, 24))
-            ? `${def.description} ${reward.flavorText}`.trim()
-            : def.description;
-        if (!already) {
-          ctx.state.unlockedJobs.push({
-            ...def,
-            description: desc,
-            unlockedAt: now,
-            sourceBeatTitle: beat.title,
-          });
-        } else if (reward.flavorText && !already.description.toLowerCase().includes(reward.flavorText.toLowerCase().slice(0, 24))) {
-          already.description = `${already.description} ${reward.flavorText}`.trim();
-        }
-        unlockedLabels.push(reward.label || `${def.icon} ${def.name} Job`);
-      } else if (reward.kind === 'npc') {
-        const settlement = resolveTargetHomeSettlement();
-        settlement.residents = settlement.residents || [];
-        const exists = settlement.residents.some((r) =>
-          reward.role === 'villager'
-            ? r.name.toLowerCase() === (reward.name || reward.label).toLowerCase()
-            : r.role === reward.role,
-        );
-        if (!exists) {
-          settlement.residents.push({
-            id: `res-${reward.role}-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
-            name: reward.name || reward.label,
-            role: reward.role,
-            iconId: reward.role === 'merchant' ? 'merchant' : reward.role === 'blacksmith' ? 'blacksmith' : 'villager',
-            dialogue: `Ready to serve the Adventurers at ${settlement.name}!`,
-            recruitedBy: 'Adventurers',
-            recruitedFloor: beat.floor || 1,
-            recruitedAt: now,
-            sourceBeatId: beat.id,
-          });
-        }
-        if (reward.role === 'merchant' && (!settlement.merchantStock || settlement.merchantStock.length === 0)) {
-          settlement.merchantStock = DEFAULT_MERCHANT_STOCK.map((item) => ({ ...item }));
-        }
-        settlement.settlementTier = computeSettlementTier(settlement);
-        unlockedLabels.push(reward.label);
-      } else if (reward.kind === 'building') {
-        const settlement = resolveTargetHomeSettlement();
-        settlement.buildings = settlement.buildings || [];
-        const bType = reward.buildingType;
-        const bp = BUILDING_BLUEPRINTS[bType];
-        let bld = settlement.buildings.find((b) => b.type === bType);
-        if (!bld && bp) {
-          const spec = bp.levels[0];
-          bld = {
-            id: `bld-${bType}-${Date.now().toString(36)}`,
-            type: bType,
-            level: 1,
-            targetLevel: 1,
-            status: 'active',
-            fundedGold: spec?.requiredGold ?? 0,
-            requiredGold: spec?.requiredGold ?? 0,
-            fundedManaStones: spec?.requiredManaStones ?? 0,
-            requiredManaStones: spec?.requiredManaStones ?? 0,
-            beatsCompleted: 1,
-            beatsRequired: 1,
-            startedAt: now,
-            completedAt: now,
-          };
-          settlement.buildings.push(bld);
-        } else if (bld && bld.level < 1) {
-          bld.level = 1;
-          bld.targetLevel = Math.max(1, bld.targetLevel);
-          bld.status = 'active';
-          bld.completedAt = now;
-        }
-        settlement.settlementTier = computeSettlementTier(settlement);
-        unlockedLabels.push(reward.label);
-      } else if (reward.kind === 'builder_pact') {
-        const settlement = resolveTargetHomeSettlement(reward.targetSettlementId);
-        settlement.builderPacts = settlement.builderPacts || [];
-        const exists = settlement.builderPacts.some(
-          (p) =>
-            p.allyRegion.toLowerCase() === reward.allyRegion.toLowerCase() &&
-            p.allyName.toLowerCase() === reward.allyName.toLowerCase(),
-        );
-        if (!exists) {
-          const pact: SettlementBuilderPact = {
-            id: `pact-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
-            allyName: reward.allyName,
-            allyRegion: reward.allyRegion,
-            goldDiscountPct: Math.max(5, Math.min(50, Math.round(Number(reward.goldDiscountPct) || 30))),
-            beatReduction: Math.max(0, Math.min(2, Math.trunc(Number(reward.beatReduction ?? 1)))),
-            sourceBeatId: beat.id,
-            grantedAt: now,
-          };
-          settlement.builderPacts.push(pact);
-        }
-        if (reward.residentName) {
-          settlement.residents = settlement.residents || [];
-          const hasResident = settlement.residents.some(
-            (r) => r.name.toLowerCase() === reward.residentName!.toLowerCase(),
-          );
-          if (!hasResident) {
-            settlement.residents.push({
-              id: `res-builder-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`,
-              name: reward.residentName,
-              role: 'villager',
-              iconId: 'villager',
-              dialogue: `${reward.allyName} reporting for duty! Construction in ${settlement.name} now costs -${Math.max(5, Math.min(50, Math.round(Number(reward.goldDiscountPct) || 30)))}% Gold and takes -${Math.max(0, Math.min(2, Math.trunc(Number(reward.beatReduction ?? 1))))} Beat!`,
-              recruitedBy: 'Adventurers',
-              recruitedFloor: beat.floor || 1,
-              recruitedAt: now,
+      if (targetCity) {
+        beat.postVictoryReturnCityId = targetCity.id;
+        const royalties = targetCity.royalties || [];
+        const targetRoyalty =
+          (targetRoyaltyName &&
+            royalties.find(
+              (r) =>
+                r.name.trim().toLowerCase() === targetRoyaltyName.trim().toLowerCase() ||
+                r.name.toLowerCase().includes(targetRoyaltyName.trim().toLowerCase()) ||
+                targetRoyaltyName.trim().toLowerCase().includes(r.name.trim().toLowerCase()),
+            )) ||
+          royalties.find((r) => r.role === 'monarch') ||
+          royalties[0];
+
+        if (targetRoyalty) {
+          targetRoyalty.pendingTurnIns = targetRoyalty.pendingTurnIns || [];
+          const alreadyQueued = targetRoyalty.pendingTurnIns.some((t) => t.sourceBeatId === beat.id);
+          if (!alreadyQueued) {
+            targetRoyalty.pendingTurnIns.push({
+              id: `turnin-${Date.now().toString(36)}-${crypto.randomInt(100, 999)}`,
               sourceBeatId: beat.id,
+              sourceBeatTitle: beat.title,
+              questTitle: beat.title,
+              turnInDialogue: `You defeated "${beat.title}"! Receive my royal blessing and our allied builders' oath!`,
+              rewards: royalRewards.map((r) => ({ ...r })),
+              claimed: false,
             });
           }
+          const rulerTitle = `${targetRoyalty.title ? `${targetRoyalty.title} ` : ''}${targetRoyalty.name}`.trim();
+          pushSystemToast(ctx, {
+            title: 'VICTORY! RETURN FOR ROYAL BLESSING',
+            message: `Return to ${targetCity.name} and speak with ${rulerTitle} to claim your royal reward!`,
+            category: 'loot',
+          });
+          recordChronicleEvent(ctx.state, {
+            floor: beat.floor || 1,
+            beatId: beat.id,
+            beatTitle: beat.title,
+            category: 'story',
+            actor: 'Adventurers',
+            summary: `Defeated "${beat.title}" — royal rewards await at ${targetCity.name} (${rulerTitle}).`,
+          });
+        } else {
+          // Fallback: no royalty exists on target city, grant immediately so rewards are never lost
+          unlockedLabels.push(...grantUnlockRewardList(ctx, royalRewards, beat.title, beat.id, beat.floor || 1));
         }
-        if ((!settlement.founderNames || settlement.founderNames.length === 0) && partyFounderNames.length > 0) {
-          settlement.founderNames = [...partyFounderNames];
-        }
-        settlement.settlementTier = computeSettlementTier(settlement);
-        unlockedLabels.push(reward.label);
+      } else {
+        // Fallback: no city found or creatable, grant immediately so rewards are never lost
+        unlockedLabels.push(...grantUnlockRewardList(ctx, royalRewards, beat.title, beat.id, beat.floor || 1));
       }
     }
   }

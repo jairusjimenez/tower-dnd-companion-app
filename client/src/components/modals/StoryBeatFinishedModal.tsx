@@ -18,6 +18,7 @@ export function StoryBeatFinishedModal() {
     closeAllGameplayModals,
     setRequestedNavTab,
     setRequestedSettlementId,
+    sendAction,
   } = useVtt();
   const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>({});
 
@@ -72,9 +73,6 @@ export function StoryBeatFinishedModal() {
       });
     }
   }
-  if (beat.xpReward > 0) {
-    lootEntries.push({ label: `Beat Completion: +${beat.xpReward} XP`, tone: 'cyan' });
-  }
   for (const pr of prompts) {
     if (pr.triggeredRewardSummary) {
       lootEntries.push({ label: pr.triggeredRewardSummary, tone: 'gold' });
@@ -118,6 +116,18 @@ export function StoryBeatFinishedModal() {
       a.id === session.characterId ? -1 : b.id === session.characterId ? 1 : 0,
     );
   }
+
+  const returnCity =
+    (beat.postVictoryReturnCityId && (state.settlements || []).find((s) => s.id === beat.postVictoryReturnCityId)) ||
+    (state.settlements || []).find((s) =>
+      (s.royalties || []).some((r) => (r.pendingTurnIns || []).some((t) => t.sourceBeatId === beat.id && !t.claimed)),
+    );
+  const returnRoyalty = returnCity?.royalties?.find((r) =>
+    (r.pendingTurnIns || []).some((t) => t.sourceBeatId === beat.id && !t.claimed),
+  );
+  const returnRulerLabel = returnRoyalty
+    ? `${returnRoyalty.title ? `${returnRoyalty.title} ` : ''}${returnRoyalty.name}`.trim()
+    : '';
 
   const dismiss = () => setDismissedIds((prev) => ({ ...prev, [beat.id]: true }));
 
@@ -542,6 +552,39 @@ export function StoryBeatFinishedModal() {
             className="btn btn-gold exp-return-journey-btn"
             onReturned={dismiss}
           />
+          {returnCity && session.role === 'player' && (
+            <button
+              type="button"
+              id="btn-beat-finish-return-city"
+              className="btn btn-gold"
+              onClick={() => {
+                dismiss();
+                setRequestedSettlementId(returnCity.id);
+                setActiveBeatDetailId(null);
+                setRequestedNavTab('settlement');
+              }}
+            >
+              🏰 Return to {returnCity.name}
+              {returnRulerLabel ? ` (Speak with ${returnRulerLabel})` : ''}
+            </button>
+          )}
+          {returnCity && session.role === 'dm' && (
+            <button
+              type="button"
+              id="btn-beat-finish-transport-city"
+              className="btn btn-gold"
+              onClick={async () => {
+                dismiss();
+                await sendAction('settlement_action', {
+                  subAction: 'transport_party',
+                  settlementId: returnCity.id,
+                  bannerText: `Victorious Adventurers return to ${returnCity.name}!${returnRulerLabel ? ` Speak with ${returnRulerLabel}.` : ''}`,
+                });
+              }}
+            >
+              🏰 Transport Party to {returnCity.name}
+            </button>
+          )}
           {spawnedCombatPrompt?.spawnedCombatBeatId && (
             <button
               type="button"

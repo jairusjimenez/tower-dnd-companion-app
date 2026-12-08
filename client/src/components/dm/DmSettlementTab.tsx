@@ -425,6 +425,20 @@ export function DmSettlementTab() {
               </button>
               <button
                 type="button"
+                id="btn-dm-transport-party-here"
+                className="btn btn-sm btn-cyan"
+                onClick={async () => {
+                  await sendAction('settlement_action', {
+                    subAction: 'transport_party',
+                    settlementId: active.id,
+                    bannerText: `Adventurers arrived in ${active.name}!`,
+                  });
+                }}
+              >
+                🏕️ Transport Party Here
+              </button>
+              <button
+                type="button"
                 id="btn-dm-toggle-shrine"
                 className={`btn btn-sm ${active.shrineUnlocked ? 'btn-gold' : 'btn-outline'}`}
                 onClick={() =>

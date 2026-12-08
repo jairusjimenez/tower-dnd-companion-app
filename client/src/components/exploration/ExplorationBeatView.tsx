@@ -1344,7 +1344,7 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
                             disabled={busy}
                             onClick={() => void runExplorationSubAction('complete_journey')}
                           >
-                            🏁 Complete Journey{beat.xpReward > 0 ? ` (+${beat.xpReward} XP)` : ''}
+                            🏁 Complete Journey
                           </button>
                         )}
                       </div>
@@ -2102,11 +2102,6 @@ export function ExplorationBeatView({ beat, isDm, onClose }: ExplorationBeatView
                 >
                   {isResolvedJourney ? 'JOURNEY COMPLETE' : 'EXPLORATION'}
                 </span>
-                {Boolean(beat.xpReward) && (
-                  <span id="beat-detail-xp" className="tag tag-purple">
-                    +{beat.xpReward} XP
-                  </span>
-                )}
                 {designatedParty && (
                   <span className="tag tag-gold exp-party-badge">
                     🛡️ {designatedParty.name} ({partyAdventurers.length})

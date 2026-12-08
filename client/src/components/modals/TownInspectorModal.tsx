@@ -49,6 +49,8 @@ export function TownInspectorModal({
   onPrayAtShrine,
   onAcceptQuest,
   onPetitionRoyalty,
+  onClaimRoyaltyTurnIn,
+  onReturnToHomeSettlement,
 }: {
   settlement: Settlement;
   allSettlements?: Settlement[];
@@ -70,6 +72,8 @@ export function TownInspectorModal({
   onPrayAtShrine: (mode?: 'free' | 'offering') => void;
   onAcceptQuest?: (questId: string, questTitle: string) => void;
   onPetitionRoyalty?: (petitionType: 'donate_treasury' | 'tax_relief', royaltyId: string, amount?: number) => void;
+  onClaimRoyaltyTurnIn?: (royaltyId: string, turnInId: string) => void;
+  onReturnToHomeSettlement?: () => void;
 }) {
   const isOpen = Boolean(activeWorkshop || activeResident || activeRoyalty);
 
@@ -93,6 +97,10 @@ export function TownInspectorModal({
     };
     const rPal = dispColors[activeRoyalty.disposition] || dispColors.neutral;
     const distName = (settlement.districts || []).find((d) => d.id === activeRoyalty.districtId)?.name || 'Royal Court';
+    const pendingTurnIns = activeRoyalty.pendingTurnIns || [];
+    const unclaimedTurnIns = pendingTurnIns.filter((t) => !t.claimed);
+    const hasClaimedTurnIn = pendingTurnIns.some((t) => t.claimed);
+    const homeCamp = allSettlements.find((s) => s.kind !== 'city');
 
     return createPortal(
       <div className="modal-backdrop rpg-sheet-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
@@ -176,6 +184,65 @@ export function TownInspectorModal({
                   </div>
                 )}
               </div>
+
+              {(unclaimedTurnIns.length > 0 || hasClaimedTurnIn) && (
+                <div
+                  style={{
+                    width: '100%',
+                    padding: '12px',
+                    borderRadius: '10px',
+                    background: 'rgba(30, 27, 75, 0.72)',
+                    border: '1px solid rgba(251, 191, 36, 0.55)',
+                    textAlign: 'left',
+                  }}
+                >
+                  {unclaimedTurnIns.map((ti) => (
+                    <div key={ti.id} style={{ marginBottom: unclaimedTurnIns.length > 1 ? '10px' : '0' }}>
+                      <div className="small" style={{ color: '#fde047', fontWeight: 700, marginBottom: '4px' }}>
+                        ✨ ROYAL VICTORY BLESSING READY
+                      </div>
+                      <div className="small" style={{ color: '#e2e8f0', marginBottom: '6px' }}>
+                        “{ti.turnInDialogue}”
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginBottom: '8px' }}>
+                        {ti.rewards.map((rew) => (
+                          <span key={rew.id} className="tag tag-gold">
+                            {rew.label}
+                          </span>
+                        ))}
+                      </div>
+                      {onClaimRoyaltyTurnIn && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-gold readonly-allow"
+                          onClick={() => onClaimRoyaltyTurnIn(activeRoyalty.id, ti.id)}
+                        >
+                          ✨ Receive Royal Blessing
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  {unclaimedTurnIns.length === 0 && hasClaimedTurnIn && (
+                    <div className="small" style={{ color: '#6ee7b7', fontWeight: 700 }}>
+                      ✓ Royal Blessing Bestowed!
+                    </div>
+                  )}
+                  {homeCamp && onReturnToHomeSettlement && (
+                    <div style={{ marginTop: '8px' }}>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-cyan readonly-allow"
+                        onClick={() => {
+                          onClose();
+                          onReturnToHomeSettlement();
+                        }}
+                      >
+                        🏕️ Return to {homeCamp.name}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {onPetitionRoyalty && settlement.economy && (
                 <div

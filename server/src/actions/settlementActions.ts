@@ -45,6 +45,7 @@ import {
   advanceSettlementConstructionOnBeatResolved,
   commitState,
   createInventoryItem,
+  getActivePartyAdventurers,
   grantXpToCharacter,
   logPlayerHistory,
   pushSystemToast,
@@ -53,6 +54,7 @@ import {
   resolveAuthorizedCharacter,
   syncCharacterDerived,
 } from '../services/gameHelpers';
+import { grantUnlockRewardList } from '../services/beatUnlocks';
 import { createDefaultBeatArena } from '../store/initialState';
 import type { ActionRequestContext, ActionResult } from './types';
 
@@ -136,7 +138,10 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
         role: VALID_ROYALTY_ROLES.includes(r.role as CityRoyaltyRole) ? (r.role as CityRoyaltyRole) : 'noble',
         disposition: VALID_DISPOSITIONS.includes(r.disposition as CityDisposition) ? (r.disposition as CityDisposition) : 'neutral',
         dialogue: String(r.dialogue || '').trim().slice(0, 240),
-        districtId: String(r.districtId || districts[0].id),
+        districtId:
+          r.districtId && districts.some((d) => d.id === String(r.districtId))
+            ? String(r.districtId)
+            : districts[0].id,
         ...(r.iconId ? { iconId: r.iconId } : {}),
       }));
 
@@ -1167,6 +1172,112 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
     }
 
     return { status: 400, error: `Unknown petitionType: ${petitionType}` };
+  }
+
+  if (sub === 'claim_royalty_turn_in') {
+    const royaltyId = String(payload.royaltyId || '').trim();
+    const royalty = (settlement.royalties || []).find((r) => r.id === royaltyId);
+    if (!royalty) return { status: 404, error: 'City ruler not found.' };
+    royalty.pendingTurnIns = royalty.pendingTurnIns || [];
+    const turnInId = payload.turnInId ? String(payload.turnInId).trim() : '';
+    const turnIn = turnInId
+      ? royalty.pendingTurnIns.find((t) => t.id === turnInId)
+      : royalty.pendingTurnIns.find((t) => !t.claimed) || royalty.pendingTurnIns[0];
+    if (!turnIn) return { status: 404, error: 'Royal turn-in not found.' };
+
+    if (turnIn.claimed) {
+      return { ok: true, alreadyClaimed: true, settlement, royalty, turnIn };
+    }
+
+    turnIn.claimed = true;
+    turnIn.claimedAt = new Date().toISOString();
+    const unlockedLabels = grantUnlockRewardList(
+      ctx,
+      turnIn.rewards || [],
+      turnIn.sourceBeatTitle || settlement.name,
+      turnIn.sourceBeatId || turnIn.id,
+      settlement.floor || 1,
+    );
+    royalty.disposition = 'allied';
+    const rulerLabel = `${royalty.title ? `${royalty.title} ` : ''}${royalty.name}`.trim();
+
+    pushSystemToast(ctx, {
+      title: 'ROYAL BLESSING RECEIVED!',
+      message: `${rulerLabel}: ${unlockedLabels.join(' • ') || 'Royal favor bestowed!'}`,
+      category: 'loot',
+    });
+    recordChronicleEvent(ctx.state, {
+      floor: settlement.floor || 1,
+      beatId: turnIn.sourceBeatId,
+      beatTitle: turnIn.sourceBeatTitle,
+      category: 'story',
+      actor: rulerLabel,
+      summary: `Spoke with ${rulerLabel} in ${settlement.name} and claimed: ${unlockedLabels.join(', ') || 'Royal Blessing'}.`,
+    });
+    commitState(ctx);
+    return { ok: true, alreadyClaimed: false, unlockedLabels, settlement, royalty, turnIn };
+  }
+
+  if (sub === 'transport_party') {
+    if (!isDm) return { status: 403, error: 'Only the Dungeon Master can transport the party.' };
+    if (payload.settlementId && settlement.id !== String(payload.settlementId)) {
+      return { status: 404, error: 'Target settlement not found.' };
+    }
+    const now = new Date().toISOString();
+    const requestedDist =
+      typeof payload.districtId === 'string' && payload.districtId.trim() ? payload.districtId.trim() : undefined;
+    const targetDist =
+      settlement.kind === 'city'
+        ? requestedDist ||
+          settlement.districts?.find((d) => d.unlocked)?.id ||
+          settlement.districts?.[0]?.id
+        : undefined;
+
+    const isVisitor = ctx.state.settlements?.[0]?.id !== settlement.id;
+    settlement.playerPositions = settlement.playerPositions || {};
+    const partyChars = getActivePartyAdventurers(ctx.state);
+    const chars = partyChars.length > 0 ? partyChars : Object.values(ctx.state.characters || {});
+    chars.forEach((member, idx) => {
+      if (!member) return;
+      for (const other of ctx.state.settlements || []) {
+        if (other.id !== settlement.id && other.playerPositions?.[member.id]) {
+          delete other.playerPositions[member.id];
+        }
+      }
+      const x = Math.max(1, Math.min(SETTLEMENT_MAP_COLS - 2, SETTLEMENT_VISITOR_GATE.x - 1 + (idx % 3)));
+      const y = Math.max(2, Math.min(SETTLEMENT_MAP_ROWS - 2, SETTLEMENT_VISITOR_GATE.y - 1 - Math.floor(idx / 3)));
+      settlement.playerPositions![member.id] = {
+        characterId: member.id,
+        name: member.name,
+        ...(targetDist ? { districtId: targetDist } : {}),
+        x,
+        y,
+        path: [{ x, y }],
+        movedAt: now,
+        isVisitor,
+        insideBuilding: null,
+      };
+    });
+
+    const bannerText = String(payload.bannerText || `Adventurers arrived in ${settlement.name}!`)
+      .trim()
+      .slice(0, 160);
+    ctx.state.session.partyNavigation = {
+      id: `nav-${Date.now().toString(36)}-${crypto.randomInt(100, 999)}`,
+      targetTab: 'settlement',
+      settlementId: settlement.id,
+      ...(targetDist ? { districtId: targetDist } : {}),
+      bannerText,
+      triggeredAt: now,
+    };
+
+    pushSystemToast(ctx, {
+      title: 'PARTY TRANSPORTED!',
+      message: bannerText,
+      category: 'info',
+    });
+    commitState(ctx);
+    return { ok: true, settlement, partyNavigation: ctx.state.session.partyNavigation };
   }
   if (sub === 'invite_npc') {
     const beatId = String(payload.beatId || '');

@@ -1237,6 +1237,9 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
         ? { hubZoneId: payload.hubZoneId.trim() }
         : {}),
       ...(explicitLinkedSettlementId ? { linkedSettlementId: explicitLinkedSettlementId } : {}),
+      ...(typeof payload.postVictoryReturnCityId === 'string' && payload.postVictoryReturnCityId.trim()
+        ? { postVictoryReturnCityId: payload.postVictoryReturnCityId.trim() }
+        : {}),
       ...(autoParsedUnlocks.length > 0 ? { completionUnlocks: autoParsedUnlocks } : {}),
       ...(exploration ? { exploration } : {}),
       ...(settlementBuild ? { settlementBuild } : {}),
@@ -1265,6 +1268,17 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
         .filter(Boolean)
         .join('\n');
       autoLinkRegionCityForBeat(ctx, beat, regionLinkSource);
+    }
+    if (!beat.postVictoryReturnCityId && (beat.completionUnlocks || []).some((u) => u.grantVia === 'city_royalty')) {
+      const targetCityName = beat.completionUnlocks?.find((u) => u.targetCityName)?.targetCityName;
+      if (targetCityName) {
+        const matchedCity = (ctx.state.settlements || []).find(
+          (s) => s.kind === 'city' && s.name.trim().toLowerCase() === targetCityName.trim().toLowerCase(),
+        );
+        if (matchedCity) {
+          beat.postVictoryReturnCityId = matchedCity.id;
+        }
+      }
     }
     ctx.state.storyBeats.push(beat);
     if (rawSessionId && rawOutlineItemId && Array.isArray(ctx.state.plannedSessions)) {
@@ -2629,6 +2643,12 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       beat.linkedSettlementId =
         typeof payload.linkedSettlementId === 'string' && payload.linkedSettlementId.trim()
           ? payload.linkedSettlementId.trim()
+          : null;
+    }
+    if (payload.postVictoryReturnCityId !== undefined) {
+      beat.postVictoryReturnCityId =
+        typeof payload.postVictoryReturnCityId === 'string' && payload.postVictoryReturnCityId.trim()
+          ? payload.postVictoryReturnCityId.trim()
           : null;
     }
     if (payload.completionUnlocks !== undefined) {

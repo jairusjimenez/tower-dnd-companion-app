@@ -1,19 +1,21 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import type {
-  AttackArea,
-  Character,
-  ChestLootSummary,
-  EquipmentItem,
-  FilteredGameState,
-  InventoryItem,
-  MapToken,
-  Monster,
-  MonsterDefeatSummary,
-  RollLogEntry,
-  SessionIdentity,
-  ToastMessage,
-  TokenIconId,
+import {
+  isFreshPartyNavigation,
+  type AttackArea,
+  type Character,
+  type ChestLootSummary,
+  type EquipmentItem,
+  type FilteredGameState,
+  type InventoryItem,
+  type MapToken,
+  type Monster,
+  type MonsterDefeatSummary,
+  type RollLogEntry,
+  type SessionIdentity,
+  type ToastMessage,
+  type TokenIconId,
 } from '@shared/index';
+export { isFreshPartyNavigation } from '@shared/index';
 import { apiFetch, sendGameAction } from '../services/api';
 
 export interface NpcDialogueState {
@@ -245,6 +247,8 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
   const seenDefeatIdsRef = useRef<Set<string>>(new Set());
   const seededDefeatsRef = useRef<boolean>(false);
   const unsavedDraftsRef = useRef<Set<string>>(new Set());
+  const lastHandledNavIdRef = useRef<string | null>(null);
+  const hydratedNavRef = useRef<boolean>(false);
 
   const setUnsavedDraft = useCallback((key: string, dirty: boolean) => {
     if (dirty) {
@@ -640,6 +644,41 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
     const timer = window.setTimeout(() => setArenaFxBusy(false), 2200);
     return () => window.clearTimeout(timer);
   }, [arenaFxBusy, attackRollRequest, combatClashOpen, diceRollModal]);
+
+  // Consume party-wide navigation signals (Cutscenes & DM Party Transport) with 2-minute staleness guard
+  useEffect(() => {
+    if (!state) return;
+    const nav = state.session?.partyNavigation;
+    if (!hydratedNavRef.current) {
+      hydratedNavRef.current = true;
+      if (nav && !isFreshPartyNavigation(nav, Date.now())) {
+        lastHandledNavIdRef.current = nav.id;
+        return;
+      }
+    }
+    if (!nav?.id || nav.id === lastHandledNavIdRef.current) return;
+    lastHandledNavIdRef.current = nav.id;
+    closeAllGameplayModals();
+    setActiveBeatDetailId(null);
+    if (nav.settlementId) {
+      setRequestedSettlementId(nav.settlementId);
+    }
+    setRequestedNavTab(nav.targetTab || 'settlement');
+    if (nav.bannerText) {
+      pushLocalToast({
+        title: 'TRAVEL',
+        message: nav.bannerText,
+        category: 'info',
+      });
+    }
+  }, [
+    state,
+    closeAllGameplayModals,
+    setActiveBeatDetailId,
+    setRequestedSettlementId,
+    setRequestedNavTab,
+    pushLocalToast,
+  ]);
 
   return (
     <VttContext.Provider

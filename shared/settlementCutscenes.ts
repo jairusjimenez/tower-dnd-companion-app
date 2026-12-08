@@ -1,4 +1,18 @@
-import type { SettlementTrailFxKind, SettlementVisitorQuestOffer } from './types';
+import type { PartyNavigationSignal, SettlementTrailFxKind, SettlementVisitorQuestOffer } from './types';
+
+/**
+ * Returns true when a party-wide navigation signal is within its 2-minute freshness window,
+ * preventing page reloads long after the event from hijacking user navigation.
+ */
+export function isFreshPartyNavigation(
+  nav: PartyNavigationSignal | null | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!nav || !nav.id || !nav.triggeredAt) return false;
+  const ts = Date.parse(nav.triggeredAt);
+  if (!Number.isFinite(ts)) return false;
+  return nowMs - ts <= 120_000;
+}
 
 export interface SettlementCutscenePreset {
   id: string;
