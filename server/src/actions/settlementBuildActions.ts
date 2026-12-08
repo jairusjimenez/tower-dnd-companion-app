@@ -23,6 +23,7 @@ import {
   clearPartyCombatEffects,
   commitState,
   findOrCreatePartyFloorSettlement,
+  getActivePartyAdventurers,
   grantXpToCharacter,
   logPlayerHistory,
   pushSystemToast,
@@ -33,6 +34,11 @@ import {
 import { createDefaultBeatArena } from '../store/initialState';
 import { spawnMonsterAction } from './combatActions';
 import { grantBeatCompletionUnlocks } from '../services/beatUnlocks';
+import {
+  completeLinkedSettlementMainQuest,
+  ensureSettlementMainQuest,
+  syncSettlementObjectiveComplete,
+} from './questActions';
 import type { ActionRequestContext, ActionResult } from './types';
 
 function rollDie(sides: number, forced?: number): number {
@@ -225,9 +231,109 @@ function syncCompletedProjectsToSettlement(ctx: ActionRequestContext, beat: Stor
     }
   }
 
+  if (sb.settlementName && (sb.namingPoll?.stage === 'resolved' || !settlement.name)) {
+    settlement.name = sb.namingPoll?.winningName || sb.settlementName;
+  }
   sb.targetSettlementId = settlement.id;
   sb.syncedSettlementId = settlement.id;
   return settlement;
+}
+
+interface NamingCandidateTally {
+  key: string;
+  displayName: string;
+  nominators: string[];
+  voteCount: number;
+  earliestSubmittedAt: string;
+}
+
+function collectNamingCandidates(sb: SettlementBuildState): NamingCandidateTally[] {
+  const subs = Object.values(sb.namingPoll?.submissions || {}).sort((a, b) =>
+    String(a.submittedAt || '').localeCompare(String(b.submittedAt || '')),
+  );
+  const byKey = new Map<string, NamingCandidateTally>();
+  for (const sub of subs) {
+    const clean = String(sub.proposedName || '').trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    const existing = byKey.get(key);
+    if (existing) {
+      if (!existing.nominators.includes(sub.playerName)) {
+        existing.nominators.push(sub.playerName);
+      }
+    } else {
+      byKey.set(key, {
+        key,
+        displayName: clean,
+        nominators: [sub.playerName],
+        voteCount: 0,
+        earliestSubmittedAt: sub.submittedAt || '',
+      });
+    }
+  }
+  for (const voteKey of Object.values(sb.namingPoll?.votes || {})) {
+    const normalized = String(voteKey || '').trim().toLowerCase();
+    const cand = byKey.get(normalized);
+    if (cand) cand.voteCount += 1;
+  }
+  return Array.from(byKey.values());
+}
+
+function syncProjectsAndAutoStartNamingPoll(ctx: ActionRequestContext, beat: StoryBeat, sb: SettlementBuildState): void {
+  ensureSettlementMainQuest(ctx, beat, sb);
+  for (const proj of sb.projects || []) {
+    if (proj.status === 'completed') {
+      syncSettlementObjectiveComplete(ctx, beat.id, proj.id);
+    }
+  }
+  const allComplete = (sb.projects || []).length > 0 && sb.projects.every((p) => p.status === 'completed');
+  if (allComplete && (!sb.namingPoll || sb.namingPoll.stage === 'idle')) {
+    sb.namingPoll = {
+      stage: 'nominate',
+      submissions: {},
+      votes: {},
+      startedAt: new Date().toISOString(),
+    };
+    pushSystemToast(ctx, {
+      title: 'ALL STRUCTURES BUILT!',
+      message: `All structures at ${sb.settlementName} are complete! Adventurers: submit your name suggestion for the settlement.`,
+      category: 'loot',
+    });
+  }
+}
+
+function applyNamingWinner(ctx: ActionRequestContext, beat: StoryBeat, sb: SettlementBuildState, winningName: string): void {
+  const cleanName = winningName.trim().slice(0, 36);
+  sb.namingPoll = sb.namingPoll || { stage: 'resolved', submissions: {}, votes: {} };
+  sb.namingPoll.stage = 'resolved';
+  sb.namingPoll.winningName = cleanName;
+  sb.namingPoll.resolvedAt = new Date().toISOString();
+  sb.settlementName = cleanName;
+
+  const floor = Math.max(1, Number(beat.floor) || 1);
+  const existingSettlement =
+    (sb.syncedSettlementId && (ctx.state.settlements || []).find((s) => s.id === sb.syncedSettlementId)) ||
+    (sb.targetSettlementId && (ctx.state.settlements || []).find((s) => s.id === sb.targetSettlementId)) ||
+    (floor === 1 ? (ctx.state.settlements || []).find((s) => s.id === 'settlement-primary' && s.kind !== 'city') : undefined);
+  if (existingSettlement) {
+    existingSettlement.name = cleanName;
+  }
+
+  ensureSettlementMainQuest(ctx, beat, sb);
+  syncSettlementObjectiveComplete(ctx, beat.id, 'obj-name-settlement');
+
+  pushSystemToast(ctx, {
+    title: 'SETTLEMENT NAMED!',
+    message: `By party consensus, your settlement is named "${cleanName}"!`,
+    category: 'loot',
+  });
+  recordChronicleEvent(ctx.state, {
+    floor,
+    beatId: beat.id,
+    beatTitle: beat.title,
+    category: 'town',
+    summary: `Adventurers named their Floor ${floor} settlement "${cleanName}".`,
+  });
 }
 
 export function syncLinkedSettlementBuildOnCombatEnd(
@@ -451,6 +557,7 @@ export function settlementBuildAction(ctx: ActionRequestContext, payload: Record
         recomputePriorityProject(sb);
       }
     }
+    syncProjectsAndAutoStartNamingPoll(ctx, beat, sb);
     commitState(ctx);
     return { ok: true, beat, settlementBuild: sb };
   }
@@ -684,8 +791,147 @@ export function settlementBuildAction(ctx: ActionRequestContext, payload: Record
     sb.pendingActions = {};
     sb.round += 1;
 
+    syncProjectsAndAutoStartNamingPoll(ctx, beat, sb);
     commitState(ctx);
     return { ok: true, beat, settlementBuild: sb, roundResult };
+  }
+
+  if (sub === 'start_naming_poll') {
+    if (!isDm) return { status: 403, error: 'DM only.' };
+    ensureSettlementMainQuest(ctx, beat, sb);
+    const keepSubs = sb.namingPoll?.stage && sb.namingPoll.stage !== 'idle' && sb.namingPoll.stage !== 'resolved'
+      ? sb.namingPoll.submissions || {}
+      : {};
+    sb.namingPoll = {
+      stage: 'nominate',
+      submissions: keepSubs,
+      votes: {},
+      startedAt: new Date().toISOString(),
+    };
+    pushSystemToast(ctx, {
+      title: 'CITY NAMING POLL OPEN!',
+      message: 'Stage 1: Every Adventurer can now submit their own name suggestion for the settlement.',
+      category: 'info',
+    });
+    commitState(ctx);
+    return { ok: true, beat, settlementBuild: sb };
+  }
+
+  if (sub === 'submit_city_name') {
+    if (!sb.namingPoll || sb.namingPoll.stage !== 'nominate') {
+      return { status: 400, error: 'City naming submissions are not currently open.' };
+    }
+    const auth = resolveAuthorizedCharacter(
+      ctx,
+      typeof payload.characterId === 'string' ? payload.characterId : undefined,
+      'submit a settlement name',
+    );
+    if (auth.error) return auth.error;
+    const ch = auth.ch!;
+    const proposedName = String(payload.proposedName || '').trim().replace(/\s+/g, ' ');
+    if (proposedName.length < 2 || proposedName.length > 36) {
+      return { status: 400, error: 'Proposed settlement name must be between 2 and 36 characters.' };
+    }
+
+    sb.namingPoll.submissions = sb.namingPoll.submissions || {};
+    sb.namingPoll.submissions[ch.id] = {
+      characterId: ch.id,
+      playerName: ch.name,
+      proposedName,
+      submittedAt: new Date().toISOString(),
+    };
+
+    const party = getActivePartyAdventurers(ctx.state);
+    const candidates = collectNamingCandidates(sb);
+    const allSubmitted = party.length > 0 && party.every((member) => Boolean(sb.namingPoll?.submissions?.[member.id]));
+    if (allSubmitted && candidates.length >= 1) {
+      sb.namingPoll.stage = 'vote';
+      pushSystemToast(ctx, {
+        title: 'ALL SUGGESTIONS IN — VOTE NOW!',
+        message: `${candidates.length} unique settlement name${candidates.length === 1 ? '' : 's'} submitted. Cast your vote for the best name!`,
+        category: 'info',
+      });
+    }
+    commitState(ctx);
+    return { ok: true, beat, settlementBuild: sb };
+  }
+
+  if (sub === 'advance_naming_vote') {
+    if (!isDm) return { status: 403, error: 'DM only.' };
+    if (!sb.namingPoll || collectNamingCandidates(sb).length === 0) {
+      return { status: 400, error: 'At least one Adventurer name suggestion is required before opening voting.' };
+    }
+    sb.namingPoll.stage = 'vote';
+    sb.namingPoll.votes = sb.namingPoll.votes || {};
+    pushSystemToast(ctx, {
+      title: 'CITY NAMING VOTE OPEN!',
+      message: 'Stage 2: Vote for the settlement name you think is best.',
+      category: 'info',
+    });
+    commitState(ctx);
+    return { ok: true, beat, settlementBuild: sb };
+  }
+
+  if (sub === 'vote_city_name') {
+    if (!sb.namingPoll || sb.namingPoll.stage !== 'vote') {
+      return { status: 400, error: 'City naming voting is not currently open.' };
+    }
+    const auth = resolveAuthorizedCharacter(
+      ctx,
+      typeof payload.characterId === 'string' ? payload.characterId : undefined,
+      'vote on a settlement name',
+    );
+    if (auth.error) return auth.error;
+    const ch = auth.ch!;
+    const candidateKey = String(payload.candidateKey || '').trim().toLowerCase();
+    const candidates = collectNamingCandidates(sb);
+    if (!candidateKey || !candidates.some((c) => c.key === candidateKey)) {
+      return { status: 400, error: 'Select a valid submitted city name candidate.' };
+    }
+
+    sb.namingPoll.votes = sb.namingPoll.votes || {};
+    sb.namingPoll.votes[ch.id] = candidateKey;
+
+    const updatedCandidates = collectNamingCandidates(sb);
+    const party = getActivePartyAdventurers(ctx.state);
+    const allVoted = party.length > 0 && party.every((member) => Boolean(sb.namingPoll?.votes?.[member.id]));
+    if (allVoted && updatedCandidates.length > 0) {
+      const topVotes = Math.max(...updatedCandidates.map((c) => c.voteCount));
+      const winners = updatedCandidates.filter((c) => c.voteCount === topVotes);
+      if (winners.length === 1) {
+        applyNamingWinner(ctx, beat, sb, winners[0].displayName);
+      }
+    }
+    commitState(ctx);
+    return { ok: true, beat, settlementBuild: sb };
+  }
+
+  if (sub === 'finalize_naming_poll') {
+    if (!isDm) return { status: 403, error: 'DM only.' };
+    const candidates = collectNamingCandidates(sb);
+    const chosenRaw = typeof payload.chosenName === 'string' ? payload.chosenName.trim().replace(/\s+/g, ' ') : '';
+    let winningName = '';
+
+    if (chosenRaw) {
+      if (chosenRaw.length < 2 || chosenRaw.length > 36) {
+        return { status: 400, error: 'Chosen settlement name must be between 2 and 36 characters.' };
+      }
+      const matched = candidates.find((c) => c.key === chosenRaw.toLowerCase());
+      winningName = matched ? chosenRaw : chosenRaw;
+    } else {
+      if (candidates.length === 0) {
+        return { status: 400, error: 'No submitted names or custom chosenName provided.' };
+      }
+      const sorted = [...candidates].sort((a, b) => {
+        if (b.voteCount !== a.voteCount) return b.voteCount - a.voteCount;
+        return String(a.earliestSubmittedAt).localeCompare(String(b.earliestSubmittedAt));
+      });
+      winningName = sorted[0].displayName;
+    }
+
+    applyNamingWinner(ctx, beat, sb, winningName);
+    commitState(ctx);
+    return { ok: true, beat, settlementBuild: sb };
   }
 
   if (sub === 'launch_skirmish') {
@@ -824,6 +1070,7 @@ export function settlementBuildAction(ctx: ActionRequestContext, payload: Record
     beat.status = 'resolved';
     grantBeatCompletionUnlocks(ctx, beat);
     awardBeatCompletionXpOnce(ctx, beat);
+    completeLinkedSettlementMainQuest(ctx, beat.id);
 
     const builtNames = (sb.projects || [])
       .filter((p) => p.status === 'completed')

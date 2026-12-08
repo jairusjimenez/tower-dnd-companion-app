@@ -42,6 +42,7 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
   const { state, session, sendAction, pushLocalToast, setActiveBeatDetailId } = useVtt();
   const [busy, setBusy] = useState(false);
   const [dmCharId, setDmCharId] = useState<string>('');
+  const [nameInput, setNameInput] = useState<string>('');
   const [showLog, setShowLog] = useState(true);
   const [showAdjust, setShowAdjust] = useState(false);
 
@@ -108,6 +109,44 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
 
   const isResolved = beat.status === 'resolved';
   const threatPct = Math.max(0, Math.min(100, Number(sb.threatLevel || 0)));
+
+  const namingPoll = sb.namingPoll;
+  const namingCandidates = useMemo(() => {
+    const subs = Object.values(namingPoll?.submissions || {}).sort((a, b) =>
+      String(a.submittedAt || '').localeCompare(String(b.submittedAt || '')),
+    );
+    const map = new Map<
+      string,
+      { key: string; displayName: string; nominators: string[]; voterNames: string[]; voteCount: number }
+    >();
+    for (const s of subs) {
+      const clean = String(s.proposedName || '').trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      const cur = map.get(key);
+      if (cur) {
+        if (!cur.nominators.includes(s.playerName)) cur.nominators.push(s.playerName);
+      } else {
+        map.set(key, { key, displayName: clean, nominators: [s.playerName], voterNames: [], voteCount: 0 });
+      }
+    }
+    for (const [cid, vKey] of Object.entries(namingPoll?.votes || {})) {
+      const cand = map.get(String(vKey || '').trim().toLowerCase());
+      if (cand) {
+        cand.voteCount += 1;
+        const voterName = state?.characters?.[cid]?.name;
+        if (voterName) cand.voterNames.push(voterName);
+      }
+    }
+    return Array.from(map.values());
+  }, [namingPoll?.submissions, namingPoll?.votes, state?.characters]);
+
+  const maxNamingVotes = namingCandidates.reduce((m, c) => Math.max(m, c.voteCount), 0);
+  const topTiedCount = maxNamingVotes > 0 ? namingCandidates.filter((c) => c.voteCount === maxNamingVotes).length : 0;
+  const mySubmittedName = actingCharId ? namingPoll?.submissions?.[actingCharId]?.proposedName : undefined;
+  const myNameVote = actingCharId ? namingPoll?.votes?.[actingCharId] : undefined;
+  const submittedCount = Object.keys(namingPoll?.submissions || {}).length;
+  const expectedVoterCount = Math.max(1, partyChars.length || allChars.length);
 
   return (
     <div className="sb-shell" data-testid="settlement-build-view">
@@ -195,6 +234,179 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
             </button>
           )}
         </div>
+      )}
+
+      {namingPoll && namingPoll.stage !== 'idle' && (
+        <section className="sb-section card-glow-gold" data-testid="naming-poll-card">
+          <div className="sb-section-head">
+            <h4>🏛️ City Naming Poll</h4>
+            <span className="tag tag-gold">
+              {namingPoll.stage === 'nominate'
+                ? 'Stage 1: Suggest Names'
+                : namingPoll.stage === 'vote'
+                  ? 'Stage 2: Vote Best Name'
+                  : 'Named'}
+            </span>
+          </div>
+
+          {namingPoll.stage === 'nominate' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
+                <span className="muted" style={{ fontSize: '0.84rem' }}>
+                  Every Adventurer can suggest a settlement name ({submittedCount}/{expectedVoterCount} submitted).
+                </span>
+                {mySubmittedName && (
+                  <span className="tag tag-cyan">Your suggestion: {mySubmittedName}</span>
+                )}
+              </div>
+
+              {!isResolved && (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <input
+                    type="text"
+                    className="form-control"
+                    maxLength={36}
+                    style={{ flex: '1 1 200px' }}
+                    placeholder={mySubmittedName || 'Enter settlement name (2-36 chars)...'}
+                    value={nameInput}
+                    onChange={(e) => setNameInput(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-gold"
+                    disabled={busy || !actingCharId || nameInput.trim().length < 2}
+                    onClick={async () => {
+                      const res = await runSbAction('submit_city_name', {
+                        characterId: actingCharId,
+                        proposedName: nameInput.trim(),
+                      });
+                      if (res?.ok) setNameInput('');
+                    }}
+                  >
+                    {mySubmittedName ? 'Update Suggestion' : 'Submit Name'}
+                  </button>
+                </div>
+              )}
+
+              {Object.values(namingPoll.submissions || {}).length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {Object.values(namingPoll.submissions || {}).map((sub) => (
+                    <span key={sub.characterId} className="tag tag-outline">
+                      {sub.playerName}: “{sub.proposedName}”
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {isDm && !isResolved && (
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-cyan"
+                    disabled={busy || namingCandidates.length === 0}
+                    onClick={() => runSbAction('advance_naming_vote')}
+                  >
+                    Advance to Voting →
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {namingPoll.stage === 'vote' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <span className="muted" style={{ fontSize: '0.84rem' }}>
+                Tap your favorite settlement name to cast or switch your vote.
+              </span>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 8 }}>
+                {namingCandidates.map((cand) => {
+                  const isMyVote = myNameVote === cand.key;
+                  const isTiedLeader = topTiedCount > 1 && cand.voteCount === maxNamingVotes && cand.voteCount > 0;
+                  return (
+                    <div
+                      key={cand.key}
+                      className={`sb-project-card ${isMyVote ? 'is-priority' : ''}`}
+                      style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                        <strong>{cand.displayName}</strong>
+                        <span className="tag tag-gold">{cand.voteCount} vote{cand.voteCount === 1 ? '' : 's'}</span>
+                      </div>
+                      <div className="muted" style={{ fontSize: '0.76rem' }}>
+                        Suggested by {cand.nominators.join(', ')}
+                      </div>
+                      {isTiedLeader && <span className="tag tag-warning">⚖️ Tied</span>}
+                      {cand.voterNames.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                          {cand.voterNames.map((vName) => (
+                            <span key={vName} className="tag tag-cyan" style={{ fontSize: '0.72rem' }}>
+                              ✓ {vName}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+                        {!isResolved && (
+                          <button
+                            type="button"
+                            className={`btn btn-xs ${isMyVote ? 'btn-gold' : 'btn-outline'}`}
+                            disabled={busy || !actingCharId}
+                            onClick={() =>
+                              runSbAction('vote_city_name', {
+                                characterId: actingCharId,
+                                candidateKey: cand.key,
+                              })
+                            }
+                          >
+                            {isMyVote ? '★ Your Vote' : 'Vote'}
+                          </button>
+                        )}
+                        {isDm && !isResolved && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-outline"
+                            disabled={busy}
+                            onClick={() =>
+                              runSbAction('finalize_naming_poll', {
+                                chosenName: cand.displayName,
+                              })
+                            }
+                          >
+                            Pick Winner
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {isDm && !isResolved && (
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-gold"
+                    disabled={busy || namingCandidates.length === 0}
+                    onClick={() => runSbAction('finalize_naming_poll')}
+                  >
+                    ✓ Finalize Winner
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {namingPoll.stage === 'resolved' && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <strong>🏛️ Welcome to {namingPoll.winningName || sb.settlementName}!</strong>
+                <div className="muted" style={{ fontSize: '0.82rem' }}>
+                  Named by party consensus — synced to your Floor {beat.floor} Settlement.
+                </div>
+              </div>
+              <span className="tag tag-emerald">✓ Name Locked</span>
+            </div>
+          )}
+        </section>
       )}
 
       <section className="sb-section">
@@ -402,6 +614,16 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
               >
                 Adjust
               </button>
+              {(!namingPoll || namingPoll.stage === 'idle') && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline"
+                  disabled={busy}
+                  onClick={() => runSbAction('start_naming_poll')}
+                >
+                  🏛️ Open City Naming Poll
+                </button>
+              )}
               <button
                 type="button"
                 className={`btn btn-sm ${allProjectsComplete ? 'btn-gold' : 'btn-outline'}`}
@@ -410,6 +632,11 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
               >
                 ✅ Establish Settlement
               </button>
+              {namingPoll?.stage !== 'resolved' && (
+                <span className="muted" style={{ fontSize: '0.78rem' }}>
+                  Tip: Complete naming poll before finalizing, or Establish directly anytime.
+                </span>
+              )}
             </>
           )}
         </section>

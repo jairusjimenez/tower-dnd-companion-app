@@ -7865,6 +7865,178 @@ MAGE UNLOCKED - WITH THE SPIRITS OF NATURE HELPING YOU`;
       assert.strictEqual(afterCqReResolve.characters[lyraId].xp, lyraBeforeCqXp + 60, 'Re-resolving CityQuest beat must not double-pay XP');
       assert.strictEqual(afterCqReResolve.characters[lyraId].currency.gold, lyraBeforeCqGold + 45, 'Re-resolving CityQuest beat must not double-pay Gold');
 
+      // --- Part B: Main Quest #1 Auto-Sync & 2-Stage City Naming Poll ---
+      const pKael = new CookieClient(mqUrl);
+      const pBram = new CookieClient(mqUrl);
+      await dm.action('dm_manage_invites', {
+        subAction: 'add',
+        email: 'kael.s50@tower.gg',
+        characterId: '__new__',
+        characterName: 'Kael',
+        race: 'Human',
+        className: 'Adventurer',
+      });
+      await dm.action('dm_manage_invites', {
+        subAction: 'add',
+        email: 'bram.s50@tower.gg',
+        characterId: '__new__',
+        characterName: 'Bram',
+        race: 'Human',
+        className: 'Adventurer',
+      });
+      assert.strictEqual((await pKael.post('/api/auth/login', { identifier: 'kael.s50@tower.gg', password: 'play1234' })).status, 200);
+      assert.strictEqual((await pBram.post('/api/auth/login', { identifier: 'bram.s50@tower.gg', password: 'play1234' })).status, 200);
+
+      const sB0 = (await dm.get('/api/state')).data;
+      const kaelId = sB0.playerAccounts['kael.s50@tower.gg'].characterId;
+      const bramId = sB0.playerAccounts['bram.s50@tower.gg'].characterId;
+
+      // Draft and present a Settlement Build beat -> auto-creates Main Quest #1
+      const sbDraftRes = await dm.action('story_action', {
+        subAction: 'manifest_beat_draft',
+        preset: 'settlement_build',
+        prompt: '- CREATE A CIRCULAR WALL\n- CREATE A RESTING STATION\n- CREATE A RELIGION SPOT - DEITY OF CHOICE',
+        floor: 1,
+        skipAi: true,
+      });
+      assert.strictEqual(sbDraftRes.status, 200);
+      const sbAddRes = await dm.action('story_action', {
+        subAction: 'add_beat',
+        beatType: 'settlement_build',
+        title: sbDraftRes.data.draft.title,
+        narration: sbDraftRes.data.draft.narration,
+        floor: 1,
+        xpReward: sbDraftRes.data.draft.xpReward,
+        settlementBuild: sbDraftRes.data.draft.settlementBuild,
+        presentNow: true,
+      });
+      assert.strictEqual(sbAddRes.status, 200);
+      const sbBeatId = sbAddRes.data.beat.id;
+
+      const sAfterSbPresent = (await dm.get('/api/state')).data;
+      const mq1 = (sAfterSbPresent.mainQuests || []).find((q: any) => q.linkedBeatId === sbBeatId);
+      assert.ok(mq1, 'Presenting settlement_build beat must auto-create Main Quest #1');
+      assert.strictEqual(mq1.title, 'Establish Your First Settlement');
+      assert.strictEqual(mq1.xpReward, 150);
+      assert.strictEqual(mq1.goldReward, 50);
+      assert.ok(
+        mq1.objectives.some((o: any) => o.id === 'obj-name-settlement'),
+        'Main Quest #1 must include Name Your Settlement objective',
+      );
+      assert.strictEqual(mq1.objectives.length, 4, 'Main Quest #1 must include 3 projects + Name Your Settlement');
+
+      // Non-DM cannot advance/finalize naming poll
+      assert.strictEqual(
+        (await pLyra.action('settlement_build_action', { subAction: 'start_naming_poll', beatId: sbBeatId })).status,
+        403,
+      );
+
+      // Complete all 3 projects -> syncs Main Quest #1 objectives and auto-opens Stage 1 ('nominate')
+      for (const proj of sbAddRes.data.beat.settlementBuild.projects) {
+        const adj = await dm.action('settlement_build_action', {
+          subAction: 'dm_adjust_state',
+          beatId: sbBeatId,
+          projectId: proj.id,
+          projectProgress: proj.requiredWork,
+        });
+        assert.strictEqual(adj.status, 200);
+      }
+
+      const sAfterProjects = (await dm.get('/api/state')).data;
+      const sbAfterProjects = sAfterProjects.storyBeats.find((b: any) => b.id === sbBeatId).settlementBuild;
+      assert.strictEqual(sbAfterProjects.namingPoll?.stage, 'nominate', 'Completing all projects must auto-start naming poll Stage 1');
+      const mq1AfterProj = sAfterProjects.mainQuests.find((q: any) => q.id === mq1.id);
+      assert.ok(
+        mq1AfterProj.objectives.filter((o: any) => o.linkedProjectId).every((o: any) => o.completed),
+        'Completing projects must auto-tick linked Main Quest #1 objectives',
+      );
+
+      // Review Focus #1: Case-insensitive duplicates collapse, partial submissions advance cleanly
+      assert.strictEqual(
+        (await pLyra.action('settlement_build_action', { subAction: 'submit_city_name', beatId: sbBeatId, characterId: lyraId, proposedName: 'Ironhold' })).status,
+        200,
+      );
+      assert.strictEqual(
+        (await pPip.action('settlement_build_action', { subAction: 'submit_city_name', beatId: sbBeatId, characterId: pipId, proposedName: 'ironhold' })).status,
+        200,
+      );
+      const kaelSub = await pKael.action('settlement_build_action', {
+        subAction: 'submit_city_name',
+        beatId: sbBeatId,
+        characterId: kaelId,
+        proposedName: 'Dawnspire',
+      });
+      assert.strictEqual(kaelSub.status, 200);
+      // 3/4 Adventurers submitted -> still waiting in 'nominate' until DM advances
+      assert.strictEqual(kaelSub.data.settlementBuild.namingPoll.stage, 'nominate');
+
+      const advRes = await dm.action('settlement_build_action', {
+        subAction: 'advance_naming_vote',
+        beatId: sbBeatId,
+      });
+      assert.strictEqual(advRes.status, 200);
+      assert.strictEqual(advRes.data.settlementBuild.namingPoll.stage, 'vote');
+
+      // Tied vote (2x 'ironhold', 2x 'dawnspire') stays in 'vote' rather than auto-resolving
+      assert.strictEqual(
+        (await pLyra.action('settlement_build_action', { subAction: 'vote_city_name', beatId: sbBeatId, characterId: lyraId, candidateKey: 'ironhold' })).status,
+        200,
+      );
+      assert.strictEqual(
+        (await pPip.action('settlement_build_action', { subAction: 'vote_city_name', beatId: sbBeatId, characterId: pipId, candidateKey: 'dawnspire' })).status,
+        200,
+      );
+      assert.strictEqual(
+        (await pKael.action('settlement_build_action', { subAction: 'vote_city_name', beatId: sbBeatId, characterId: kaelId, candidateKey: 'ironhold' })).status,
+        200,
+      );
+      const tieVoteRes = await pBram.action('settlement_build_action', {
+        subAction: 'vote_city_name',
+        beatId: sbBeatId,
+        characterId: bramId,
+        candidateKey: 'dawnspire',
+      });
+      assert.strictEqual(tieVoteRes.status, 200);
+      assert.strictEqual(tieVoteRes.data.settlementBuild.namingPoll.stage, 'vote', 'Tied vote must wait for DM tie-break');
+
+      // DM breaks tie -> 'Dawnspire'
+      const finRes = await dm.action('settlement_build_action', {
+        subAction: 'finalize_naming_poll',
+        beatId: sbBeatId,
+        chosenName: 'Dawnspire',
+      });
+      assert.strictEqual(finRes.status, 200);
+      assert.strictEqual(finRes.data.settlementBuild.namingPoll.stage, 'resolved');
+      assert.strictEqual(finRes.data.settlementBuild.namingPoll.winningName, 'Dawnspire');
+      assert.strictEqual(finRes.data.settlementBuild.settlementName, 'Dawnspire');
+
+      const sAfterFin = (await dm.get('/api/state')).data;
+      const mq1AfterFin = sAfterFin.mainQuests.find((q: any) => q.id === mq1.id);
+      assert.strictEqual(
+        mq1AfterFin.objectives.find((o: any) => o.id === 'obj-name-settlement')?.completed,
+        true,
+        'Finalizing city name must mark Name Your Settlement complete',
+      );
+
+      // Complete build -> renames Floor 1 settlement to Dawnspire & completes Main Quest #1 (+150 XP, +50G)
+      const preCompState = (await dm.get('/api/state')).data;
+      const lyraBeforeCompXp = Number(preCompState.characters[lyraId].xp || 0);
+      const lyraBeforeCompGold = Number(preCompState.characters[lyraId].currency.gold || 0);
+
+      const compBuildRes = await dm.action('settlement_build_action', {
+        subAction: 'complete_build',
+        beatId: sbBeatId,
+      });
+      assert.strictEqual(compBuildRes.status, 200);
+      assert.strictEqual(compBuildRes.data.settlement.name, 'Dawnspire', 'Floor 1 settlement must be renamed Dawnspire');
+
+      const postCompState = (await dm.get('/api/state')).data;
+      const mq1Done = postCompState.mainQuests.find((q: any) => q.id === mq1.id);
+      assert.strictEqual(mq1Done.status, 'completed');
+      assert.strictEqual(mq1Done.rewardsGranted, true);
+      assert.strictEqual(postCompState.characters[lyraId].xp, lyraBeforeCompXp + 150, 'Main Quest #1 must award +150 XP');
+      assert.strictEqual(postCompState.characters[lyraId].currency.gold, lyraBeforeCompGold + 50, 'Main Quest #1 must award +50G');
+
       console.log('ALL 50 PRODUCTION TEST SUITES PASSED!');
     } finally {
       await mqApp.close();

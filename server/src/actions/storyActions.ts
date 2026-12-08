@@ -88,6 +88,7 @@ import { maskMonsterForRole } from '../store/filterState';
 import { spawnMonsterAction } from './combatActions';
 import { syncLinkedExplorationOnCombatEnd } from './explorationActions';
 import { syncLinkedSettlementBuildOnCombatEnd } from './settlementBuildActions';
+import { ensureSettlementMainQuest } from './questActions';
 import { craftSettlementBuildState } from '../services/settlementBuildCrafter';
 import { syncLinkedExplorationHubOnBeatEnd } from './explorationHubActions';
 import { craftExplorationHubState } from '../services/explorationHubCrafter';
@@ -1388,6 +1389,10 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
     }
 
     if (beat.presented) {
+      if (beat.beatType === 'settlement_build') {
+        beat.settlementBuild = beat.settlementBuild || craftSettlementBuildState({ prompt: beat.narration || beat.title, floor: beat.floor });
+        ensureSettlementMainQuest(ctx, beat, beat.settlementBuild);
+      }
       if (isCombatBeat(beat) && (beat.encounters?.length || 0) > 0 && (arena.tokens || []).every((t) => t.type !== 'monster')) {
         spawnAttachedBeatMonsters(ctx, beat, arena);
         syncCombatToBeat(ctx.state, beat.id);
@@ -1410,6 +1415,10 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
   if (sub === 'present_beat') {
     beat.presented = true;
     beat.status = 'active';
+    if (beat.beatType === 'settlement_build') {
+      beat.settlementBuild = beat.settlementBuild || craftSettlementBuildState({ prompt: beat.narration || beat.title, floor: beat.floor });
+      ensureSettlementMainQuest(ctx, beat, beat.settlementBuild);
+    }
     if (isCombatBeat(beat)) {
       if (
         (beat.encounters?.length || 0) > 0 &&
