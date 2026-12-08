@@ -2,21 +2,27 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SegmentedBar } from '../common/SegmentedBar';
 import {
   DEFAULT_COMBAT_MAX_ROUNDS,
+  DEFAULT_FAMILIAR_CATALOG,
   UNIT_EFFECT_META,
+  computeTameDc,
   formatActiveUnitEffect,
   formatMonsterAttackArea,
   formatUnitEffectSpec,
   hasSpiritsOfNatureBlessing,
+  isMonsterTamable,
   normalizeSpellElement,
   scaleSpellForLevel,
   spaceDistanceBetweenPoints,
+  type ActiveFamiliar,
   type AttackArea,
   type Character,
   type Combatant,
   type FilteredGameState,
   type InventoryItem,
   type MapToken,
+  type Monster,
   type PendingReaction,
+  type PlayerPet,
   type Spell,
   type StoryBeat,
   type ToastMessage,
@@ -26,6 +32,7 @@ import {
 import type { BeatActionMode } from '../../canvas/drawBeatArena';
 import { useVtt } from '../../context/VttContext';
 import { findClosestNpcInteractCell } from '../../utils/npcInteraction';
+import { PawIcon, SparkSummonIcon, TreatIcon } from '../Icons';
 import { TokenIconSvg } from '../common/TokenIconSvg';
 import { ReturnToJourneyButton } from '../exploration/ReturnToJourneyButton';
 import { BeatArenaCanvas } from './BeatArenaCanvas';
@@ -136,6 +143,12 @@ export function PlayerCombatHud({
   const [sheet, setSheet] = useState<ActiveSheet>('none');
   const [infoTab, setInfoTab] = useState<InfoTab>('monsters');
   const [selectedSpell, setSelectedSpell] = useState<Spell | null>(null);
+  const [selectedTameTreat, setSelectedTameTreat] = useState<InventoryItem | null>(null);
+  const [pendingTameConfirm, setPendingTameConfirm] = useState<{
+    treat: InventoryItem;
+    monster: Monster;
+    monTok: MapToken;
+  } | null>(null);
   const [pendingSpellConfirm, setPendingSpellConfirm] = useState<{
     spell: Spell;
     targetMonTok: MapToken | null;
@@ -368,9 +381,140 @@ export function PlayerCombatHud({
     setSelectedSpell(null);
   }, [isDead]);
 
-  const handleGuardedCellClick = (x: number, y: number) => {
+  // Detect Automatic Companion Turn Takeover (viewer's Pet or Ally Familiar)
+  const ownedPetTurn: PlayerPet | undefined =
+    activeCombatant?.type === 'pet'
+      ? (me.pets || []).find((p) => p.id === activeCombatant.id)
+      : undefined;
+  const ownedFamiliarTurn: ActiveFamiliar | undefined =
+    activeCombatant?.type === 'familiar'
+      ? (beat.familiars || []).find(
+          (f) => f.id === activeCombatant.id && f.faction === 'ally' && f.ownerCharacterId === characterId,
+        )
+      : undefined;
+  const isCompanionTurn = Boolean(ownedPetTurn || ownedFamiliarTurn);
+  const activeCompanionId = ownedPetTurn?.id || ownedFamiliarTurn?.id || null;
+  const activeCompanionTok = activeCompanionId
+    ? (arena.tokens || []).find((t) => t.id === activeCompanionId)
+    : undefined;
+  const activeCompanionName = ownedPetTurn?.name || ownedFamiliarTurn?.name || '';
+  const activeCompanionHp = ownedPetTurn ? ownedPetTurn.hp : Number(ownedFamiliarTurn?.hp ?? 0);
+  const activeCompanionMaxHp = ownedPetTurn ? ownedPetTurn.maxHp : Number(ownedFamiliarTurn?.maxHp ?? 1);
+  const activeCompanionMp = ownedPetTurn ? ownedPetTurn.mp : Number(ownedFamiliarTurn?.mp ?? 0);
+  const activeCompanionMaxMp = ownedPetTurn ? ownedPetTurn.maxMp : Number(ownedFamiliarTurn?.maxMp ?? 1);
+  const activeCompanionSpells = ownedPetTurn ? ownedPetTurn.spells || [] : ownedFamiliarTurn?.spells || [];
+  const compMovedDone = Boolean(activeCompanionTok?.hasMovedThisTurn);
+  const compActedDone = Boolean(
+    activeCompanionTok?.hasCastSpellThisTurn || Number(activeCompanionTok?.attacksUsedThisTurn || 0) >= 1,
+  );
+  const myTreats = (me.inventory || []).filter((it) => it.category === 'treat' && Number(it.qty || 0) > 0);
+  const tameEligibleMonsterIds = new Set<string>(
+    arenaMons
+      .filter((mt) => {
+        const mon = (state.monsters || []).find((m) => m.id === mt.id);
+        if (!mon || !isMonsterTamable(mon)) return false;
+        const pct = typeof mon.hpPct === 'number' ? mon.hpPct / 100 : (Number(mon.hp ?? 1) / Math.max(1, Number(mon.maxHp ?? 1)));
+        if (pct > 0.3) return false;
+        const ownerTok = (arena.tokens || []).find((t) => t.id === characterId);
+        if (!ownerTok) return false;
+        return spaceDistanceBetweenPoints(ownerTok.x, ownerTok.y, mt.x, mt.y) <= 3;
+      })
+      .map((mt) => mt.id),
+  );
+
+  const handleGuardedCellClick = async (x: number, y: number) => {
     if (isDead) return;
     if (Date.now() < suppressClickUntilRef.current) return;
+
+    // 1. Companion Turn actions (Move / Attack / Spell)
+    if (isCompanionTurn && activeCompanionId) {
+      if (effectiveMode === 'companion_move') {
+        const res = await sendAction('companion_combat_action', {
+          subAction: 'move',
+          beatId: beat.id,
+          companionId: activeCompanionId,
+          x,
+          y,
+        });
+        if (!res?.ok && res?.error) {
+          showTransientStatus('MOVE BLOCKED', String(res.error), 'tag-gold');
+        }
+        return;
+      }
+      if (effectiveMode === 'companion_attack') {
+        const hitTok = (arena.tokens || []).find(
+          (t) => t.x === x && t.y === y && (t.type === 'monster' || (t.type === 'familiar' && t.faction === 'enemy')),
+        );
+        if (!hitTok) {
+          showTransientStatus('SELECT TARGET', `Tap an enemy monster or familiar in range for ${activeCompanionName}.`, 'tag-crimson');
+          return;
+        }
+        const res = await sendAction('companion_combat_action', {
+          subAction: 'attack',
+          beatId: beat.id,
+          companionId: activeCompanionId,
+          targetId: hitTok.id,
+          targetType: hitTok.type === 'familiar' ? 'familiar' : 'monster',
+        });
+        if (!res?.ok && res?.error) {
+          showTransientStatus('ATTACK BLOCKED', String(res.error), 'tag-gold');
+        }
+        return;
+      }
+      if (effectiveMode === 'companion_spell' && selectedSpell) {
+        const hitTok = (arena.tokens || []).find((t) => t.x === x && t.y === y);
+        const res = await sendAction('companion_combat_action', {
+          subAction: 'cast_spell',
+          beatId: beat.id,
+          companionId: activeCompanionId,
+          spellId: selectedSpell.id,
+          ...(hitTok ? { targetId: hitTok.id, targetType: hitTok.type } : {}),
+        });
+        if (!res?.ok && res?.error) {
+          showTransientStatus('SPELL BLOCKED', String(res.error), 'tag-gold');
+        } else {
+          setSelectedSpell(null);
+          setBeatActionMode('companion_move');
+        }
+        return;
+      }
+    }
+
+    // 2. Summon Spell tile placement
+    if (effectiveMode === 'summon' && selectedSpell?.summonSpec) {
+      const res = await sendAction('spell_action', {
+        subAction: 'cast',
+        characterId,
+        spellId: selectedSpell.id,
+        beatId: beat.id,
+        targetX: x,
+        targetY: y,
+      });
+      if (!res?.ok && res?.error) {
+        showTransientStatus('CANNOT SUMMON HERE', String(res.error), 'tag-gold');
+      } else {
+        setSelectedSpell(null);
+        setBeatActionMode('move');
+      }
+      return;
+    }
+
+    // 3. In-Combat Taming (Throw Treat)
+    if (effectiveMode === 'tame' && selectedTameTreat) {
+      const hitMonTok = arenaMons.find((t) => t.x === x && t.y === y);
+      if (!hitMonTok) {
+        showTransientStatus('SELECT MONSTER', 'Tap a highlighted weakened monster (≤30% HP within 3 spaces) to throw a Treat.', 'tag-gold');
+        return;
+      }
+      const mon = (state.monsters || []).find((m) => m.id === hitMonTok.id);
+      if (!mon || !tameEligibleMonsterIds.has(hitMonTok.id)) {
+        showTransientStatus('NOT TAMABLE', 'Target must be tamable, ≤30% HP, and within 3 spaces.', 'tag-crimson');
+        return;
+      }
+      setPendingTameConfirm({ treat: selectedTameTreat, monster: mon, monTok: hitMonTok });
+      return;
+    }
+
     if (effectiveMode === 'spell' && selectedSpell) {
       if (!isMyCombatTurn) {
         showTransientStatus('WAIT TURN', `It is currently ${activeCombatant?.name || 'another unit'}'s turn.`, 'tag-gold');
@@ -493,6 +637,21 @@ export function PlayerCombatHud({
             </button>
           )}
         </div>
+
+        {isCompanionTurn && (
+          <div className={`pcombat-companion-banner ${ownedPetTurn ? 'is-pet' : 'is-familiar'}`}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              {ownedPetTurn ? <PawIcon size={15} /> : <SparkSummonIcon size={15} />}
+              <strong style={{ fontSize: '0.82rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                Controlling: {activeCompanionName} [{ownedPetTurn ? 'Pet' : `Familiar • ${ownedFamiliarTurn?.roundsRemaining ?? 1}r`}]
+              </strong>
+            </div>
+            <div className="tabular-nums" style={{ display: 'flex', gap: 8, fontSize: '0.74rem', flexShrink: 0 }}>
+              <span>HP {activeCompanionHp}/{activeCompanionMaxHp}</span>
+              <span>MP {activeCompanionMp}/{activeCompanionMaxMp}</span>
+            </div>
+          </div>
+        )}
 
         <div className="pcombat-vitals">
           <div className="pcombat-char-row">
@@ -671,6 +830,9 @@ export function PlayerCombatHud({
               previewAttackArea={playerAttackAreaOverride ?? me?.equipment?.mainHand?.attackArea ?? 'single'}
               previewAttackAreaModifier={playerAreaModOverride ?? me?.equipment?.mainHand?.attackAreaModifier ?? 0}
               previewSpell={selectedSpell}
+              previewSummonRange={selectedSpell?.summonSpec ? selectedSpell.rangeSpaces : 4}
+              tameEligibleMonsterIds={effectiveMode === 'tame' ? tameEligibleMonsterIds : undefined}
+              activeCompanionId={activeCompanionId}
               centerOnCharacterId={activeFocusUnitId}
               centerTriggerKey={centerTriggerKey}
               hideAxisLabels={true}
@@ -758,16 +920,30 @@ export function PlayerCombatHud({
               <button
                 type="button"
                 id="btn-beat-end-turn"
-                className={`btn btn-sm ${isMyCombatTurn ? 'btn-gold' : 'btn-outline'} pcombat-endturn-fab`}
-                disabled={!isMyCombatTurn}
+                className={`btn btn-sm ${isMyCombatTurn || isCompanionTurn ? 'btn-gold' : 'btn-outline'} pcombat-endturn-fab`}
+                disabled={!isMyCombatTurn && !isCompanionTurn}
                 onClick={async () => {
                   setSheet('none');
                   setSelectedSpell(null);
-                  await sendAction('initiative_action', { subAction: 'end_turn', characterId, beatId: beat.id });
-                  pushLocalToast({ title: 'TURN ENDED', message: 'Passed turn to the next combatant.', category: 'info' });
+                  setSelectedTameTreat(null);
+                  if (isCompanionTurn && activeCompanionId) {
+                    await sendAction('companion_combat_action', {
+                      subAction: 'end_turn',
+                      beatId: beat.id,
+                      companionId: activeCompanionId,
+                    });
+                    pushLocalToast({ title: 'COMPANION TURN ENDED', message: `${activeCompanionName} finished its turn.`, category: 'info' });
+                  } else {
+                    await sendAction('initiative_action', { subAction: 'end_turn', characterId, beatId: beat.id });
+                    pushLocalToast({ title: 'TURN ENDED', message: 'Passed turn to the next combatant.', category: 'info' });
+                  }
                 }}
               >
-                {isMyCombatTurn ? 'End Turn' : `Wait (${activeCombatant?.name || 'Turn'})`}
+                {isCompanionTurn
+                  ? `End ${activeCompanionName} Turn`
+                  : isMyCombatTurn
+                    ? 'End Turn'
+                    : `Wait (${activeCombatant?.name || 'Turn'})`}
               </button>
             )}
           </div>
@@ -800,6 +976,38 @@ export function PlayerCombatHud({
               <div className="pcombat-sheet-body">
                 {sheet === 'spells' && (
                   <div className="stack-form" style={{ gap: '10px' }}>
+                    {isCompanionTurn ? (
+                      <div id="beat-detail-spells" className="list-stack">
+                        {activeCompanionSpells.length > 0 ? (
+                          activeCompanionSpells.map((sp) => (
+                            <div key={sp.id} className="item-card">
+                              <div className="item-card-top">
+                                <strong>{sp.name}</strong>
+                                <span className="tag tag-cyan">{sp.mpCost} MP</span>
+                              </div>
+                              <div className="btn-row mt-xs" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                                <span className="muted small">{sp.areaText || `${sp.rangeSpaces} Sp`}</span>
+                                <button
+                                  type="button"
+                                  className="btn btn-xs btn-crimson"
+                                  disabled={compActedDone || activeCompanionMp < Number(sp.mpCost || 0)}
+                                  onClick={() => {
+                                    setSheet('none');
+                                    setSelectedSpell(sp);
+                                    setBeatActionMode('companion_spell');
+                                    setMapHint(`Companion Spell: Tap a target for ${activeCompanionName} to cast ${sp.name}.`);
+                                  }}
+                                >
+                                  {activeCompanionMp < Number(sp.mpCost || 0) ? 'Low MP' : 'Cast'}
+                                </button>
+                              </div>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="item-card small muted">{activeCompanionName} has no spells. Use Basic Attack!</div>
+                        )}
+                      </div>
+                    ) : (
                     <div id="beat-detail-spells" className="list-stack">
                       {(me.spells || []).length > 0 ? (
                         me.spells.map((rawSp) => {
@@ -856,6 +1064,15 @@ export function PlayerCombatHud({
                                       }
                                       return;
                                     }
+                                    if (sp.summonSpec) {
+                                      const fTpl = (state.familiarCatalog || DEFAULT_FAMILIAR_CATALOG).find(
+                                        (f) => f.id === sp.summonSpec?.familiarTemplateId,
+                                      );
+                                      setSelectedSpell(sp);
+                                      setBeatActionMode('summon');
+                                      setMapHint(`Tap an open cyan tile within ${sp.rangeSpaces} Spaces to summon ${fTpl?.name || 'Familiar'}.`);
+                                      return;
+                                    }
                                     setSelectedSpell(sp);
                                     setBeatActionMode('spell');
                                     setMapHint(`Spell aim: Tap a target within ${sp.rangeSpaces} Spaces to cast ${sp.name}.`);
@@ -871,6 +1088,7 @@ export function PlayerCombatHud({
                         <div className="item-card small muted">No spells learned yet.</div>
                       )}
                     </div>
+                    )}
 
                     {nonBasicSkills.length > 0 && (
                       <div id="beat-detail-player-skill-tray" className="list-stack">
@@ -928,6 +1146,38 @@ export function PlayerCombatHud({
 
                 {sheet === 'items' && (
                   <div id="beat-detail-item-tray" className="list-stack">
+                    {myTreats.length > 0 && (
+                      <>
+                        <div className="small muted" style={{ fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <TreatIcon size={13} />
+                          <span>COMPANION TREATS (IN-COMBAT TAMING • &le;30% HP, 3 SP)</span>
+                        </div>
+                        {myTreats.map((tr) => (
+                          <div key={tr.id} className="item-card">
+                            <div className="item-card-top">
+                              <strong>
+                                {tr.name} <span className="tag tag-green">×{tr.qty || 1}</span>
+                                <span className="tag tag-gold" style={{ marginLeft: 4 }}>+{tr.treatTameBonus || 1} Tame</span>
+                              </strong>
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-gold"
+                                disabled={!isMyCombatTurn || usedConsumableThisTurn || tameEligibleMonsterIds.size === 0}
+                                onClick={() => {
+                                  setSheet('none');
+                                  setSelectedTameTreat(tr);
+                                  setBeatActionMode('tame');
+                                  setMapHint(`Throw ${tr.name}: Tap a highlighted weakened monster (≤30% HP) within 3 spaces!`);
+                                }}
+                              >
+                                {tameEligibleMonsterIds.size === 0 ? 'No Weakened Target' : 'Throw Treat'}
+                              </button>
+                            </div>
+                            {tr.notes && <div className="small muted">{tr.notes}</div>}
+                          </div>
+                        ))}
+                      </>
+                    )}
                     {consumables.length > 0 ? (
                       consumables.map((it) => (
                         <div key={it.id} className="item-card">
@@ -1205,34 +1455,46 @@ export function PlayerCombatHud({
         <nav id="beat-detail-action-bar" className="pcombat-dock" aria-label="Combat Actions">
         <button
           type="button"
-          className={`pcombat-dock-btn is-cyan ${effectiveMode === 'move' && sheet === 'none' ? 'is-active' : ''}`}
-          disabled={!isMyCombatTurn || movedDone}
+          className={`pcombat-dock-btn is-cyan ${(effectiveMode === 'move' || effectiveMode === 'companion_move') && sheet === 'none' ? 'is-active' : ''}`}
+          disabled={isCompanionTurn ? compMovedDone : (!isMyCombatTurn || movedDone)}
           onClick={() => {
             setSheet('none');
             setSelectedSpell(null);
-            setBeatActionMode('move');
-            setMapHint('Move mode: Tap a highlighted space on the map to move.');
+            setSelectedTameTreat(null);
+            if (isCompanionTurn) {
+              setBeatActionMode('companion_move');
+              setMapHint(`Move ${activeCompanionName}: Tap a highlighted space on the map.`);
+            } else {
+              setBeatActionMode('move');
+              setMapHint('Move mode: Tap a highlighted space on the map to move.');
+            }
           }}
         >
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M5 12h14" />
             <path d="m13 6 6 6-6 6" />
           </svg>
-          <span>{movedDone ? 'Moved' : 'Move'}</span>
+          <span>{(isCompanionTurn ? compMovedDone : movedDone) ? 'Moved' : 'Move'}</span>
         </button>
 
         <button
           type="button"
-          className={`pcombat-dock-btn is-crimson ${effectiveMode === 'attack' && sheet === 'none' ? 'is-active' : ''}`}
-          disabled={!isMyCombatTurn || attacksExhausted || hasCastSpellThisTurn}
+          className={`pcombat-dock-btn is-crimson ${(effectiveMode === 'attack' || effectiveMode === 'companion_attack') && sheet === 'none' ? 'is-active' : ''}`}
+          disabled={isCompanionTurn ? compActedDone : (!isMyCombatTurn || attacksExhausted || hasCastSpellThisTurn)}
           onClick={() => {
             setSheet('none');
             setSelectedSpell(null);
-            setBeatActionMode('attack');
-            setMapHint('Attack mode: Tap a monster on the map to strike.');
+            setSelectedTameTreat(null);
+            if (isCompanionTurn) {
+              setBeatActionMode('companion_attack');
+              setMapHint(`Attack (${activeCompanionName}): Tap an enemy monster or familiar in range.`);
+            } else {
+              setBeatActionMode('attack');
+              setMapHint('Attack mode: Tap a monster on the map to strike.');
+            }
           }}
         >
-          {maxAttacks > 1 && !attacksExhausted && !hasCastSpellThisTurn && (
+          {!isCompanionTurn && maxAttacks > 1 && !attacksExhausted && !hasCastSpellThisTurn && (
             <span className="pcombat-dock-badge">{maxAttacks - usedAttacks}</span>
           )}
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1241,16 +1503,18 @@ export function PlayerCombatHud({
             <path d="M16 16l4 4" />
             <path d="M19 21l2-2" />
           </svg>
-          <span>{hasCastSpellThisTurn ? 'Spell Used' : attacksExhausted ? 'Attacked' : 'Attack'}</span>
+          <span>{isCompanionTurn ? (compActedDone ? 'Acted' : 'Attack') : hasCastSpellThisTurn ? 'Spell Used' : attacksExhausted ? 'Attacked' : 'Attack'}</span>
         </button>
 
         <button
           type="button"
-          className={`pcombat-dock-btn is-purple ${sheet === 'spells' || effectiveMode === 'spell' ? 'is-active' : ''}`}
-          disabled={!pendingReact && (!isMyCombatTurn || spellsLockedThisTurn)}
+          className={`pcombat-dock-btn is-purple ${sheet === 'spells' || effectiveMode === 'spell' || effectiveMode === 'companion_spell' || effectiveMode === 'summon' ? 'is-active' : ''}`}
+          disabled={isCompanionTurn ? (compActedDone || activeCompanionSpells.length === 0) : (!pendingReact && (!isMyCombatTurn || spellsLockedThisTurn))}
           onClick={() => toggleSheet('spells')}
         >
-          {spellsAndSkillsCount > 0 && <span className="pcombat-dock-badge">{spellsAndSkillsCount}</span>}
+          {(isCompanionTurn ? activeCompanionSpells.length : spellsAndSkillsCount) > 0 && (
+            <span className="pcombat-dock-badge">{isCompanionTurn ? activeCompanionSpells.length : spellsAndSkillsCount}</span>
+          )}
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z" />
           </svg>
@@ -1260,10 +1524,12 @@ export function PlayerCombatHud({
         <button
           type="button"
           className={`pcombat-dock-btn is-sky ${effectiveMode === 'observe' && sheet === 'none' ? 'is-active' : ''}`}
-          disabled={!isMyCombatTurn || observeDone}
+          disabled={isCompanionTurn || !isMyCombatTurn || observeDone}
+          title={isCompanionTurn ? 'Observe is only available on your Adventurer turn' : undefined}
           onClick={() => {
             setSheet('none');
             setSelectedSpell(null);
+            setSelectedTameTreat(null);
             setBeatActionMode('observe');
             setMapHint('Observe mode: Tap a monster, NPC, or chest within 3 spaces.');
           }}
@@ -1277,10 +1543,12 @@ export function PlayerCombatHud({
 
         <button
           type="button"
-          className={`pcombat-dock-btn is-gold ${sheet === 'items' ? 'is-active' : ''}`}
+          className={`pcombat-dock-btn is-gold ${sheet === 'items' || effectiveMode === 'tame' ? 'is-active' : ''}`}
+          disabled={isCompanionTurn}
+          title={isCompanionTurn ? 'Items are only available on your Adventurer turn' : undefined}
           onClick={() => toggleSheet('items')}
         >
-          {consumables.length > 0 && <span className="pcombat-dock-badge">{consumables.length}</span>}
+          {consumables.length + myTreats.length > 0 && <span className="pcombat-dock-badge">{consumables.length + myTreats.length}</span>}
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M10 2v7.31" />
             <path d="M14 9.31V2" />
@@ -1291,6 +1559,64 @@ export function PlayerCombatHud({
           <span>Items</span>
         </button>
       </nav>
+      )}
+
+      {pendingTameConfirm && (
+        <div
+          id="tame-confirm-modal"
+          className="modal-backdrop"
+          style={{ zIndex: 9060 }}
+          onClick={() => setPendingTameConfirm(null)}
+        >
+          <div
+            className="modal-card"
+            style={{ maxWidth: '400px', border: '1.5px solid rgba(251, 191, 36, 0.7)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="panel-header">
+              <div>
+                <div className="badge-tower mb-xs" style={{ color: '#fbbf24' }}>
+                  ATTEMPT IN-COMBAT TAMING
+                </div>
+                <h3 style={{ margin: 0 }}>{pendingTameConfirm.monster.name}</h3>
+              </div>
+              <button type="button" className="btn btn-xs btn-outline" onClick={() => setPendingTameConfirm(null)}>
+                Cancel
+              </button>
+            </div>
+            <p className="small muted" style={{ margin: '8px 0' }}>
+              Throw <strong>{pendingTameConfirm.treat.name}</strong> (+{pendingTameConfirm.treat.treatTameBonus || 1} Tame bonus) vs{' '}
+              <strong>DC {computeTameDc(pendingTameConfirm.monster.floor)}</strong> (1d20 + max(PER, LUCK) mod). Consumes 1 Treat and your item action this turn.
+            </p>
+            <div className="btn-row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
+              <button type="button" className="btn btn-sm btn-outline" onClick={() => setPendingTameConfirm(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-gold"
+                onClick={async () => {
+                  const target = pendingTameConfirm;
+                  setPendingTameConfirm(null);
+                  setSelectedTameTreat(null);
+                  setBeatActionMode('move');
+                  const res = await sendAction<{ ok?: boolean; error?: string }>('pet_action', {
+                    subAction: 'tame_monster',
+                    characterId,
+                    beatId: beat.id,
+                    monsterId: target.monster.id,
+                    itemId: target.treat.id,
+                  });
+                  if (!res?.ok && res?.error) {
+                    showTransientStatus('TAMING FAILED', String(res.error), 'tag-crimson');
+                  }
+                }}
+              >
+                Throw Treat!
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {pendingSpellConfirm && (
