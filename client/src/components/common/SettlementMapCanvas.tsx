@@ -145,6 +145,7 @@ export function SettlementMapCanvas({
 
     let disposed = false;
     let rafId = 0;
+    let ambientTimer = 0;
     const renderFrame = (ts: number) => {
       rafId = 0;
       const canvas = canvasRef.current;
@@ -271,6 +272,11 @@ export function SettlementMapCanvas({
         },
       });
 
+      const hasAmbientBeacons =
+        !prefersReducedMotion() &&
+        ((settlement.eventVisitors || []).some((v) => v.woundedAura || (v.questOffer && !v.questAccepted)) ||
+          (settlement.royalties || []).some((r) => (r.pendingTurnIns || []).some((t) => !t.claimed)));
+
       if (
         stillMoving ||
         dustsRef.current.length > 0 ||
@@ -279,6 +285,13 @@ export function SettlementMapCanvas({
         pendingOpenRef.current
       ) {
         if (!rafId) rafId = requestAnimationFrame(renderFrame);
+      } else if (hasAmbientBeacons && !ambientTimer && !rafId) {
+        ambientTimer = window.setTimeout(() => {
+          ambientTimer = 0;
+          if (!disposed && !rafId) {
+            rafId = requestAnimationFrame(renderFrame);
+          }
+        }, 65);
       }
     };
 
@@ -286,6 +299,7 @@ export function SettlementMapCanvas({
     return () => {
       disposed = true;
       if (rafId) cancelAnimationFrame(rafId);
+      if (ambientTimer) clearTimeout(ambientTimer);
       if (bannerTimeout) clearTimeout(bannerTimeout);
     };
   }, [settlement, cellPx, characters, currentCharacterId, activeDistrictId, hoveredBuilding, hoveredTile, readOnly, fxPulse, onSelectBuilding]);

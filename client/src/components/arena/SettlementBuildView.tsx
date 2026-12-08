@@ -145,6 +145,7 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
 
   const maxNamingVotes = namingCandidates.reduce((m, c) => Math.max(m, c.voteCount), 0);
   const topTiedCount = maxNamingVotes > 0 ? namingCandidates.filter((c) => c.voteCount === maxNamingVotes).length : 0;
+  const actingCharName = allChars.find((c) => c.id === actingCharId)?.name || 'Adventurer';
   const mySubmittedName = actingCharId ? namingPoll?.submissions?.[actingCharId]?.proposedName : undefined;
   const myNameVote = actingCharId ? namingPoll?.votes?.[actingCharId] : undefined;
   const submittedCount = Object.keys(namingPoll?.submissions || {}).length;
@@ -257,7 +258,7 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
                 <span className="muted" style={{ fontSize: '0.84rem' }}>
                   Every Adventurer can suggest a settlement name ({submittedCount}/{expectedVoterCount} submitted).
                 </span>
-                {mySubmittedName && (
+                {!isDm && mySubmittedName && (
                   <span className="tag tag-cyan">Your suggestion: {mySubmittedName}</span>
                 )}
               </div>
@@ -322,7 +323,8 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
               </span>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 8 }}>
                 {namingCandidates.map((cand) => {
-                  const isMyVote = myNameVote === cand.key;
+                  const isMyVote = !isDm && myNameVote === cand.key;
+                  const isProxyVote = isDm && myNameVote === cand.key;
                   const isTiedLeader = topTiedCount > 1 && cand.voteCount === maxNamingVotes && cand.voteCount > 0;
                   return (
                     <div
@@ -360,7 +362,13 @@ export function SettlementBuildView({ beat, isDm, onClose }: SettlementBuildView
                               })
                             }
                           >
-                            {isMyVote ? '★ Your Vote' : 'Vote'}
+                            {isMyVote
+                              ? '★ Your Vote'
+                              : isProxyVote
+                                ? `★ Voted (${actingCharName})`
+                                : isDm
+                                  ? `Vote as ${actingCharName}`
+                                  : 'Vote'}
                           </button>
                         )}
                         {isDm && !isResolved && (

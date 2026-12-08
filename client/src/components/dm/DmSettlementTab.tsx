@@ -649,6 +649,36 @@ export function DmSettlementTab() {
                   : null
               }
               readOnly
+              onCutsceneComplete={(cutsceneId) => {
+                void sendAction('settlement_action', {
+                  subAction: 'complete_cutscene',
+                  settlementId: active.id,
+                  cutsceneId,
+                });
+              }}
+              onSelectVisitor={(vis) => {
+                setCsOpen(true);
+                const agreed = Object.values(vis.votes || {}).filter((v) => v === 'accept').length;
+                pushLocalToast({
+                  title: vis.name.toUpperCase(),
+                  message: vis.questAccepted
+                    ? `Main Quest "${vis.questOffer?.title || 'Quest'}" already accepted.`
+                    : `${vis.name} is awaiting party consensus (${agreed} agreed). Open Settlement Cutscenes to manage.`,
+                  category: 'story',
+                });
+              }}
+              onSelectRoyalty={(roy) => {
+                const pendingCount = (roy.pendingTurnIns || []).filter((t) => !t.claimed).length;
+                if (isCity) setSubTab('politics');
+                pushLocalToast({
+                  title: `${roy.title ? `${roy.title} ` : ''}${roy.name}`.trim().toUpperCase(),
+                  message:
+                    pendingCount > 0
+                      ? `${pendingCount} unclaimed Royal Victory Blessing waiting for Adventurers.`
+                      : `Standing: ${roy.disposition.toUpperCase()} (${roy.role}).`,
+                  category: 'info',
+                });
+              }}
             />
           </div>
 
@@ -759,10 +789,59 @@ export function DmSettlementTab() {
             {/* COLLAPSIBLE SETTLEMENT CUTSCENES */}
             <details className="dm-drawer" open={csOpen} onToggle={(e) => setCsOpen((e.target as HTMLDetailsElement).open)}>
               <summary>
-                <span>🎬 Settlement Cutscenes ({(active.eventVisitors || []).length} Active)</span>
+                <span>
+                  🎬 Settlement Cutscenes ({(active.eventVisitors || []).length} Active
+                  {active.activeCutscene?.status === 'staged' ? ' • 1 Staged' : ''})
+                </span>
                 <span className="muted small">{csOpen ? '▴' : '▾'}</span>
               </summary>
               <div className="dm-drawer-body stack-form">
+                {active.activeCutscene?.status === 'staged' && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '8px',
+                      flexWrap: 'wrap',
+                      padding: '8px 10px',
+                      borderRadius: '6px',
+                      background: 'rgba(139, 92, 246, 0.16)',
+                      border: '1px solid rgba(167, 139, 250, 0.45)',
+                    }}
+                  >
+                    <div className="small">
+                      <strong style={{ color: '#ddd6fe' }}>🎭 Staged (Hidden from Adventurers):</strong>{' '}
+                      <span>{active.activeCutscene.title}</span>
+                    </div>
+                    <button
+                      type="button"
+                      id="dm-present-staged-cutscene-btn"
+                      className="btn btn-xs btn-gold"
+                      disabled={csBusy}
+                      onClick={async () => {
+                        setCsBusy(true);
+                        try {
+                          const res = await sendAction<{ ok?: boolean }>('settlement_action', {
+                            subAction: 'present_cutscene',
+                            settlementId: active.id,
+                          });
+                          if (res?.ok) {
+                            pushLocalToast({
+                              title: 'STAGED CUTSCENE PRESENTED',
+                              message: `Revealed "${active.activeCutscene?.title}" to all Adventurers in ${active.name}!`,
+                              category: 'story',
+                            });
+                          }
+                        } finally {
+                          setCsBusy(false);
+                        }
+                      }}
+                    >
+                      🎬 Present Staged Cutscene
+                    </button>
+                  </div>
+                )}
                 <div className="dm-city-grid-2">
                   <label>
                     <span>Preset</span>
@@ -829,12 +908,8 @@ export function DmSettlementTab() {
                 </label>
 
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    id="dm-present-cutscene-btn"
-                    className="btn btn-sm btn-gold"
-                    disabled={csBusy}
-                    onClick={async () => {
+                  {(() => {
+                    const submitCutscene = async (subAction: 'stage_cutscene' | 'present_cutscene') => {
                       setCsBusy(true);
                       try {
                         const preset = csPresetId !== 'custom' ? getCutscenePresetById(csPresetId) : undefined;
@@ -847,7 +922,7 @@ export function DmSettlementTab() {
                           .map((s) => s.trim())
                           .filter(Boolean);
                         const res = await sendAction<{ ok?: boolean; visitor?: { name: string } }>('settlement_action', {
-                          subAction: 'present_cutscene',
+                          subAction,
                           settlementId: active.id,
                           presetId: csPresetId,
                           title: csTitle.trim(),
@@ -873,19 +948,47 @@ export function DmSettlementTab() {
                             : {}),
                         });
                         if (res?.ok) {
-                          pushLocalToast({
-                            title: 'CUTSCENE PRESENTED',
-                            message: `${csVisitorName.trim() || 'Visitor'} now limps into ${active.name} for all Adventurers!`,
-                            category: 'story',
-                          });
+                          pushLocalToast(
+                            subAction === 'stage_cutscene'
+                              ? {
+                                  title: 'CUTSCENE STAGED',
+                                  message: `Prepared "${csTitle.trim() || 'Cutscene'}" in ${active.name} (hidden from Adventurers until presented).`,
+                                  category: 'info',
+                                }
+                              : {
+                                  title: 'CUTSCENE PRESENTED',
+                                  message: `${csVisitorName.trim() || 'Visitor'} now enters ${active.name} for all Adventurers!`,
+                                  category: 'story',
+                                },
+                          );
                         }
                       } finally {
                         setCsBusy(false);
                       }
-                    }}
-                  >
-                    {csBusy ? 'Presenting...' : '🎬 Present Cutscene to Party'}
-                  </button>
+                    };
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          id="dm-stage-cutscene-btn"
+                          className="btn btn-sm btn-outline"
+                          disabled={csBusy}
+                          onClick={() => void submitCutscene('stage_cutscene')}
+                        >
+                          🎭 Stage Hidden
+                        </button>
+                        <button
+                          type="button"
+                          id="dm-present-cutscene-btn"
+                          className="btn btn-sm btn-gold"
+                          disabled={csBusy}
+                          onClick={() => void submitCutscene('present_cutscene')}
+                        >
+                          {csBusy ? 'Working...' : '🎬 Present Cutscene to Party'}
+                        </button>
+                      </>
+                    );
+                  })()}
                 </div>
 
                 {(active.eventVisitors || []).length > 0 && (
