@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  DEFAULT_FAMILIAR_CATALOG,
   ITEM_TIER_META,
   SPELL_ELEMENTS,
   computeStatModifier,
@@ -243,7 +244,10 @@ export function PlayerSpellsTab({ ch }: { ch: Character }) {
                   }
                 >
                   <div className="rpg-rarity-bar" style={{ background: resMeta ? resMeta.color : theme.color }} />
-                  {resMeta && (
+                  {sp.summonSpec && (
+                    <span className="spell-summon-badge">SUMMON</span>
+                  )}
+                  {resMeta && !sp.summonSpec && (
                     <span className="rpg-spell-known" style={{ color: resMeta.color, borderColor: resMeta.color, background: 'rgba(5,9,18,0.85)' }}>
                       {resMeta.label}
                     </span>
@@ -262,7 +266,16 @@ export function PlayerSpellsTab({ ch }: { ch: Character }) {
                     {sp.name}
                   </div>
                   <div className="d2-slot-meta" style={{ fontSize: '0.64rem' }}>
-                    {subMetric}
+                    {sp.summonSpec
+                      ? (() => {
+                          const fTpl = (state?.familiarCatalog || DEFAULT_FAMILIAR_CATALOG).find(
+                            (f) => f.id === sp.summonSpec?.familiarTemplateId,
+                          );
+                          return fTpl
+                            ? `${fTpl.name} • ${sp.summonSpec.durationRounds}r • ${sp.rangeSpaces} Sp`
+                            : `Familiar • ${sp.summonSpec.durationRounds}r`;
+                        })()
+                      : subMetric}
                   </div>
                 </button>
               );

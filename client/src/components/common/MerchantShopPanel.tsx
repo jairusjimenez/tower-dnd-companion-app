@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { DEFAULT_MERCHANT_STOCK, type Character, type Settlement } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
-import { CartIcon, CoinIcon } from '../Icons';
+import { CartIcon, CoinIcon, PawIcon, TreatIcon } from '../Icons';
 
 interface MerchantShopPanelProps {
   settlement: Settlement;
@@ -120,9 +120,17 @@ export function MerchantShopPanel({ settlement, character, isDm = false }: Merch
             const canAfford = gold >= item.priceGold;
             return (
               <div key={item.id} className="eh-shop-item">
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                  <strong style={{ fontSize: 13 }}>{item.name}</strong>
-                  <span className="tag tag-gold">{item.priceGold}g</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                  <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    {item.category === 'treat' && <TreatIcon size={13} />}
+                    {item.category === 'pet_egg' && <PawIcon size={13} />}
+                    <span>{item.name}</span>
+                  </strong>
+                  <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                    {item.category === 'treat' && <span className="tag tag-green" style={{ fontSize: 10 }}>Treat</span>}
+                    {item.category === 'pet_egg' && <span className="tag tag-purple" style={{ fontSize: 10 }}>Pet Egg</span>}
+                    <span className="tag tag-gold">{item.priceGold}g</span>
+                  </div>
                 </div>
                 <div className="muted" style={{ fontSize: 11, margin: '4px 0 8px' }}>
                   {item.description}

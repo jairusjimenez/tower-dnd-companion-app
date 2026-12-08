@@ -24,13 +24,15 @@ import {
   BoltIcon,
   BootIcon,
   MoonIcon,
+  PawIcon,
   ShieldIcon,
   SkullIcon,
   TentIcon,
 } from '../Icons';
 import { StatInspectorModal, type InspectedStatTarget } from '../modals/StatInspectorModal';
+import { PlayerPetsSubTab } from './PlayerPetsSubTab';
 
-type StatsSubTab = 'attributes' | 'passives' | 'history';
+type StatsSubTab = 'attributes' | 'passives' | 'pets' | 'history';
 
 type InspectKey =
   | { kind: 'attribute'; key: string }
@@ -605,6 +607,17 @@ export function PlayerStatsTab({
         <button
           type="button"
           role="tab"
+          aria-selected={subTab === 'pets'}
+          className={`rpg-spell-tab-btn readonly-allow ${subTab === 'pets' ? 'active' : ''}`}
+          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
+          onClick={() => setSubTab('pets')}
+        >
+          <PawIcon size={13} />
+          <span>Pets ({(ch.pets || []).length})</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={subTab === 'history'}
           className={`rpg-spell-tab-btn readonly-allow ${subTab === 'history' ? 'active' : ''}`}
           onClick={() => setSubTab('history')}
@@ -930,6 +943,11 @@ export function PlayerStatsTab({
             </div>
           </details>
         </section>
+      )}
+
+      {/* TAB 2.5: COMPANION PETS */}
+      {subTab === 'pets' && (
+        <PlayerPetsSubTab ch={ch} isInCombat={Boolean(state && isPartyInCombat(state))} />
       )}
 
       {/* TAB 3: HISTORY */}
