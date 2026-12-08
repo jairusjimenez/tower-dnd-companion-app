@@ -2,9 +2,13 @@ import crypto from 'node:crypto';
 import {
   BUILDING_BLUEPRINTS,
   DEFAULT_MERCHANT_STOCK,
+  DEFAULT_PET_CATALOG,
+  DEFAULT_TREAT_CATALOG,
   STARTER_JOB_CATALOG,
   computeSettlementTier,
   computeStandingTier,
+  createPetFromTemplate,
+  getMaxActivePets,
   resolveJobDefinition,
   type BeatUnlockReward,
   type CityQuest,
@@ -16,6 +20,7 @@ import {
   type StoryBeat,
 } from '../../../shared';
 import type { ActionRequestContext } from '../actions/types';
+import { addTreatToInventory } from '../actions/companionActions';
 import { manifestCityFromPrompt } from './cityCrafter';
 import {
   applyGoldBonus,
@@ -183,6 +188,44 @@ export function sanitizeBeatUnlockRewards(raw: unknown): BeatUnlockReward[] {
         beatReduction,
         ...(residentName ? { residentName } : {}),
         ...(targetSettlementId ? { targetSettlementId } : {}),
+        label,
+        ...deliveryMeta,
+      });
+    } else if (kind === 'pet') {
+      const petTemplateId = String(item.petTemplateId || DEFAULT_PET_CATALOG[0]?.id || '').trim().slice(0, 60);
+      if (!petTemplateId) continue;
+      const petName = typeof item.petName === 'string' && item.petName.trim() ? item.petName.trim().slice(0, 40) : undefined;
+      const level = Number.isFinite(Number(item.level)) ? Math.max(1, Math.trunc(Number(item.level))) : undefined;
+      const recipientCharacterId =
+        typeof item.recipientCharacterId === 'string' && item.recipientCharacterId.trim()
+          ? item.recipientCharacterId.trim().slice(0, 60)
+          : null;
+      const label = String(item.label || petName || 'Companion Pet').trim().slice(0, 120);
+      out.push({
+        id,
+        kind: 'pet',
+        petTemplateId,
+        ...(petName ? { petName } : {}),
+        ...(level ? { level } : {}),
+        recipientCharacterId,
+        label,
+        ...deliveryMeta,
+      });
+    } else if (kind === 'treat') {
+      const treatId = String(item.treatId || DEFAULT_TREAT_CATALOG[0]?.id || '').trim().slice(0, 60);
+      if (!treatId) continue;
+      const qty = Math.max(1, Math.min(20, Math.trunc(Number(item.qty || 1))));
+      const recipientCharacterId =
+        typeof item.recipientCharacterId === 'string' && item.recipientCharacterId.trim()
+          ? item.recipientCharacterId.trim().slice(0, 60)
+          : null;
+      const label = String(item.label || `${qty}× Companion Treat`).trim().slice(0, 120);
+      out.push({
+        id,
+        kind: 'treat',
+        treatId,
+        qty,
+        recipientCharacterId,
         label,
         ...deliveryMeta,
       });
@@ -611,6 +654,53 @@ export function grantUnlockRewardList(
       }
       settlement.settlementTier = computeSettlementTier(settlement);
       unlockedLabels.push(reward.label);
+    } else if (reward.kind === 'pet') {
+      const targetId = reward.recipientCharacterId ? String(reward.recipientCharacterId) : '';
+      const ch = targetId ? ctx.state.characters?.[targetId] : undefined;
+      if (!ch) {
+        pushSystemToast(ctx, {
+          title: 'UNASSIGNED PET UNLOCK',
+          message: `Beat unlock "${reward.label}" has no designated Adventurer — grant it manually from DM Companions.`,
+          category: 'info',
+          target: 'dm',
+        });
+      } else {
+        const catalog =
+          ctx.state.petCatalog && ctx.state.petCatalog.length > 0 ? ctx.state.petCatalog : DEFAULT_PET_CATALOG;
+        const tpl = catalog.find((p) => p.id === reward.petTemplateId) || catalog[0];
+        if (tpl) {
+          const pet = createPetFromTemplate(tpl, {
+            level: Math.min(ch.level, Math.max(1, Number(reward.level || 1))),
+            name: reward.petName,
+            obtainedFrom: sourceLabel,
+          });
+          ch.pets = Array.isArray(ch.pets) ? ch.pets : [];
+          ch.activePetIds = Array.isArray(ch.activePetIds) ? ch.activePetIds : [];
+          ch.pets.push(pet);
+          if (ch.activePetIds.length < getMaxActivePets(ch.level)) {
+            ch.activePetIds.push(pet.id);
+          }
+          logPlayerHistory(ctx.state, ch.id, 'loot', `Unlocked Pet ${pet.name} from "${sourceLabel}"`);
+          unlockedLabels.push(`${reward.label} (${ch.name})`);
+        }
+      }
+    } else if (reward.kind === 'treat') {
+      const targetId = reward.recipientCharacterId ? String(reward.recipientCharacterId) : '';
+      const ch = targetId ? ctx.state.characters?.[targetId] : undefined;
+      if (!ch) {
+        pushSystemToast(ctx, {
+          title: 'UNASSIGNED TREAT UNLOCK',
+          message: `Beat unlock "${reward.label}" has no designated Adventurer — grant it manually from DM Companions.`,
+          category: 'info',
+          target: 'dm',
+        });
+      } else {
+        const added = addTreatToInventory(ch, reward.treatId, Number(reward.qty || 1));
+        if (added) {
+          logPlayerHistory(ctx.state, ch.id, 'loot', `Received ${added.qty}× ${added.itemName} from "${sourceLabel}"`);
+          unlockedLabels.push(`${added.qty}× ${added.itemName} (${ch.name})`);
+        }
+      }
     } else if (reward.kind === 'builder_pact') {
       const settlement = resolveTargetHomeSettlement(reward.targetSettlementId);
       settlement.builderPacts = settlement.builderPacts || [];

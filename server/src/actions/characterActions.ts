@@ -30,6 +30,7 @@ import {
   syncCharacterDerived,
 } from '../services/gameHelpers';
 import type { ActionRequestContext, ActionResult } from './types';
+import { restorePetsOnRest, shareXpToActivePets } from './companionActions';
 
 export function updateCharacterAction(ctx: ActionRequestContext, payload: Record<string, unknown>): ActionResult {
   const { ch, error } = resolveAuthorizedCharacter(
@@ -75,6 +76,12 @@ export function updateCharacterAction(ctx: ActionRequestContext, payload: Record
   if (ctx.role === 'dm' && Array.isArray(p.passives)) {
     ch.passives = p.passives as Character['passives'];
     recalculateCharacterAcAndDr(ctx.state, ch);
+  }
+  if (ctx.role === 'dm' && Array.isArray(p.pets)) {
+    ch.pets = p.pets as Character['pets'];
+  }
+  if (ctx.role === 'dm' && Array.isArray(p.activePetIds)) {
+    ch.activePetIds = p.activePetIds as string[];
   }
   if (p.currency && typeof p.currency === 'object') ch.currency = { ...ch.currency, ...(p.currency as { gold?: number; manaStones?: number }) };
   if (Array.isArray(p.conditions)) ch.conditions = p.conditions as string[];
@@ -577,6 +584,7 @@ export function grantXpAction(ctx: ActionRequestContext, payload: Record<string,
     const ch = ctx.state.characters[cid];
     if (!ch) continue;
     outcomes[cid] = grantXpToCharacter(ctx.state, ch, xpAmt);
+    shareXpToActivePets(ctx.state, ch, xpAmt);
   }
   commitState(ctx);
   return { ok: true, outcomes };
@@ -631,6 +639,7 @@ export function restAction(ctx: ActionRequestContext, payload: Record<string, un
     }
 
     recalculateCharacterAcAndDr(ctx.state, ch);
+    restorePetsOnRest(ch, sub === 'short_rest' ? 'short' : 'long');
     syncCharacterDerived(ctx, ch.id);
     restedIds.push(ch.id);
     targetIdSet.add(ch.id);

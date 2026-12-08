@@ -3,6 +3,7 @@ import {
   BUILDING_BLUEPRINTS,
   CRAFTING_RECIPES,
   DEFAULT_MERCHANT_STOCK,
+  DEFAULT_PET_CATALOG,
   SETTLEMENT_CAMPFIRE_SPOTS,
   SETTLEMENT_MAP_COLS,
   SETTLEMENT_MAP_ROWS,
@@ -16,8 +17,10 @@ import {
   computeSettlementTier,
   computeSettlementWalkPath,
   computeStandingTier,
+  createPetFromTemplate,
   generateArenaTerrainFromPrompt,
   getCutscenePresetById,
+  getMaxActivePets,
   getSettlementPlotAtCell,
   inferSettlementRoleFromLabel,
   isPartyInCombat,
@@ -62,6 +65,7 @@ import {
 import { grantUnlockRewardList } from '../services/beatUnlocks';
 import { createDefaultBeatArena } from '../store/initialState';
 import { createMainQuestFromVisitorOffer } from './questActions';
+import { restorePetsOnRest } from './companionActions';
 import type { ActionRequestContext, ActionResult } from './types';
 
 const VALID_BUILDING_TYPES: SettlementBuildingType[] = ['wall', 'forge', 'alchemy_lab', 'arcane_study', 'inn', 'shrine'];
@@ -2090,6 +2094,7 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
       ch.mp = Math.min(ch.maxMp, ch.mp + Math.ceil(missingMp * 0.5));
       settlement.restedCharacterIdsByBeat[restKey] = [...already, ch.id];
       recalculateCharacterAcAndDr(ctx.state, ch);
+      restorePetsOnRest(ch, 'short');
       syncCharacterDerived(ctx, ch.id);
       logPlayerHistory(ctx.state, ch.id, 'system', `Camp Rest at ${settlement.name} Resting Station (+50% missing HP/MP)`);
       recordChronicleEvent(ctx.state, {
@@ -2110,6 +2115,7 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
     ch.combatPassiveFlags = {};
     settlement.restedCharacterIdsByBeat[restKey] = [...already, ch.id];
     recalculateCharacterAcAndDr(ctx.state, ch);
+    restorePetsOnRest(ch, 'long');
     syncCharacterDerived(ctx, ch.id);
     logPlayerHistory(ctx.state, ch.id, 'system', `Rested at ${settlement.name} Sanctuary Inn (Full HP/MP + ${tempBonus} Temp HP)`);
     recordChronicleEvent(ctx.state, {
@@ -2202,6 +2208,30 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
       shopItem.stock -= 1;
     }
 
+    if (shopItem.category === 'pet_egg' && shopItem.petTemplateId) {
+      const catalog =
+        ctx.state.petCatalog && ctx.state.petCatalog.length > 0 ? ctx.state.petCatalog : DEFAULT_PET_CATALOG;
+      const tpl = catalog.find((p) => p.id === shopItem.petTemplateId) || catalog[0];
+      if (tpl) {
+        const pet = createPetFromTemplate(tpl, { level: 1, obtainedFrom: `Hatched from ${merchant.name}` });
+        ch.pets = Array.isArray(ch.pets) ? ch.pets : [];
+        ch.activePetIds = Array.isArray(ch.activePetIds) ? ch.activePetIds : [];
+        ch.pets.push(pet);
+        if (ch.activePetIds.length < getMaxActivePets(ch.level)) {
+          ch.activePetIds.push(pet.id);
+        }
+        logPlayerHistory(ctx.state, ch.id, 'loot', `Bought ${shopItem.name} from ${merchant.name} for ${price}g -> Hatched ${pet.name}!`);
+        pushSystemToast(ctx, {
+          title: 'PET EGG HATCHED!',
+          message: `${ch.name} bought ${shopItem.name} and bonded with ${pet.name}!`,
+          category: 'loot',
+          target: ch.id,
+        });
+        commitState(ctx);
+        return { ok: true, character: ch, settlement, purchased: shopItem, pet };
+      }
+    }
+
     ch.inventory = ch.inventory || [];
     const invCategory = shopItem.category === 'gear' ? 'relic' : shopItem.category;
     const invItem = createInventoryItem({
@@ -2214,6 +2244,9 @@ export function settlementAction(ctx: ActionRequestContext, payload: Record<stri
       ...(shopItem.damageFormula ? { damageDice: shopItem.damageFormula } : {}),
       ...(shopItem.healAmount ? { healHp: shopItem.healAmount } : {}),
       ...(shopItem.mpRestore ? { healMp: shopItem.mpRestore } : {}),
+      ...(shopItem.treatIntimacyXp ? { treatIntimacyXp: shopItem.treatIntimacyXp } : {}),
+      ...(shopItem.treatTameBonus ? { treatTameBonus: shopItem.treatTameBonus } : {}),
+      ...(shopItem.treatHealHp ? { treatHealHp: shopItem.treatHealHp } : {}),
     });
     const normStackCat = (cat?: string) => {
       const c = String(cat || '').trim().toLowerCase();

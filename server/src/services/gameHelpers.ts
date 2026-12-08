@@ -759,6 +759,8 @@ export function createNewCharacterRecord(
     portraitStyle: 'Korean Manhwa Webtoon',
     portraitUrl: '',
     artHistory: [],
+    pets: [],
+    activePetIds: [],
   };
   char.portraitUrl = generateSvgPortraitDataUri(prompt, char.portraitStyle, char);
   char.artHistory = [{ id: `art-${id}-init`, prompt, style: char.portraitStyle, url: char.portraitUrl, createdAt: new Date().toISOString() }];

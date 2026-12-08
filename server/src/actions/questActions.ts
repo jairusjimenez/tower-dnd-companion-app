@@ -18,6 +18,7 @@ import {
   syncCharacterDerived,
 } from '../services/gameHelpers';
 import type { ActionRequestContext, ActionResult } from './types';
+import { shareXpToActivePets } from './companionActions';
 
 function ensureMainQuestsArray(ctx: ActionRequestContext): CampaignQuest[] {
   ctx.state.mainQuests = ctx.state.mainQuests || [];
@@ -84,7 +85,10 @@ function completeMainQuestWithRewards(ctx: ActionRequestContext, quest: Campaign
 
   for (const ch of actualRecipients) {
     if (!ch) continue;
-    if (xpAmt > 0) grantXpToCharacter(ctx.state, ch, xpAmt);
+    if (xpAmt > 0) {
+      grantXpToCharacter(ctx.state, ch, xpAmt);
+      shareXpToActivePets(ctx.state, ch, xpAmt);
+    }
     let actualGold = 0;
     if (goldAmt > 0) {
       actualGold = applyGoldBonus(ch, goldAmt, false);

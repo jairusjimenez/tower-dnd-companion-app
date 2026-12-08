@@ -44,6 +44,7 @@ import { settlementAction } from './settlementActions';
 import { settlementBuildAction } from './settlementBuildActions';
 import { awakenJobAction, explorationHubAction } from './explorationHubActions';
 import { questAction } from './questActions';
+import { petAction } from './companionActions';
 import type { ActionRequestContext, ActionResult } from './types';
 
 const ActionEnvelopeSchema = z.object({
@@ -98,6 +99,7 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
   exploration_hub_action: explorationHubAction,
   awaken_job: awakenJobAction,
   quest_action: questAction,
+  pet_action: petAction,
 };
 
 export async function dispatchAction(ctx: ActionRequestContext, rawBody: unknown): Promise<ActionResult> {

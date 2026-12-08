@@ -8659,6 +8659,171 @@ BOSS BATTLE: DEFEAT THE PIG KING - BOARDARIUS
     }
     console.log('ALL 51 PRODUCTION TEST SUITES PASSED!');
   }
+
+  // =========================================================================
+  // SUITE 52: Pet Management, Treats, Evolution, Rest & Single-Recipient Beat Unlocks
+  // =========================================================================
+  {
+    console.log('--- Running Suite 52: Pet Lifecycle, Treats, Evolution, Rest & Beat Unlocks ---');
+    const t2Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tower-s52-'));
+    const { app: t2App } = await buildApp({
+      dataDir: t2Dir,
+      stateFile: path.join(t2Dir, 'state.json'),
+      backupDir: path.join(t2Dir, 'backups'),
+      dmPasscode: 'dm123',
+    });
+    await t2App.listen({ port: 0, host: '127.0.0.1' });
+    const t2Url = `http://127.0.0.1:${(t2App.server.address() as AddressInfo).port}`;
+    try {
+      const dm = new CookieClient(t2Url);
+      const p1 = new CookieClient(t2Url);
+      const p2 = new CookieClient(t2Url);
+      assert.strictEqual((await dm.post('/api/auth/login', { identifier: 'admin', password: 'dm123' })).status, 200);
+      await dm.action('session_control', { action: 'start' });
+
+      await dm.action('dm_manage_invites', { subAction: 'add', email: 'p1_52@tower.gg', characterId: '__new__', characterName: 'Aria', race: 'Human', className: 'Warrior' });
+      await dm.action('dm_manage_invites', { subAction: 'add', email: 'p2_52@tower.gg', characterId: '__new__', characterName: 'Bram', race: 'Human', className: 'Mage' });
+      assert.strictEqual((await p1.post('/api/auth/login', { identifier: 'p1_52@tower.gg', password: 'play1234' })).status, 200);
+      assert.strictEqual((await p2.post('/api/auth/login', { identifier: 'p2_52@tower.gg', password: 'play1234' })).status, 200);
+      const s52Init = (await dm.get('/api/state')).data;
+      const p1Id = s52Init.playerAccounts['p1_52@tower.gg'].characterId as string;
+      const p2Id = s52Init.playerAccounts['p2_52@tower.gg'].characterId as string;
+
+      // 1. Player cannot call dm_grant_pet (403)
+      const pGrantForbidden = await p1.action('pet_action', {
+        subAction: 'dm_grant_pet',
+        characterId: p1Id,
+        templateId: 'pet-ember-pup',
+      });
+      assert.strictEqual(pGrantForbidden.status, 403, 'Player must not grant pets');
+
+      // DM grants 2 pets to Lv 1 Aria
+      const g1 = await dm.action('pet_action', { subAction: 'dm_grant_pet', characterId: p1Id, templateId: 'pet-ember-pup', name: 'Blaze' });
+      assert.strictEqual(g1.status, 200, 'DM grant pet 1 should succeed');
+      const pet1Id = g1.data.pet.id as string;
+      const g2 = await dm.action('pet_action', { subAction: 'dm_grant_pet', characterId: p1Id, templateId: 'pet-moss-tortoise', name: 'Shellby' });
+      assert.strictEqual(g2.status, 200, 'DM grant pet 2 should succeed');
+      const pet2Id = g2.data.pet.id as string;
+
+      // Cross-player RBAC: Bram cannot command Aria's pet
+      const spoofRename = await p2.action('pet_action', { subAction: 'rename', characterId: p1Id, petId: pet1Id, name: 'Stolen' });
+      assert.strictEqual(spoofRename.status, 403, 'Cross-player pet_action must return 403');
+
+      // Lv 1 cap = 1 active pet
+      const act1 = await p1.action('pet_action', { subAction: 'set_active', petId: pet1Id, active: true });
+      assert.strictEqual(act1.status, 200);
+      const act2Blocked = await p1.action('pet_action', { subAction: 'set_active', petId: pet2Id, active: true });
+      assert.strictEqual(act2Blocked.status, 400, 'Lv 1 Adventurer cannot activate 2nd pet');
+
+      // Raise Aria to Lv 10 -> can activate 2nd pet
+      await dm.action('update_character', { characterId: p1Id, updates: { level: 10 } });
+      const act2Ok = await p1.action('pet_action', { subAction: 'set_active', petId: pet2Id, active: true });
+      assert.strictEqual(act2Ok.status, 200, 'Lv 10 Adventurer can activate 2nd pet');
+
+      // 2. Grant Treats & feed to reach Intimacy Lv 3
+      const gtRes = await dm.action('pet_action', { subAction: 'dm_grant_treat', characterId: p1Id, treatId: 'treat-spirit-berry-tart', qty: 4 });
+      assert.strictEqual(gtRes.status, 200);
+      const stBeforeFeed = (await dm.get('/api/state')).data;
+      const treatItem = stBeforeFeed.characters[p1Id].inventory.find((it: any) => it.category === 'treat');
+      assert.ok(treatItem && treatItem.qty >= 4, 'Treat item must be in inventory');
+
+      // Feed 2 Spirit Berry Tarts (+240 intimacy XP -> Intimacy Lv 3+)
+      await p1.action('pet_action', { subAction: 'feed_treat', petId: pet1Id, itemId: treatItem.id });
+      const feed2 = await p1.action('pet_action', { subAction: 'feed_treat', petId: pet1Id, itemId: treatItem.id });
+      assert.strictEqual(feed2.status, 200);
+      assert.ok(feed2.data.pet.intimacyLevel >= 3, 'Feeding treats must raise intimacyLevel to >= 3');
+
+      // Evolve fails at Lv 1 (below Lv 10)
+      const evoTooLow = await p1.action('pet_action', { subAction: 'evolve', petId: pet1Id });
+      assert.strictEqual(evoTooLow.status, 400, 'Must reject evolution below Pet Lv 10');
+
+      // grant_xp shares 100% XP to active pet, clamped at owner.level (10)
+      const xpGrant = await dm.action('grant_xp', { characterId: p1Id, xp: 99999 });
+      assert.strictEqual(xpGrant.status, 200);
+      const stAfterXp = (await dm.get('/api/state')).data;
+      const petAfterXp = stAfterXp.characters[p1Id].pets.find((p: any) => p.id === pet1Id);
+      assert.strictEqual(petAfterXp.level, 10, 'Active pet must auto-level via grant_xp and clamp at owner.level (10)');
+      const preEvoMaxHp = petAfterXp.maxHp;
+
+      // Evolve succeeds at Lv 10 + Intimacy 3 -> Stage 1 (Awakened)
+      const evoOk = await p1.action('pet_action', { subAction: 'evolve', petId: pet1Id });
+      assert.strictEqual(evoOk.status, 200, 'Evolution Stage 1 must succeed at Lv 10 + Intimacy 3');
+      assert.strictEqual(evoOk.data.pet.evolutionStage, 1);
+      assert.ok(evoOk.data.pet.maxHp > preEvoMaxHp, 'Awakened evolution must scale stats');
+      assert.ok(evoOk.data.pet.spells.length >= 2, 'Awakened evolution must unlock 2nd spell');
+
+      // Stage 2 rejected below Lv 35 + Intimacy 6
+      const evo2TooLow = await p1.action('pet_action', { subAction: 'evolve', petId: pet1Id });
+      assert.strictEqual(evo2TooLow.status, 400, 'Stage 2 evolution must reject below Lv 35 + Intimacy 6');
+
+      // 3. Rest recovery & out-of-combat potion revive on fainted pet
+      // Faint pet1 via DM update or direct helper? Let's test via DM update_character pets array
+      const curPets = (await dm.get('/api/state')).data.characters[p1Id].pets;
+      curPets[0].hp = 0;
+      curPets[0].mp = 0;
+      curPets[0].fainted = true;
+      await dm.action('update_character', { characterId: p1Id, updates: { pets: curPets } });
+      const shortRest = await p1.action('rest_action', { subAction: 'short_rest' });
+      assert.strictEqual(shortRest.status, 200);
+      const petAfterShort = (await dm.get('/api/state')).data.characters[p1Id].pets.find((p: any) => p.id === pet1Id);
+      assert.strictEqual(petAfterShort.fainted, false, 'Short rest must revive fainted pet');
+      assert.ok(petAfterShort.hp >= Math.ceil(petAfterShort.maxHp * 0.5), 'Short rest restores >= 50% HP');
+
+      const longRest = await p1.action('rest_action', { subAction: 'long_rest' });
+      assert.strictEqual(longRest.status, 200);
+      const petAfterLong = (await dm.get('/api/state')).data.characters[p1Id].pets.find((p: any) => p.id === pet1Id);
+      assert.strictEqual(petAfterLong.hp, petAfterLong.maxHp, 'Long rest restores 100% HP');
+      assert.strictEqual(petAfterLong.mp, petAfterLong.maxMp, 'Long rest restores 100% MP');
+
+      // Out-of-combat potion revive on fainted pet
+      const petsForPotion = (await dm.get('/api/state')).data.characters[p1Id].pets;
+      petsForPotion[0].hp = 0;
+      petsForPotion[0].fainted = true;
+      await dm.action('update_character', { characterId: p1Id, updates: { pets: petsForPotion } });
+      const potionItem = (await dm.get('/api/state')).data.characters[p1Id].inventory.find((it: any) => Number(it.healHp || 0) > 0);
+      assert.ok(potionItem, 'Starter character should have a healing potion');
+      const potRes = await p1.action('pet_action', { subAction: 'use_potion_on_pet', petId: pet1Id, itemId: potionItem.id });
+      assert.strictEqual(potRes.status, 200, 'Out-of-combat potion must revive fainted pet');
+      assert.strictEqual(potRes.data.pet.fainted, false);
+      assert.ok(potRes.data.pet.hp > 0);
+
+      // 4. Single-recipient BeatUnlockReward { kind: 'pet', recipientCharacterId: p2Id }
+      const p1PetsBeforeBeat = (await dm.get('/api/state')).data.characters[p1Id].pets.length;
+      const p2PetsBeforeBeat = (await dm.get('/api/state')).data.characters[p2Id].pets.length;
+      const beatRes = await dm.action('story_action', {
+        subAction: 'add_beat',
+        beatType: 'narration',
+        title: '1F • Stray Fox Encounter',
+        floor: 1,
+        presentNow: true,
+        completionUnlocks: [
+          {
+            id: 'unlock-fox-1',
+            kind: 'pet',
+            petTemplateId: 'pet-umbra-kit',
+            petName: 'Shadow',
+            recipientCharacterId: p2Id,
+            label: 'Umbra Fox Pet',
+          },
+        ],
+      });
+      assert.strictEqual(beatRes.status, 200);
+      const resolveBeat = await dm.action('story_action', {
+        subAction: 'set_status',
+        beatId: beatRes.data.beat.id,
+        status: 'resolved',
+      });
+      assert.strictEqual(resolveBeat.status, 200);
+      const stAfterBeat = (await dm.get('/api/state')).data;
+      assert.strictEqual(stAfterBeat.characters[p1Id].pets.length, p1PetsBeforeBeat, 'Non-recipient Adventurer must NOT receive single-recipient Pet unlock');
+      assert.strictEqual(stAfterBeat.characters[p2Id].pets.length, p2PetsBeforeBeat + 1, 'DM-designated recipient Adventurer must receive 1 Pet');
+
+      console.log('ALL 52 PRODUCTION TEST SUITES PASSED!');
+    } finally {
+      await t2App.close();
+      fs.rmSync(t2Dir, { recursive: true, force: true });
+    }
+  }
 }
 
 runTests().catch((err) => {
