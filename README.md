@@ -42,7 +42,7 @@ A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** vi
 
 ---
 
-## What's Implemented (`Version 1.3`)
+## What's Implemented (`Version 1.4`)
 
 ### 1. Security, Signed Cookie Sessions & RBAC Onboarding
 - **Two-Step Authentication (`The Tower — DnD Companion App`)**: Clean glassmorphic **Username or Email -> Password** login flow with **no mock accounts or demo quick-login shortcuts**.
@@ -193,6 +193,13 @@ A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** vi
 - **Settlement Cutscene Engine & Bloodied Mercenary (`shared/settlementCutscenes.ts`, `SettlementMapCanvas`)**: DMs can **Stage Hidden** (`🎭 Stage Hidden`, spoiler-masked from Adventurers via `filterStateForClient` until revealed) or **Present Cutscene to Party** for gate-to-campfire cutscenes featuring asymmetric limping motion (`evaluateLimpStepMotion`), progressive crimson blood-drip trails, ambient pulsing wounded auras & crimson `!` visitor beacons (`prefers-reduced-motion` aware), Session Generator hook extraction (`AFTER SETTLEMENT CREATION` / `THE DARK JOURNEY` / `BLOODIED MERCENARY`), and interactive dialogue with party consensus voting to unlock Main Quest #2 (*The Dark Journey*).
 - **Modern RPG UI/UX Polish (`Icons.tsx`, `base.css`)**: Added `Rajdhani` (`--font-display`) headings and `tabular-nums` stat/gold/vote readouts, unified `:root` color tokens across modals and canvas overlays, upgraded `JobPickerModal` and `QuestJournalModal` to mobile bottom sheets with pinned headers, replaced UI emojis in headers/pills/buttons with uniform `currentColor` stroke SVGs, added tactile press & callout-pulse micro-interactions (`prefers-reduced-motion` aware), styled dark scrollbars + `--cyan`/`--gold` input focus glows, and fixed bottom-nav scroll clearance and `375px` mobile hero header spacing.
 
+### 20. Pets, Treats, Evolution, In-Combat Taming & Summoned Familiars (`Version 1.4`)
+- **Permanent Bonded Pets (`shared/companions.ts`, `companionActions.ts`, `PlayerPetsSubTab`)**: Adventurers can bond with permanent **Pets** via DM grants, single-recipient Story Beat unlocks (`recipientCharacterId`), Merchant Pet Eggs, or In-Combat Taming. Pets auto-deploy onto combat arenas on open tiles, roll their own Initiative turns, auto-grow with `100%` shared combat/quest/`grant_xp` XP (clamped at `owner.level`), faint at `0 HP` (recovering via Short/Long Rest or out-of-combat healing potions with no permadeath), and **auto-retreat** if their owner drops to `0 HP`.
+- **Treats, Intimacy & 3-Stage Evolution**: Stackable **Treats** (`Common` *Tower Jerky* through `Legendary` *Celestial Nectar Drop*, stocked at Settlement Merchants and grantable by the DM) raise Pet **Intimacy (`1–10`)** and heal awake Pets out of combat. Meeting **Pet Lv 10 + Intimacy 3** unlocks **Stage 1 (*Awakened*, `1.25×` stats + 2nd spell)** and **Pet Lv 35 + Intimacy 6** unlocks **Stage 2 (*Sovereign*, `1.55×` stats + signature 3rd spell)**.
+- **In-Combat Taming (`PlayerCombatHud` Items Drawer)**: On their turn, Adventurers can throw a Treat at any weakened tamable monster (`≤30% HP`, within `3` spaces; Bosses default `tamable: false`) to roll `1d20 + max(PER, LUCK) mod + treatTameBonus` vs `DC 10 + floor/2`, converting the monster into a permanent `PlayerPet` with an auto-generated 3-stage evolution chain.
+- **Spell- & Monster-Summoned Familiars**: 6 elemental **Summon Spells** in the Tower Grimoire and **Monster Summon Skills** conjure temporary **Familiars** (`Ember Sprite`, `Stone Golem`, `Gale Hawk`, `Frost Owl`, `Radiant Wisp`, `Shadow Hound`, `Bone Imp`, `Corrupted Shade`, `Venom Spiderling`, `Iron Sentinel`, plus DM custom templates) onto open arena tiles for `3–5` rounds with their own Initiative turns, ethereal canvas rings + `Nr` round pips, and automatic despawn on expiry, `0 HP`, summoner defeat, or beat end (Enemy Familiars award `0` XP/Gold/Chests and are HP-masked from players until observed).
+- **Level-Scaled Caps, Direct AC/DR & Seamless HUD Control**: Hybrid board caps allow `1` active Pet + `1` active Familiar below Level/Floor `10` and `2` Pets + `2` Familiars at Level/Floor `10+`. Attacks *against* Pets/Familiars and attacks *by* Enemy Familiars resolve **directly against AC/DR** (zero reaction modal spam). `PlayerCombatHud` automatically switches to the active Pet or Ally Familiar on its turn without adding a 6th dock button, while **DM Sanctum → Companions** and the **AI Familiars** toggle in `DmCombatHud` let DMs forge, grant, or automate Familiar turns.
+
 ---
 
 ## Tech Stack & Project Structure
@@ -215,12 +222,13 @@ dnd-vtt/
 │   ├── settlements.ts          # Building blueprints, 2D clearing/city plots & crafting recipes
 │   ├── settlementCutscenes.ts  # Cutscene presets, blood-drip/trail metadata & notes quest extractor
 │   ├── jobs.ts                 # Campaign Job registry, starter skills/spells & default merchant stock
+│   ├── companions.ts           # Pet, Familiar & Treat catalogs, level caps, evolution, taming & BFS tile placement
 │   └── index.ts
 ├── server/src/                 # Fastify backend
 │   ├── index.ts / app.ts / config.ts
 │   ├── auth/                   # scrypt passwords & HMAC-SHA256 HttpOnly cookie sessions
 │   ├── routes/                 # /health, /api/auth/*, /api/state, /api/events, /api/action
-│   ├── actions/                # Zod-validated handlers (session, combat, character, item, map, story, quest)
+│   ├── actions/                # Zod-validated handlers (session, combat, character, item, map, story, quest, companion)
 │   ├── services/               # dice, art, deities, aiDm, narrator, beatUnlocks, crafters (beat/city/monster/npc/spell/treasure), terrainEffects
 │   ├── realtime/               # Role- & character-filtered SSE broadcaster
 │   └── store/                  # initialState, filterState/per-player masking, JsonStateRepository
@@ -237,7 +245,7 @@ dnd-vtt/
 │       ├── components/         # auth/, onboarding/, player/, dm/, arena/ (PlayerCombatHud, DmCombatHud), modals/, common/
 │       └── styles/             # base.css, login.css, layout.css, game.css, modules/ (dm-mobile.css, combat-modals.css, ...)
 ├── tests/
-│   └── integration.test.ts     # 50 unit, persistence, RBAC, Biome Cities, Forges, Chests, Settlement Build, Exploration Hub, Region Arc, Main Quests, Cutscenes & Playtest Regression suites
+│   └── integration.test.ts     # 55 unit, persistence, RBAC, Biome Cities, Forges, Chests, Settlement Build, Exploration Hub, Region Arc, Main Quests, Cutscenes, Pets & Familiars suites
 ├── package.json / tsconfig.base.json / tsconfig.server.json
 ├── Dockerfile                  # Multi-stage Node 20 Alpine production build
 ├── render.yaml                 # Render Web Service blueprint
@@ -290,7 +298,7 @@ npm run dev:client
 npm run typecheck
 npm test
 ```
-(`npm test` runs `tsx tests/integration.test.ts` across all 50 suites: shared rules/determinism, `JsonStateRepository` atomic persistence & backup recovery, HttpOnly cookie RBAC & security headers, per-player Observe masking, tactical terrain & elemental combos, Biome Cities & politics, DM Forges, 6 Special Dungeon Chests, Tower Laws & Constellations, Session Chronicle MVP Studio, Combat Integrity, Session Generator, Settlement Build Beat, Exploration Hub / Job Awakening / Camp Merchant, Region Arc / Beat Completion Unlocks / Builder Pacts / Founding Spawn City, Chapter 1 Playtest P0/P1/P2 regressions, and Main Quests / Naming Poll / Royal Turn-Ins / Settlement Cutscenes.)
+(`npm test` runs `tsx tests/integration.test.ts` across all 55 suites: shared rules/determinism, `JsonStateRepository` atomic persistence & backup recovery, HttpOnly cookie RBAC & security headers, per-player Observe masking, tactical terrain & elemental combos, Biome Cities & politics, DM Forges, 6 Special Dungeon Chests, Tower Laws & Constellations, Session Chronicle MVP Studio, Combat Integrity, Session Generator, Settlement Build Beat, Exploration Hub / Job Awakening / Camp Merchant, Region Arc / Beat Completion Unlocks / Builder Pacts / Founding Spawn City, Chapter 1 Playtest P0/P1/P2 regressions, Main Quests / Naming Poll / Royal Turn-Ins / Settlement Cutscenes, and Pets / Treats / Evolution / In-Combat Taming / Summoned Familiars / AI Familiars.)
 
 ---
 
