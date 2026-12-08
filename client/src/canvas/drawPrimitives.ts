@@ -222,7 +222,7 @@ function drawRolePipBadge(
 
 export function drawTokenAvatar(
   ctx: CanvasRenderingContext2D,
-  tok: Pick<MapToken, 'id' | 'name' | 'type' | 'color' | 'label' | 'hiddenFromPlayers' | 'iconId' | 'npcRole'> & { isBoss?: boolean },
+  tok: Pick<MapToken, 'id' | 'name' | 'type' | 'color' | 'label' | 'hiddenFromPlayers' | 'iconId' | 'npcRole' | 'faction' | 'roundsRemaining'> & { isBoss?: boolean },
   cx: number,
   cy: number,
   r: number,
@@ -236,8 +236,11 @@ export function drawTokenAvatar(
   const isMonster = tok.type === 'monster';
   const isNpc = tok.type === 'npc';
   const isPlayer = tok.type === 'player';
+  const isPet = tok.type === 'pet';
+  const isFamiliar = tok.type === 'familiar';
+  const isEnemyFam = isFamiliar && tok.faction === 'enemy';
   const isVisitor = Boolean(motion?.isVisitor);
-  const resolvedIcon: TokenIconId | null = isMonster
+  const resolvedIcon: TokenIconId | null = isMonster || isPet || isFamiliar
     ? tok.iconId || inferMonsterIconId(tok.name)
     : isNpc
       ? tok.iconId || inferNpcIconId(tok.name, tok.npcRole)
@@ -266,15 +269,35 @@ export function drawTokenAvatar(
   if (tiltRad !== 0) ctx.rotate(tiltRad);
   if (scaleX !== 1 || scaleY !== 1) ctx.scale(scaleX, scaleY);
 
-  // Selected / Boss soft outer glow
-  if (selected || boss) {
+  // Selected / Boss / Companion soft outer glow
+  if (selected || boss || isPet || isFamiliar) {
     ctx.save();
-    ctx.shadowColor = boss ? 'rgba(251, 191, 36, 0.8)' : 'rgba(56, 189, 248, 0.75)';
+    ctx.shadowColor = boss
+      ? 'rgba(251, 191, 36, 0.8)'
+      : isPet
+        ? 'rgba(16, 185, 129, 0.72)'
+        : isEnemyFam
+          ? 'rgba(168, 85, 247, 0.78)'
+          : isFamiliar
+            ? 'rgba(34, 211, 238, 0.78)'
+            : 'rgba(56, 189, 248, 0.75)';
     ctx.shadowBlur = Math.max(8, r * 0.6);
     ctx.fillStyle = 'rgba(0, 0, 0, 0.01)';
     ctx.beginPath();
     ctx.arc(0, 0, r + 1.5, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
+  }
+
+  // Ethereal dashed aura ring for summoned Familiars
+  if (isFamiliar) {
+    ctx.save();
+    ctx.strokeStyle = isEnemyFam ? 'rgba(216, 180, 254, 0.82)' : 'rgba(103, 232, 249, 0.85)';
+    ctx.lineWidth = Math.max(1.4, r * 0.11);
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 3.2, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -287,13 +310,19 @@ export function drawTokenAvatar(
   // 3D Metallic Bevel Rim
   const rimPal = selected || boss
     ? { hi: '#fef08a', mid: '#f59e0b', lo: '#78350f' }
-    : isMonster
-      ? { hi: '#fecaca', mid: '#dc2626', lo: '#450a0a' }
-      : isNpc
-        ? { hi: '#a7f3d0', mid: '#10b981', lo: '#064e3b' }
-        : isVisitor
-          ? { hi: '#e9d5ff', mid: '#a855f7', lo: '#4c1d95' }
-          : { hi: '#bae6fd', mid: '#38bdf8', lo: '#0c4a6e' };
+    : isPet
+      ? { hi: '#fde68a', mid: '#10b981', lo: '#064e3b' }
+      : isEnemyFam
+        ? { hi: '#f5d0fe', mid: '#a855f7', lo: '#4c1d95' }
+        : isFamiliar
+          ? { hi: '#a5f3fc', mid: '#22d3ee', lo: '#164e63' }
+          : isMonster
+            ? { hi: '#fecaca', mid: '#dc2626', lo: '#450a0a' }
+            : isNpc
+              ? { hi: '#a7f3d0', mid: '#10b981', lo: '#064e3b' }
+              : isVisitor
+                ? { hi: '#e9d5ff', mid: '#a855f7', lo: '#4c1d95' }
+                : { hi: '#bae6fd', mid: '#38bdf8', lo: '#0c4a6e' };
 
   const rimGrad = ctx.createLinearGradient(-r, -r, r, r);
   rimGrad.addColorStop(0, rimPal.hi);
@@ -370,6 +399,10 @@ export function drawTokenAvatar(
   }
   if (numBadge) {
     drawNumberPip(ctx, numBadge, 0, 0, r);
+  } else if (isFamiliar && tok.roundsRemaining !== undefined) {
+    drawNumberPip(ctx, `${tok.roundsRemaining}r`, 0, 0, r);
+  } else if (isPet) {
+    drawNumberPip(ctx, 'P', 0, 0, r);
   } else if (isPlayer || isNpc) {
     drawRolePipBadge(ctx, tok.npcRole, isPlayer, isVisitor, 0, 0, r);
   }

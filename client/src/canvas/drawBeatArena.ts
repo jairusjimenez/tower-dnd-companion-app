@@ -42,6 +42,11 @@ export type BeatActionMode =
   | 'monster_move'
   | 'monster_attack'
   | 'monster_skill'
+  | 'summon'
+  | 'tame'
+  | 'companion_move'
+  | 'companion_attack'
+  | 'companion_spell'
   | string;
 
 export interface DrawBeatArenaOptions {
@@ -54,6 +59,9 @@ export interface DrawBeatArenaOptions {
   previewAttackAreaModifier?: number;
   previewAimCell?: { x: number; y: number } | null;
   previewSpell?: Spell | null;
+  previewSummonRange?: number;
+  tameEligibleMonsterIds?: Set<string>;
+  activeCompanionId?: string | null;
   session?: SessionIdentity | null;
   state?: FilteredGameState | null;
   hideAxisLabels?: boolean;
@@ -71,6 +79,9 @@ export function drawBeatArenaCanvas({
   previewAttackAreaModifier = undefined,
   previewAimCell = null,
   previewSpell = null,
+  previewSummonRange = 4,
+  tameEligibleMonsterIds,
+  activeCompanionId = null,
   session = null,
   state = null,
   hideAxisLabels = true,
@@ -106,6 +117,91 @@ export function drawBeatArenaCanvas({
   const arenaTokIds = new Set((arena.tokens || []).map((t) => t.id));
   const hasBeatCombatOrder = beatHasMonsters && combatList.some((c) => arenaTokIds.has(c.id));
   const isPlayerTurnOnCanvas = !hasBeatCombatOrder || (activeComb?.id === session?.characterId);
+
+  // Companion move / Summon placement / Tame targeting overlays
+  if (beatActionMode === 'summon' && session?.characterId) {
+    const myTok = (arena.tokens || []).find((t) => t.id === session.characterId);
+    if (myTok) {
+      const sRange = Math.max(1, Number(previewSummonRange || previewSpell?.rangeSpaces || 4));
+      const occupied = new Set((arena.tokens || []).map((t) => `${t.x},${t.y}`));
+      ctx.save();
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.18)';
+      ctx.strokeStyle = 'rgba(103, 232, 249, 0.72)';
+      ctx.lineWidth = 1.2;
+      for (let gx = Math.max(0, myTok.x - sRange); gx <= Math.min(cols - 1, myTok.x + sRange); gx++) {
+        for (let gy = Math.max(0, myTok.y - sRange); gy <= Math.min(rows - 1, myTok.y + sRange); gy++) {
+          if (Math.max(Math.abs(gx - myTok.x), Math.abs(gy - myTok.y)) > sRange) continue;
+          const key = `${gx},${gy}`;
+          if (occupied.has(key) || terrainSet.has(key)) continue;
+          const px = axisPad + gx * cellPx;
+          const py = axisPad + gy * cellPx;
+          ctx.fillRect(px + 1, py + 1, cellPx - 2, cellPx - 2);
+          ctx.strokeRect(px + 1, py + 1, cellPx - 2, cellPx - 2);
+        }
+      }
+      ctx.restore();
+    }
+  } else if (beatActionMode === 'tame' && session?.characterId) {
+    const myTok = (arena.tokens || []).find((t) => t.id === session.characterId);
+    if (myTok) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.12)';
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+      ctx.lineWidth = 1;
+      for (let gx = Math.max(0, myTok.x - 3); gx <= Math.min(cols - 1, myTok.x + 3); gx++) {
+        for (let gy = Math.max(0, myTok.y - 3); gy <= Math.min(rows - 1, myTok.y + 3); gy++) {
+          if (gx === myTok.x && gy === myTok.y) continue;
+          const px = axisPad + gx * cellPx;
+          const py = axisPad + gy * cellPx;
+          ctx.fillRect(px + 1, py + 1, cellPx - 2, cellPx - 2);
+          ctx.strokeRect(px + 1, py + 1, cellPx - 2, cellPx - 2);
+        }
+      }
+      for (const tok of arena.tokens || []) {
+        if (tok.type !== 'monster') continue;
+        if (tameEligibleMonsterIds && !tameEligibleMonsterIds.has(tok.id)) continue;
+        const px = axisPad + tok.x * cellPx;
+        const py = axisPad + tok.y * cellPx;
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.38)';
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 2.2;
+        ctx.fillRect(px + 1, py + 1, cellPx - 2, cellPx - 2);
+        ctx.strokeRect(px + 1, py + 1, cellPx - 2, cellPx - 2);
+      }
+      ctx.restore();
+    }
+  } else if (beatActionMode === 'companion_move') {
+    const compId = activeCompanionId || activeComb?.id;
+    const compTok = compId ? (arena.tokens || []).find((t) => t.id === compId) : undefined;
+    if (compTok && !compTok.hasMovedThisTurn) {
+      const fam = (beat.familiars || []).find((f) => f.id === compTok.id);
+      let speed = fam?.speedSpaces ?? 5;
+      if (!fam && compTok.ownerCharacterId) {
+        const pet = (state?.characters?.[compTok.ownerCharacterId]?.pets || []).find((p) => p.id === compTok.id);
+        if (pet) speed = pet.speedSpaces;
+      }
+      const blockers = (arena.tokens || []).filter((t) => t.id !== compTok.id).map((t) => ({ x: t.x, y: t.y }));
+      const { cells } = computeReachableMoveCells({
+        startX: compTok.x,
+        startY: compTok.y,
+        maxSpaces: Math.max(1, speed),
+        cols,
+        rows,
+        terrain: [...(arena.terrain || []), ...blockers],
+      });
+      ctx.save();
+      ctx.fillStyle = compTok.type === 'pet' ? 'rgba(16, 185, 129, 0.24)' : 'rgba(34, 211, 238, 0.24)';
+      ctx.strokeStyle = compTok.type === 'pet' ? 'rgba(52, 211, 153, 0.78)' : 'rgba(103, 232, 249, 0.78)';
+      ctx.lineWidth = 1.3;
+      for (const c of cells) {
+        const px = axisPad + c.x * cellPx;
+        const py = axisPad + c.y * cellPx;
+        ctx.fillRect(px + 1, py + 1, cellPx - 2, cellPx - 2);
+        ctx.strokeRect(px + 1, py + 1, cellPx - 2, cellPx - 2);
+      }
+      ctx.restore();
+    }
+  }
 
   if (
     session?.role !== 'dm'

@@ -279,6 +279,35 @@ export function LandmarkIcon({ size = 16, strokeWidth = 1.85, className, ...rest
   );
 }
 
+export function PawIcon({ size = 16, strokeWidth = 1.85, className, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, strokeWidth, className)} {...rest}>
+      <circle cx="6.5" cy="8.5" r="2" />
+      <circle cx="10.5" cy="5.5" r="2" />
+      <circle cx="15" cy="6.5" r="2" />
+      <circle cx="18" cy="10.5" r="1.8" />
+      <path d="M7.5 14.5c0-2 2-3.5 4.5-3.5s4.5 1.5 4.5 3.5c0 2.3-1.8 4-4.5 4s-4.5-1.7-4.5-4z" />
+    </svg>
+  );
+}
+
+export function SparkSummonIcon({ size = 16, strokeWidth = 1.85, className, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, strokeWidth, className)} {...rest}>
+      <circle cx="12" cy="12" r="8.5" strokeDasharray="3 2.5" />
+      <path d="M12 5.5l1.5 4.2 4.2 1.5-4.2 1.5L12 17l-1.5-4.3-4.2-1.5 4.2-1.5L12 5.5z" />
+    </svg>
+  );
+}
+
+export function TreatIcon({ size = 16, strokeWidth = 1.85, className, ...rest }: IconProps) {
+  return (
+    <svg {...baseProps(size, strokeWidth, className)} {...rest}>
+      <path d="M17.5 7.5a2.2 2.2 0 1 0-1.9-3.3 2.2 2.2 0 0 0-3.1 2.1l-6.2 6.2a2.2 2.2 0 1 0-2.1 3.1 2.2 2.2 0 1 0 3.3 1.9l6.2-6.2a2.2 2.2 0 0 0 3.8-3.8z" />
+    </svg>
+  );
+}
+
 export function UiSymbolIcon({
   symbol,
   hint = '',
@@ -319,6 +348,15 @@ export function UiSymbolIcon({
   }
   if (key.includes('👑') || key.includes('king') || key.includes('royal') || key.includes('crown')) {
     return <CrownIcon size={size} strokeWidth={strokeWidth} className={className} />;
+  }
+  if (key.includes('🐾') || key.includes('pet') || key.includes('paw') || key.includes('companion')) {
+    return <PawIcon size={size} strokeWidth={strokeWidth} className={className} />;
+  }
+  if (key.includes('summon') || key.includes('familiar')) {
+    return <SparkSummonIcon size={size} strokeWidth={strokeWidth} className={className} />;
+  }
+  if (key.includes('treat') || key.includes('biscuit') || key.includes('jerky')) {
+    return <TreatIcon size={size} strokeWidth={strokeWidth} className={className} />;
   }
   if (key.includes('⚡') || key.includes('rogue') || key.includes('assassin') || key.includes('ranger')) {
     return <BoltIcon size={size} strokeWidth={strokeWidth} className={className} />;

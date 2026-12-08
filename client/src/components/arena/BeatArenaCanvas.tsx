@@ -306,6 +306,9 @@ export function BeatArenaCanvas({
   previewAttackAreaModifier = undefined,
   previewAimCell = null,
   previewSpell = null,
+  previewSummonRange = 4,
+  tameEligibleMonsterIds,
+  activeCompanionId = null,
   measureStart = null,
   measureEnd = null,
   centerOnCharacterId = null,
@@ -324,6 +327,9 @@ export function BeatArenaCanvas({
   previewAttackAreaModifier?: number;
   previewAimCell?: { x: number; y: number } | null;
   previewSpell?: Spell | null;
+  previewSummonRange?: number;
+  tameEligibleMonsterIds?: Set<string>;
+  activeCompanionId?: string | null;
   measureStart?: { x: number; y: number } | null;
   measureEnd?: { x: number; y: number } | null;
   centerOnCharacterId?: string | null;
@@ -390,6 +396,9 @@ export function BeatArenaCanvas({
         previewAttackAreaModifier,
         previewAimCell,
         previewSpell,
+        previewSummonRange,
+        tameEligibleMonsterIds,
+        activeCompanionId,
         session,
         state,
         hideAxisLabels,
@@ -418,7 +427,7 @@ export function BeatArenaCanvas({
         }
       }
     },
-    [beat, cellPx, axisPad, selectedTokenId, beatActionMode, previewAttackArea, previewAttackAreaModifier, previewAimCell, previewSpell, session, state, hideAxisLabels, measureStart, measureEnd, onMeasuredLabel],
+    [beat, cellPx, axisPad, selectedTokenId, beatActionMode, previewAttackArea, previewAttackAreaModifier, previewAimCell, previewSpell, previewSummonRange, tameEligibleMonsterIds, activeCompanionId, session, state, hideAxisLabels, measureStart, measureEnd, onMeasuredLabel],
   );
   const drawFrameRef = useRef(drawFrame);
   drawFrameRef.current = drawFrame;
