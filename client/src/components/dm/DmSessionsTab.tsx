@@ -17,6 +17,7 @@ import {
 } from '../../../../shared';
 import { useVtt } from '../../context/VttContext';
 import { ExplorationMapSvg } from '../exploration/ExplorationMapSvg';
+import { BooksIcon, CompassIcon, FilmIcon, SparklesIcon } from '../Icons';
 
 const NODE_KIND_OPTIONS: Array<{ value: ExplorationNodeKind; label: string }> = [
   { value: 'origin', label: 'Origin' },
@@ -373,7 +374,10 @@ export function DmSessionsTab({
     <div className="dm-sessions-wrap" id="dm-sessions-tab">
       <div className="panel card-glow-cyan">
         <div className="dm-form-head-row" style={{ marginBottom: '8px' }}>
-          <h3>✨ Session Generator</h3>
+          <h3 className="ui-inline-head">
+            <SparklesIcon size={18} />
+            <span>Session Generator</span>
+          </h3>
           <span className="tag tag-cyan">PASTE NOTES → ONE BEAT AT A TIME</span>
         </div>
         <p className="small muted" style={{ margin: '0 0 10px' }}>
@@ -434,7 +438,14 @@ export function DmSessionsTab({
               disabled={skimming}
               onClick={handleSkimNotes}
             >
-              {skimming ? 'Skimming Notes...' : '✨ Skim into Session Outline'}
+              {skimming ? (
+                'Skimming Notes...'
+              ) : (
+                <>
+                  <SparklesIcon size={15} />
+                  <span>Skim into Session Outline</span>
+                </>
+              )}
             </button>
             <button type="button" className="btn btn-sm btn-outline" onClick={handleCreateBlankSession}>
               + Blank Session
@@ -445,7 +456,10 @@ export function DmSessionsTab({
 
       <div className="panel mt-sm">
         <div className="dm-form-head-row" style={{ marginBottom: '10px' }}>
-          <h3>📚 Planned Sessions ({plannedSessions.length})</h3>
+          <h3 className="ui-inline-head">
+            <BooksIcon size={18} />
+            <span>Planned Sessions ({plannedSessions.length})</span>
+          </h3>
           {activePlannedSessionId && (
             <button type="button" className="btn btn-xs btn-gold" onClick={onOpenSessionBeats}>
               Open Active Session Beats →
@@ -540,7 +554,10 @@ export function DmSessionsTab({
         <div className="panel mt-sm" id="dm-session-outline-workspace">
           <div className="dm-form-head-row" style={{ marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
             <div>
-              <h3>🧭 Outline: {selectedSession.title}</h3>
+              <h3 className="ui-inline-head">
+                <CompassIcon size={18} />
+                <span>Outline: {selectedSession.title}</span>
+              </h3>
               <div className="small muted">
                 Generate beats one at a time, review &amp; tweak, then press Start Session to run only these beats.
               </div>
@@ -709,7 +726,8 @@ export function DmSessionsTab({
                               }
                             }}
                           >
-                            🎬 Present Cutscene
+                            <FilmIcon size={14} />
+                            <span>Present Cutscene</span>
                           </button>
                         )}
                         {isBuilt && item.generatedBeatId ? (
@@ -737,7 +755,14 @@ export function DmSessionsTab({
                             disabled={isGenerating}
                             onClick={() => handleGenerateBeatForItem(selectedSession, item)}
                           >
-                            {isGenerating ? 'Generating...' : '✨ Generate Beat'}
+                            {isGenerating ? (
+                              'Generating...'
+                            ) : (
+                              <>
+                                <SparklesIcon size={14} />
+                                <span>Generate Beat</span>
+                              </>
+                            )}
                           </button>
                         )}
                         <button

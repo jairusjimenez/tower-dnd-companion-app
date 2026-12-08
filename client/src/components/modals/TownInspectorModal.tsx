@@ -21,6 +21,7 @@ import {
 } from '@shared/index';
 import { InventoryItemSvg } from '../common/EquipmentIcons';
 import { TokenIconSvg } from '../common/TokenIconSvg';
+import { SparklesIcon, TentIcon } from '../Icons';
 import { getResidentPortraitMeta, getRoyaltyPortraitMeta } from '../../canvas/cityPortraits';
 import {
   BuildingSigilSvg,
@@ -210,8 +211,9 @@ export function TownInspectorModal({
                 >
                   {unclaimedTurnIns.map((ti) => (
                     <div key={ti.id} style={{ marginBottom: unclaimedTurnIns.length > 1 ? '10px' : '0' }}>
-                      <div className="small" style={{ color: '#fde047', fontWeight: 700, marginBottom: '4px' }}>
-                        ✨ ROYAL VICTORY BLESSING READY
+                      <div className="small ui-inline-head" style={{ color: '#fde047', fontWeight: 700, marginBottom: '4px' }}>
+                        <SparklesIcon size={14} />
+                        <span>ROYAL VICTORY BLESSING READY</span>
                       </div>
                       <div className="small" style={{ color: '#e2e8f0', marginBottom: '6px' }}>
                         “{ti.turnInDialogue}”
@@ -226,10 +228,11 @@ export function TownInspectorModal({
                       {onClaimRoyaltyTurnIn && (
                         <button
                           type="button"
-                          className="btn btn-sm btn-gold readonly-allow"
+                          className="btn btn-sm btn-gold readonly-allow rpg-callout-pulse-gold"
                           onClick={() => onClaimRoyaltyTurnIn(activeRoyalty.id, ti.id)}
                         >
-                          ✨ Receive Royal Blessing
+                          <SparklesIcon size={15} />
+                          <span>Receive Royal Blessing</span>
                         </button>
                       )}
                     </div>
@@ -249,7 +252,8 @@ export function TownInspectorModal({
                           onReturnToHomeSettlement();
                         }}
                       >
-                        🏕️ Return to {homeCamp.name}
+                        <TentIcon size={14} />
+                        <span>Return to {homeCamp.name}</span>
                       </button>
                     </div>
                   )}

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { CampaignQuest } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
+import { ScrollIcon } from '../Icons';
 
 export function DmQuestPanel() {
   const { state, sendAction, pushLocalToast } = useVtt();
@@ -81,7 +82,10 @@ export function DmQuestPanel() {
     <details id="dm-main-quest-panel" className="dm-drawer card-glow-gold" style={{ marginBottom: '10px' }}>
       <summary style={{ padding: '10px 12px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <strong>📜 Campaign Main Quests</strong>
+          <strong className="ui-inline-head">
+            <ScrollIcon size={16} />
+            <span>Campaign Main Quests</span>
+          </strong>
           <span className="tag tag-gold">{activeCount} Active</span>
           {pinned && (
             <span className="small muted">

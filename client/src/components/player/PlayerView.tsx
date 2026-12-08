@@ -8,6 +8,14 @@ import { PlayerStatsTab } from './PlayerStatsTab';
 import { PlayerTowerTab } from './PlayerTowerTab';
 import { JobPickerModal } from '../modals/JobPickerModal';
 import { QuestJournalModal } from '../modals/QuestJournalModal';
+import {
+  BoltIcon,
+  FlameIcon,
+  LogOutIcon,
+  ScrollIcon,
+  SwordsIcon,
+  UserIcon,
+} from '../Icons';
 
 type PlayerTab = 'stats' | 'inventory' | 'magic' | 'settlement' | 'map';
 
@@ -129,10 +137,11 @@ export function PlayerView() {
                 {(state?.unlockedJobs?.length || 0) > 0 && (
                   <button
                     type="button"
-                    className="btn btn-xs btn-gold"
+                    className="phero-job-pill"
                     onClick={() => setJobModalOpen(true)}
                   >
-                    ⚔️ {ch.className || 'Job'} ({state?.unlockedJobs?.length})
+                    <SwordsIcon size={14} />
+                    <span>{ch.className || 'Job'} ({state?.unlockedJobs?.length})</span>
                   </button>
                 )}
               </div>
@@ -141,18 +150,24 @@ export function PlayerView() {
               <button
                 type="button"
                 id="btn-open-account-modal"
-                className="btn btn-xs btn-outline"
+                className="btn btn-xs btn-outline phero-action-btn"
+                aria-label="Account"
+                title="Account"
                 onClick={() => setAccountModalOpen(true)}
               >
-                Account
+                <UserIcon size={15} />
+                <span className="phero-action-label">Account</span>
               </button>
               <button
                 type="button"
                 id="btn-p-logout"
-                className="btn btn-xs btn-danger-outline"
+                className="btn btn-xs btn-danger-outline phero-action-btn"
+                aria-label="Exit"
+                title="Exit"
                 onClick={logout}
               >
-                Exit
+                <LogOutIcon size={15} />
+                <span className="phero-action-label">Exit</span>
               </button>
             </div>
           </div>
@@ -177,51 +192,39 @@ export function PlayerView() {
           <button
             type="button"
             id="p-active-quest-bar"
-            className="readonly-allow"
+            className={`pquest-bar readonly-allow${isCorruptionQuest ? ' is-corruption' : ''}`}
             onClick={() => setQuestModalOpen(true)}
-            style={{
-              width: '100%',
-              marginTop: '6px',
-              padding: '8px 12px',
-              borderRadius: '10px',
-              border: `1px solid ${isCorruptionQuest ? 'rgba(239,68,68,0.55)' : 'rgba(251,191,36,0.45)'}`,
-              background: isCorruptionQuest
-                ? 'linear-gradient(90deg, rgba(127,29,29,0.55), rgba(15,23,42,0.92))'
-                : 'linear-gradient(90deg, rgba(120,53,15,0.4), rgba(15,23,42,0.92))',
-              color: '#f8fafc',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '8px',
-              textAlign: 'left',
-              cursor: 'pointer',
-              flexWrap: 'wrap',
-            }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: '1 1 200px', flexWrap: 'wrap' }}>
+            <div className="pquest-main">
               <span className="tag tag-gold" style={{ flexShrink: 0 }}>
-                📜 MAIN QUEST
+                <ScrollIcon size={14} />
+                <span>MAIN QUEST</span>
               </span>
-              <strong style={{ fontSize: '0.84rem', color: '#fef3c7' }}>{pinnedQuest.title}</strong>
+              <strong className="pquest-title">{pinnedQuest.title}</strong>
               {pinnedQuest.factionTag && (
                 <span className={`tag ${isCorruptionQuest ? 'tag-crimson' : 'tag-cyan'}`}>
-                  🜂 {pinnedQuest.factionTag}
+                  <FlameIcon size={13} />
+                  <span>{pinnedQuest.factionTag}</span>
                 </span>
               )}
-              <span className="small" style={{ color: '#cbd5e1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <span className="small pquest-obj">
                 — {nextObjective}
               </span>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+            <div className="pquest-meta">
               {pinnedQuest.xpReward > 0 && (
                 <span className="tag tag-gold">+{pinnedQuest.xpReward} XP</span>
               )}
-              {questTotalCount > 0 && (
+              {pinnedQuest.status === 'completed' || (questTotalCount > 0 && questDoneCount >= questTotalCount) ? (
+                <span className="tag tag-green rpg-callout-pulse-green">
+                  ✓ {questTotalCount > 0 ? `${questDoneCount}/${questTotalCount}` : 'Complete'}
+                </span>
+              ) : questTotalCount > 0 ? (
                 <span className="tag tag-outline">
                   {questDoneCount}/{questTotalCount}
                 </span>
-              )}
-              <span className="small" style={{ color: '#fde68a', fontWeight: 700 }}>
+              ) : null}
+              <span className="small pquest-journal-link">
                 Journal ({mainQuests.length}) ▸
               </span>
             </div>
@@ -243,7 +246,8 @@ export function PlayerView() {
           })}
           {state.mechanics?.activeDivineEdict && (
             <span className="tag tag-gold" title={state.mechanics.activeDivineEdict.summary}>
-              ⚡ {state.mechanics.activeDivineEdict.deityName}: {state.mechanics.activeDivineEdict.summary}
+              <BoltIcon size={14} />
+              <span>{state.mechanics.activeDivineEdict.deityName}: {state.mechanics.activeDivineEdict.summary}</span>
             </span>
           )}
         </div>

@@ -2,6 +2,15 @@ import { useMemo, useState } from 'react';
 import type { ExplorationHubZone, StoryBeat } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 import { JobPickerModal } from '../modals/JobPickerModal';
+import {
+  LockIcon,
+  SparklesIcon,
+  StarIcon,
+  SwordsIcon,
+  UiSymbolIcon,
+  UnlockIcon,
+  VoteIcon,
+} from '../Icons';
 
 interface ExplorationHubViewProps {
   beat: StoryBeat;
@@ -48,7 +57,7 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
       <div className="panel card-glow-gold" style={{ padding: 16 }}>
         <div className="panel-head">
           <h3>{beat.title}</h3>
-          <button type="button" className="btn-outline btn-xs" onClick={onClose}>
+          <button type="button" className="btn btn-outline btn-xs" onClick={onClose}>
             Back
           </button>
         </div>
@@ -107,7 +116,7 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
             <span className={`eh-pill ${allCleared ? 'eh-pill-green' : 'eh-pill-gold'}`}>
               {clearedCount} / {zones.length} Cleared
             </span>
-            <button type="button" className="btn-outline btn-xs" onClick={onClose}>
+            <button type="button" className="btn btn-outline btn-xs" onClick={onClose}>
               Close
             </button>
           </div>
@@ -123,13 +132,14 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
               <strong style={{ fontSize: 13 }}>Unlocked Jobs:</strong>
               {unlockedJobs.map((job) => (
                 <span key={job.id} className="eh-pill eh-pill-cyan">
-                  {job.icon} {job.name}
+                  <UiSymbolIcon symbol={job.icon} hint={job.id} size={13} />
+                  <span>{job.name}</span>
                 </span>
               ))}
             </div>
             <button
               type="button"
-              className="btn-gold btn-xs"
+              className="btn btn-gold btn-xs"
               onClick={() => setJobModalOpen(true)}
             >
               Awaken / Switch Job
@@ -152,7 +162,9 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
             >
               <div className="eh-zone-head">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span className="eh-zone-icon">{zone.icon || '🧭'}</span>
+                  <span className="eh-zone-icon" style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--cyan)' }}>
+                    <UiSymbolIcon symbol={zone.icon} hint={`${zone.id} ${zone.title}`} size={20} />
+                  </span>
                   <div>
                     <div className="eh-zone-order">Area {zone.order}</div>
                     <h4 style={{ margin: 0 }}>{zone.title}</h4>
@@ -172,30 +184,35 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
               </p>
 
               {zone.encounters && zone.encounters.length > 0 && (
-                <div className="eh-zone-meta">
-                  ⚔️ {zone.encounters.length} Enemy Unit{zone.encounters.length === 1 ? '' : 's'}
-                  {zone.treasures && zone.treasures.length > 0 ? ' · 📦 Guarded Chest' : ''}
+                <div className="eh-zone-meta ui-inline-head">
+                  <SwordsIcon size={14} />
+                  <span>
+                    {zone.encounters.length} Enemy Unit{zone.encounters.length === 1 ? '' : 's'}
+                    {zone.treasures && zone.treasures.length > 0 ? ' · Guarded Chest' : ''}
+                  </span>
                 </div>
               )}
 
               {zone.rewards && zone.rewards.length > 0 && (
                 <div className="eh-rewards-row">
                   {zone.rewards.map((rew) => (
-                    <span key={rew.id} className="eh-reward-badge">
-                      🔓 {rew.label}
+                    <span key={rew.id} className="eh-reward-badge ui-inline-head">
+                      {isCleared ? <UnlockIcon size={12} /> : <LockIcon size={12} />}
+                      <span>{rew.label}</span>
                     </span>
                   ))}
                 </div>
               )}
 
               {!isCleared && voters.length > 0 && (
-                <div className="eh-votes-row">
+                <div className="eh-votes-row ui-inline-head">
+                  <VoteIcon size={13} />
                   <span>
-                    🗳️ {voters.length} vote{voters.length === 1 ? '' : 's'}: {voters.join(', ')}
+                    {voters.length} vote{voters.length === 1 ? '' : 's'}: {voters.join(', ')}
                   </span>
                   {voters.length === maxVotes && maxVotes > 0 && (
-                    <span className={`eh-pill ${isTie ? 'eh-pill-muted' : 'eh-pill-gold'}`} style={{ marginLeft: 6 }}>
-                      {isTie ? '⚖️ Tied' : '★ Leading'}
+                    <span className={`eh-pill ${isTie ? 'eh-pill-muted' : 'eh-pill-gold'}`} style={{ marginLeft: 4 }}>
+                      {isTie ? 'Tied' : <><StarIcon size={11} /> Leading</>}
                     </span>
                   )}
                 </div>
@@ -205,7 +222,7 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
                 {!isCleared && actingCharId && (
                   <button
                     type="button"
-                    className={isVoted ? 'btn-gold btn-xs' : 'btn-outline btn-xs'}
+                    className={isVoted ? 'btn btn-gold btn-xs' : 'btn btn-outline btn-xs'}
                     disabled={busyKey === `vote-${zone.id}`}
                     onClick={() =>
                       runHubAction(`vote-${zone.id}`, {
@@ -223,7 +240,7 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
                   <>
                     <button
                       type="button"
-                      className="btn-gold btn-xs"
+                      className="btn btn-gold btn-xs"
                       disabled={busyKey === `launch-${zone.id}`}
                       onClick={async () => {
                         const res = await runHubAction(`launch-${zone.id}`, {
@@ -239,7 +256,7 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
                     </button>
                     <button
                       type="button"
-                      className="btn-outline btn-xs"
+                      className="btn btn-outline btn-xs"
                       disabled={busyKey === `clear-${zone.id}`}
                       onClick={() =>
                         runHubAction(
@@ -257,7 +274,7 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
                 {isDm && isCleared && (
                   <button
                     type="button"
-                    className="btn-outline btn-xs"
+                    className="btn btn-outline btn-xs"
                     disabled={busyKey === `reset-${zone.id}`}
                     onClick={() =>
                       runHubAction(`reset-${zone.id}`, {
@@ -279,7 +296,19 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
       {isDm ? (
         <div className="eh-gate-bar">
           <div>
-            <strong>Chapter Progression Gate:</strong>{' '}
+            <strong className="ui-inline-head">
+              {allCleared ? (
+                <>
+                  <SparklesIcon size={16} />
+                  <span>Chapter Progression Gate:</span>
+                </>
+              ) : (
+                <>
+                  <LockIcon size={15} />
+                  <span>Chapter Progression Gate:</span>
+                </>
+              )}
+            </strong>{' '}
             <span className="muted" style={{ fontSize: 12 }}>
               {allCleared
                 ? 'All surrounding areas cleared! Ready to advance.'
@@ -289,7 +318,7 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"
-              className={allCleared ? 'btn-gold btn-sm' : 'btn-outline btn-sm'}
+              className={allCleared ? 'btn btn-gold btn-sm' : 'btn btn-outline btn-sm'}
               disabled={busyKey === 'complete-hub' || hub.chapterUnlocked}
               onClick={async () => {
                 const res = await runHubAction(
@@ -312,7 +341,7 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
               <button
                 type="button"
                 id="btn-hub-open-next-beat"
-                className="btn-gold btn-sm"
+                className="btn btn-gold btn-sm"
                 onClick={() => setActiveBeatDetailId(nextUpcomingBeat.id)}
               >
                 ▶ Open Next Beat: {nextUpcomingBeat.title}
@@ -323,7 +352,19 @@ export function ExplorationHubView({ beat, isDm, onClose }: ExplorationHubViewPr
       ) : (
         <div className="eh-gate-bar">
           <div>
-            <strong>{allCleared ? '✨ Next Chapter Ready!' : '🔒 Chapter Progression Gate'}</strong>{' '}
+            <strong className="ui-inline-head">
+              {allCleared ? (
+                <>
+                  <SparklesIcon size={16} />
+                  <span>Next Chapter Ready!</span>
+                </>
+              ) : (
+                <>
+                  <LockIcon size={15} />
+                  <span>Chapter Progression Gate</span>
+                </>
+              )}
+            </strong>{' '}
             <span className="muted" style={{ fontSize: 12 }}>
               {hub.chapterUnlocked
                 ? 'Next Chapter unlocked by the Dungeon Master!'

@@ -29,6 +29,7 @@ import {
   getResidentRoleTheme,
 } from '../common/TownIcons';
 import { TownInspectorModal } from '../modals/TownInspectorModal';
+import { CrownIcon, ScrollIcon, StarIcon, TentIcon, UiSymbolIcon } from '../Icons';
 import { MerchantShopPanel } from '../common/MerchantShopPanel';
 
 const BUILDING_ORDER: SettlementBuildingType[] = ['wall', 'forge', 'alchemy_lab', 'arcane_study', 'inn', 'shrine'];
@@ -219,11 +220,13 @@ export function PlayerSettlementTab({
                 ) : (
                   <>
                     <span id="player-settlement-tier-badge" className={`tag ${settlementTier === 'founding_city' ? 'tag-gold' : 'tag-cyan'}`}>
-                      {tierMeta.icon} {tierMeta.label}
+                      <UiSymbolIcon symbol={tierMeta.icon} hint={settlementTier} size={13} />
+                      <span>{tierMeta.label}</span>
                     </span>
                     {settlement.isSpawnCity && (
                       <span id="player-spawn-city-badge" className="tag tag-purple">
-                        🌟 Newbie Spawn City
+                        <StarIcon size={12} />
+                        <span>Newbie Spawn City</span>
                       </span>
                     )}
                     {isVisitor && <span className="tag tag-cyan">VISITING</span>}
@@ -253,7 +256,8 @@ export function PlayerSettlementTab({
                   setSubTab('workshops');
                 }}
               >
-                🏕️ Return to {homeSettlement.name}
+                <TentIcon size={14} />
+                <span>Return to {homeSettlement.name}</span>
               </button>
             )}
             <span className="rpg-treasury-pill is-gold">
@@ -293,7 +297,11 @@ export function PlayerSettlementTab({
 
         {isCity && economy?.activeDecree && (
           <div className="rpg-city-decree-bar">
-            <strong>📜 {economy.activeDecree.title}:</strong> {economy.activeDecree.effectText}
+            <strong className="ui-inline-head">
+              <ScrollIcon size={14} />
+              <span>{economy.activeDecree.title}:</span>
+            </strong>{' '}
+            {economy.activeDecree.effectText}
           </div>
         )}
 
@@ -726,10 +734,14 @@ export function PlayerSettlementTab({
                   >
                     <div className="rpg-attr-top" style={{ width: '100%' }}>
                       <span className="tag" style={{ borderColor: dispColor, color: dispColor, background: 'rgba(6,10,20,0.85)' }}>
-                        👑 {roy.disposition.toUpperCase()}
+                        <CrownIcon size={13} />
+                        <span>{roy.disposition.toUpperCase()}</span>
                       </span>
                       {(roy.pendingTurnIns || []).some((t) => !t.claimed) ? (
-                        <span className="tag tag-gold">★ Victory Reward Ready</span>
+                        <span className="tag tag-gold rpg-callout-pulse-gold">
+                          <StarIcon size={12} />
+                          <span>Victory Reward Ready</span>
+                        </span>
                       ) : (
                         <span className="tag tag-gold">{roy.role}</span>
                       )}

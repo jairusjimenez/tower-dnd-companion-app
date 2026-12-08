@@ -1,6 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { JobDefinition } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
+import { UiSymbolIcon } from '../Icons';
 
 interface JobPickerModalProps {
   open: boolean;
@@ -21,6 +23,15 @@ export function JobPickerModal({ open, onClose, defaultCharacterId }: JobPickerM
     : selectedCharId || defaultCharacterId || characters[0]?.id || '';
   const targetChar = targetCharId ? state?.characters?.[targetCharId] : undefined;
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const handleAwaken = async (job: JobDefinition) => {
@@ -39,13 +50,15 @@ export function JobPickerModal({ open, onClose, defaultCharacterId }: JobPickerM
     }
   };
 
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
+  return createPortal(
+    <div className="modal-backdrop rpg-sheet-backdrop" role="dialog" aria-modal="true" aria-label="Awaken or Switch Job" onClick={onClose}>
       <div
-        className="modal-card card-glow-gold"
+        id="job-picker-modal"
+        className="modal-card card-glow-gold rpg-sheet-card"
         style={{ maxWidth: 640, width: '94vw', maxHeight: '86vh', overflowY: 'auto' }}
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="rpg-sheet-handle" aria-hidden="true" />
         <div className="panel-head" style={{ marginBottom: 10 }}>
           <div>
             <h3>Awaken or Switch Job</h3>
@@ -53,7 +66,7 @@ export function JobPickerModal({ open, onClose, defaultCharacterId }: JobPickerM
               Unlocked Jobs grant stat bonuses and a signature Job skill or spell. Switching cleanly swaps bonuses.
             </div>
           </div>
-          <button type="button" className="btn-outline btn-xs" onClick={onClose}>
+          <button type="button" className="btn btn-outline btn-xs readonly-allow" onClick={onClose}>
             Close
           </button>
         </div>
@@ -96,8 +109,9 @@ export function JobPickerModal({ open, onClose, defaultCharacterId }: JobPickerM
                   className={`eh-job-card ${isActive ? 'eh-job-card-active' : ''}`}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <div style={{ fontWeight: 700, fontSize: 15 }}>
-                      {job.icon} {job.name}
+                    <div className="ui-inline-head" style={{ fontWeight: 700, fontSize: 15 }}>
+                      <UiSymbolIcon symbol={job.icon} hint={job.id} size={17} />
+                      <span>{job.name}</span>
                     </div>
                     {isActive && <span className="eh-pill eh-pill-gold">Active Job</span>}
                   </div>
@@ -123,7 +137,7 @@ export function JobPickerModal({ open, onClose, defaultCharacterId }: JobPickerM
                   <div style={{ marginTop: 10 }}>
                     <button
                       type="button"
-                      className={isActive ? 'btn-outline btn-sm' : 'btn-gold btn-sm'}
+                      className={isActive ? 'btn btn-outline btn-sm' : 'btn btn-gold btn-sm'}
                       disabled={busyJobId !== null || isActive}
                       onClick={() => handleAwaken(job)}
                       style={{ width: '100%' }}
@@ -143,6 +157,7 @@ export function JobPickerModal({ open, onClose, defaultCharacterId }: JobPickerM
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

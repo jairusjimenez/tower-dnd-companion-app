@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { DEFAULT_MERCHANT_STOCK, type Character, type Settlement } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
+import { CartIcon, CoinIcon } from '../Icons';
 
 interface MerchantShopPanelProps {
   settlement: Settlement;
@@ -67,13 +68,21 @@ export function MerchantShopPanel({ settlement, character, isDm = false }: Merch
     <section className="pstats-panel eh-shop-panel" style={{ marginTop: 12 }}>
       <div className="panel-head" style={{ marginBottom: 8 }}>
         <div>
-          <strong>🛒 {merchant.name} — Camp Shop</strong>
+          <strong className="ui-inline-head">
+            <CartIcon size={16} />
+            <span>{merchant.name} — Camp Shop</span>
+          </strong>
           <div className="muted" style={{ fontSize: 12 }}>
             {merchant.dialogue || 'Browse camp essentials or sell spare loot for Gold.'}
           </div>
         </div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          {activeChar && <span className="tag tag-gold">🪙 {gold}g</span>}
+          {activeChar && (
+            <span className="tag tag-gold">
+              <CoinIcon size={13} />
+              <span>{gold}g</span>
+            </span>
+          )}
           <button
             type="button"
             className={`btn btn-xs ${shopTab === 'buy' ? 'btn-gold' : 'btn-outline'}`}

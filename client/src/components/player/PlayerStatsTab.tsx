@@ -15,12 +15,19 @@ import { useVtt } from '../../context/VttContext';
 import { SegmentedBar } from '../common/SegmentedBar';
 import {
   COMBAT_STAT_THEMES,
-  CombatStatSvg,
   PassiveSigilSvg,
   StatSigilSvg,
   getPassiveTierTheme,
   getStatTheme,
 } from '../common/StatIcons';
+import {
+  BoltIcon,
+  BootIcon,
+  MoonIcon,
+  ShieldIcon,
+  SkullIcon,
+  TentIcon,
+} from '../Icons';
 import { StatInspectorModal, type InspectedStatTarget } from '../modals/StatInspectorModal';
 
 type StatsSubTab = 'attributes' | 'passives' | 'history';
@@ -362,7 +369,8 @@ export function PlayerStatsTab({
               HP
               {ch.hp <= 0 && (
                 <span className="tag tag-crimson" style={{ marginLeft: '6px', fontSize: '0.65rem' }}>
-                  💀 FALLEN
+                  <SkullIcon size={13} />
+                  <span>FALLEN</span>
                 </span>
               )}
             </span>
@@ -421,7 +429,7 @@ export function PlayerStatsTab({
             <button
               type="button"
               id="btn-p-level-up"
-              className="btn btn-xs btn-gold pstatus-lvlup-btn"
+              className={`btn btn-xs btn-gold pstatus-lvlup-btn${canLevelUp ? ' rpg-callout-pulse-gold' : ''}`}
               disabled={!canLevelUp}
               title={
                 canLevelUp
@@ -475,7 +483,8 @@ export function PlayerStatsTab({
             title={restTitle}
             onClick={() => sendAction('rest_action', { subAction: 'short_rest', characterId: ch.id })}
           >
-            ☕ Short Rest
+            <MoonIcon size={15} />
+            <span>Short Rest</span>
           </button>
           <button
             type="button"
@@ -485,7 +494,8 @@ export function PlayerStatsTab({
             title={restTitle}
             onClick={() => sendAction('rest_action', { subAction: 'long_rest', characterId: ch.id })}
           >
-            🏕️ Long Rest
+            <TentIcon size={15} />
+            <span>Long Rest</span>
           </button>
         </div>
       </section>
@@ -530,7 +540,13 @@ export function PlayerStatsTab({
               onClick={() => setInspectKey({ kind: 'combat', key: tile.key })}
             >
               <div className="pcombat-bento-head">
-                <CombatStatSvg kind={tile.key} size={22} />
+                {tile.key === 'AC' ? (
+                  <ShieldIcon size={17} style={{ color: theme.color }} />
+                ) : tile.key === 'DR' ? (
+                  <BoltIcon size={17} style={{ color: theme.color }} />
+                ) : (
+                  <BootIcon size={17} style={{ color: theme.color }} />
+                )}
                 <span>{tile.key}</span>
               </div>
               <strong id={tile.id} className="pcombat-bento-val" style={{ color: theme.color }}>

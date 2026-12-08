@@ -47,9 +47,11 @@
 
 .exp-title {
   margin: 0;
-  font-size: 1.05rem;
-  font-weight: 800;
-  color: #f8fafc;
+  font-family: var(--font-display);
+  font-size: 1.18rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--text-bright);
   overflow-wrap: anywhere;
 }
 
@@ -141,6 +143,7 @@
 .exp-threat-pct {
   font-size: 0.78rem;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }
 
 .exp-threat-pct.is-low { color: #6ee7b7; }
@@ -249,6 +252,7 @@
   color: #bae6fd;
   font-size: 0.66rem;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }
 
 .exp-dm-char-select {
@@ -546,8 +550,11 @@
 
 .exp-context-title {
   margin: 6px 0 0;
-  font-size: 1.12rem;
-  color: #f8fafc;
+  font-family: var(--font-display);
+  font-size: 1.24rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-bright);
   overflow-wrap: anywhere;
 }
 
@@ -781,6 +788,7 @@
   font-size: 0.76rem;
   font-weight: 700;
   color: #fca5a5;
+  font-variant-numeric: tabular-nums;
 }
 
 .exp-skirmish-party,
@@ -2043,7 +2051,10 @@
 
 .sb-title {
   margin: 0;
-  font-size: 1.2rem;
+  font-family: var(--font-display);
+  font-size: 1.32rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
 }
 
 .sb-narration {
@@ -2073,6 +2084,7 @@
 .sb-metric-pill strong {
   font-size: 1rem;
   color: #f8fafc;
+  font-variant-numeric: tabular-nums;
 }
 
 .sb-threat-row {
@@ -2170,6 +2182,7 @@
   font-weight: 700;
   font-size: 0.85rem;
   color: #38bdf8;
+  font-variant-numeric: tabular-nums;
 }
 
 .sb-project-desc {
@@ -2316,6 +2329,7 @@
   gap: 6px;
   padding: 4px 0;
   font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
   border-bottom: 1px solid rgba(148, 163, 184, 0.12);
 }
 
@@ -2340,6 +2354,20 @@
   border-radius: 14px;
   background: linear-gradient(145deg, rgba(15, 23, 42, 0.94), rgba(30, 27, 75, 0.9));
   border: 1px solid rgba(251, 191, 36, 0.28);
+}
+
+.eh-header h2 {
+  font-family: var(--font-display);
+  font-size: 1.42rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.eh-zone-head h4 {
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 .eh-header-top {
@@ -2405,6 +2433,16 @@
   border: 1px solid rgba(148, 163, 184, 0.22);
   display: flex;
   flex-direction: column;
+  transition: transform 150ms ease, border-color 160ms ease, box-shadow 160ms ease, background 160ms ease;
+}
+
+.eh-zone-card:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+  box-shadow: 0 6px 18px rgba(2, 6, 23, 0.45);
+}
+
+.eh-zone-card:active {
+  transform: scale(0.98);
 }
 
 .eh-zone-cleared {
@@ -2463,6 +2501,7 @@
   font-size: 11px;
   color: #7dd3fc;
   margin-top: 4px;
+  font-variant-numeric: tabular-nums;
 }
 
 .eh-zone-actions {
@@ -2474,11 +2513,15 @@
 }
 
 .eh-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 11px;
   font-weight: 600;
   padding: 3px 9px;
   border-radius: 999px;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .eh-pill-gold {
@@ -2563,6 +2606,16 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  transition: transform 150ms ease, border-color 160ms ease, box-shadow 160ms ease, background 160ms ease;
+}
+
+.eh-job-card:hover {
+  border-color: rgba(251, 191, 36, 0.42);
+  box-shadow: 0 4px 14px rgba(2, 6, 23, 0.42);
+}
+
+.eh-job-card:active {
+  transform: scale(0.98);
 }
 
 .eh-job-card-active {

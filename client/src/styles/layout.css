@@ -35,6 +35,13 @@
   background: #091222;
 }
 .topbar-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.topbar-dm .topbar-title-row strong {
+  font-family: var(--font-display);
+  font-size: 1.18rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-bright);
+}
 .topbar-sub { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
 .topbar-actions, .topbar-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
@@ -341,6 +348,12 @@
   border: 1px solid var(--cyan);
   border-radius: 12px;
   padding: 16px;
+}
+.modal-card h2,
+.modal-card h3 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.03em;
 }
 .modal-wide {
   max-width: 760px;

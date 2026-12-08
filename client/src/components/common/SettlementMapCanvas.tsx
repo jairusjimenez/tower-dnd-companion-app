@@ -13,6 +13,7 @@ import {
   type SettlementResident,
 } from '@shared/index';
 import { drawSettlementMapCanvas } from '../../canvas/drawSettlementMap';
+import { FilmIcon } from '../Icons';
 import {
   evaluateLimpStepMotion,
   evaluateStepMotion,
@@ -387,30 +388,15 @@ export function SettlementMapCanvas({
   };
 
   return (
-    <div style={{ position: 'relative', width: '100%', maxWidth: '100%', overflow: 'hidden', borderRadius: '10px', border: '1px solid rgba(148,163,184,0.22)', background: '#09120d' }}>
+    <div className="settlement-map-frame">
       {cutsceneBannerVisible && settlement.activeCutscene && (
-        <div
-          role="status"
-          style={{
-            position: 'absolute',
-            top: 8,
-            left: 10,
-            right: 10,
-            zIndex: 4,
-            pointerEvents: 'none',
-            background: 'linear-gradient(90deg, rgba(127,29,29,0.92), rgba(24,24,27,0.9))',
-            border: '1px solid rgba(248,113,113,0.65)',
-            borderRadius: '8px',
-            padding: '6px 10px',
-            color: '#fef2f2',
-            boxShadow: '0 4px 14px rgba(0,0,0,0.45)',
-          }}
-        >
-          <div style={{ fontSize: '0.68rem', fontWeight: 800, letterSpacing: '0.08em', color: '#fca5a5' }}>
-            🎬 CUTSCENE — {settlement.activeCutscene.title.toUpperCase()}
+        <div role="status" className="settlement-cutscene-banner">
+          <div className="settlement-cutscene-title ui-inline-head">
+            <FilmIcon size={14} />
+            <span>CUTSCENE — {settlement.activeCutscene.title.toUpperCase()}</span>
           </div>
           {settlement.activeCutscene.subtitle && (
-            <div style={{ fontSize: '0.72rem', color: '#fecaca', marginTop: 1 }}>
+            <div className="settlement-cutscene-sub">
               {settlement.activeCutscene.subtitle}
             </div>
           )}

@@ -10,10 +10,10 @@
 
 @media (max-width: 768px) {
   .app-shell {
-    padding-bottom: 84px;
+    padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
   }
   .app-content {
-    padding: 10px 10px 18px;
+    padding: 10px 10px 24px;
   }
   .panel {
     padding: 13px;
