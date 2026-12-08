@@ -633,6 +633,7 @@ export function scaleMonsterSkillForFloor(
       ? { attackAreaModifier: clampAttackAreaModifier(skill.attackAreaModifier) }
       : {}),
     ...(skill.healFormula ? { healFormula: skill.healFormula } : {}),
+    ...(skill.summonSpec ? { summonSpec: { ...skill.summonSpec } } : {}),
     ...(skill.effectSpec
       ? {
           effectSpec: {

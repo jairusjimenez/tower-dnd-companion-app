@@ -29,7 +29,9 @@ import {
 } from '../../services/gameHelpers';
 import { runAiDmTurns } from '../../services/aiDm';
 import {
+  clearBeatFamiliars,
   compareCombatantsByInitiative,
+  despawnFamiliar,
   isCombatantValidForBeat,
   pruneCombatantsPreservingTurn,
   saveCombatSnapshotToBeat,
@@ -172,6 +174,7 @@ function handleCombatRoundAdvance(ctx: ActionRequestContext): boolean {
       timestamp: new Date().toISOString(),
       penalties,
     };
+    clearBeatFamiliars(ctx.state, beat);
     ctx.state.combat.combatants = [];
     ctx.state.combat.turnIndex = 0;
     ctx.state.combat.round = 1;
@@ -297,6 +300,46 @@ export function initiativeAction(ctx: ActionRequestContext, payload: Record<stri
     pruneCombatantsPreservingTurn(ctx.state, (c) => isCombatantValidForBeat(ctx.state, activeBeatForTurn, c));
   };
 
+  const processTurnStartForActive = () => {
+    const beat = activeBeatForTurn;
+    for (let guard = 0; guard < 20; guard++) {
+      const list = ctx.state.combat.combatants || [];
+      if (list.length === 0) break;
+      const cur = list[ctx.state.combat.turnIndex];
+      if (!cur) break;
+      if (cur.type === 'familiar' && beat) {
+        const fam = (beat.familiars || []).find((f) => f.id === cur.id);
+        if (!fam) {
+          despawnFamiliar(ctx.state, beat, cur.id);
+          continue;
+        }
+        fam.roundsRemaining = Math.max(0, Number(fam.roundsRemaining || 1) - 1);
+        const famTok = (beat.arena?.tokens || []).find((t) => t.id === fam.id);
+        if (famTok) famTok.roundsRemaining = fam.roundsRemaining;
+        if (fam.roundsRemaining <= 0) {
+          const famName = fam.name;
+          despawnFamiliar(ctx.state, beat, fam.id);
+          pushSystemToast(ctx, {
+            title: 'FAMILIAR EXPIRED',
+            message: `${famName} faded back into Tower mana.`,
+            category: 'info',
+          });
+          continue;
+        }
+      }
+      resetArenaTurnFlags(ctx.state, [cur.id]);
+      if (cur.type === 'player') {
+        triggerStartOfTurnPassives(ctx, cur.id);
+        applyTerrainOnTurnStart(ctx, cur.id, 'player');
+        handleDotKill(tickUnitEffectsOnTurnStart(ctx, cur.id, 'player'));
+      } else if (cur.type === 'monster') {
+        applyTerrainOnTurnStart(ctx, cur.id, 'monster');
+        handleDotKill(tickUnitEffectsOnTurnStart(ctx, cur.id, 'monster'));
+      }
+      break;
+    }
+  };
+
   if (sub === 'end_turn') {
     const cid = isDm ? String(payload.characterId || ctx.characterId || '') : String(ctx.characterId || '');
     if (!isDm && payload.characterId && payload.characterId !== ctx.characterId) {
@@ -321,13 +364,7 @@ export function initiativeAction(ctx: ActionRequestContext, payload: Record<stri
         }
       }
       if (!defeatedByRoundLimit) {
-        const nextActive = combatants[ctx.state.combat.turnIndex];
-        if (nextActive) {
-          resetArenaTurnFlags(ctx.state, [nextActive.id]);
-          if (nextActive.type === 'player') triggerStartOfTurnPassives(ctx, nextActive.id);
-          applyTerrainOnTurnStart(ctx, nextActive.id, nextActive.type === 'monster' ? 'monster' : 'player');
-          handleDotKill(tickUnitEffectsOnTurnStart(ctx, nextActive.id, nextActive.type === 'monster' ? 'monster' : 'player'));
-        }
+        processTurnStartForActive();
       }
     } else if (cid) {
       resetArenaTurnFlags(ctx.state, [cid]);
@@ -347,13 +384,7 @@ export function initiativeAction(ctx: ActionRequestContext, payload: Record<stri
         }
       }
       if (!defeatedByRoundLimit) {
-        const active = ctx.state.combat.combatants[ctx.state.combat.turnIndex];
-        if (active) {
-          resetArenaTurnFlags(ctx.state, [active.id]);
-          if (active.type === 'player') triggerStartOfTurnPassives(ctx, active.id);
-          applyTerrainOnTurnStart(ctx, active.id, active.type === 'monster' ? 'monster' : 'player');
-          handleDotKill(tickUnitEffectsOnTurnStart(ctx, active.id, active.type === 'monster' ? 'monster' : 'player'));
-        }
+        processTurnStartForActive();
       }
     }
   } else if (sub === 'prev_turn') {

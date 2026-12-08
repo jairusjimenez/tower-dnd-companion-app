@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import {
   CHEST_TIERS,
+  DEFAULT_FAMILIAR_CATALOG,
   MONSTER_ATTACK_AREAS,
   TOKEN_ICON_META,
   UNIT_EFFECT_META,
@@ -8,12 +9,16 @@ import {
   computeActiveEffectModifiers,
   computePassiveModifiers,
   computeMonsterAttackCells,
+  createActiveFamiliar,
   evaluateRangedShot,
+  findNearestOpenArenaTile,
   formatMonsterAttackArea,
+  getMaxActiveFamiliars,
   inferDefaultAttackAreaForMonster,
   getDefaultSkillsForMonster,
   getMonsterXpReward,
   isCombatBeat,
+  isTerrainImpassable,
   scaleMonsterSkillForFloor,
   spaceDistanceBetweenPoints,
   type AttackArea,
@@ -45,6 +50,8 @@ import {
 } from '../../services/gameHelpers';
 import { getUnitTerrainCombatModifiers, type UnitTerrainCombatModifiers } from '../../services/terrainEffects';
 import {
+  buildFamiliarCombatant,
+  insertCombatantPreservingTurn,
   removeCombatantPreservingTurn,
   saveCombatSnapshotToBeat,
   sortCombatantsPreservingTurn,
@@ -276,8 +283,8 @@ export function updateMonsterAction(ctx: ActionRequestContext, payload: Record<s
 export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<string, unknown>): ActionResult {
   if (ctx.role !== 'dm') return { status: 403, error: 'Only the Dungeon Master can trigger monster attacks.' };
   const mon = ctx.state.monsters.find((m) => m.id === payload.monsterId);
-  const targetChar = ctx.state.characters[String(payload.targetCharacterId || '')];
-  if (!mon || !targetChar) return { status: 404, error: 'Monster or target player character not found.' };
+  const targetChar = payload.targetCharacterId ? ctx.state.characters[String(payload.targetCharacterId || '')] : undefined;
+  if (!mon) return { status: 404, error: 'Monster not found.' };
 
   // Ensure monster has floor-scaled skills initialized
   if (!Array.isArray(mon.skills) || mon.skills.length === 0) {
@@ -309,6 +316,113 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
       };
     }
   }
+
+  if (usedSkill?.summonSpec) {
+    const summonBeat = (ctx.state.storyBeats || []).find(
+      (b) => b.status !== 'resolved' && (b.arena?.tokens || []).some((t) => t.id === mon.id),
+    ) || (ctx.state.storyBeats || []).find((b) => (b.arena?.tokens || []).some((t) => t.id === mon.id));
+    if (!summonBeat?.arena) {
+      return { status: 400, error: `${mon.name} must be on a combat arena to summon a Familiar.` };
+    }
+    const monTok = summonBeat.arena.tokens.find((t) => t.id === mon.id);
+    if (!monTok) return { status: 400, error: `${mon.name} token not found on arena.` };
+    summonBeat.familiars = Array.isArray(summonBeat.familiars) ? summonBeat.familiars : [];
+    const activeCount = summonBeat.familiars.filter(
+      (f) => f.faction === 'enemy' && f.summonerId === mon.id && Number(f.hp ?? 0) > 0,
+    ).length;
+    const cap = getMaxActiveFamiliars(mon.floor);
+    if (activeCount >= cap) {
+      return { status: 400, error: `${mon.name} already has ${activeCount}/${cap} active Familiar(s).` };
+    }
+
+    let destX = payload.targetX !== undefined ? Math.trunc(Number(payload.targetX)) : NaN;
+    let destY = payload.targetY !== undefined ? Math.trunc(Number(payload.targetY)) : NaN;
+    const tileValid =
+      Number.isFinite(destX) &&
+      Number.isFinite(destY) &&
+      destX >= 0 &&
+      destY >= 0 &&
+      destX < summonBeat.arena.cols &&
+      destY < summonBeat.arena.rows &&
+      !summonBeat.arena.tokens.some((t) => t.x === destX && t.y === destY) &&
+      !isTerrainImpassable((summonBeat.arena.terrain || []).find((tile) => tile.x === destX && tile.y === destY));
+    if (!tileValid) {
+      const open = findNearestOpenArenaTile(summonBeat.arena, monTok.x, monTok.y);
+      if (!open) return { status: 400, error: 'No open tile available for monster summon.' };
+      destX = open.x;
+      destY = open.y;
+    }
+
+    const famCatalog =
+      ctx.state.familiarCatalog && ctx.state.familiarCatalog.length > 0
+        ? ctx.state.familiarCatalog
+        : DEFAULT_FAMILIAR_CATALOG;
+    const tpl = famCatalog.find((f) => f.id === usedSkill?.summonSpec?.familiarTemplateId) || famCatalog.find((f) => f.defaultFaction === 'enemy') || famCatalog[0];
+    if (!tpl) return { status: 404, error: 'Familiar template not found.' };
+
+    usedSkill.usesRemaining = Math.max(0, Number(usedSkill.usesRemaining ?? 1) - 1);
+    const fam = createActiveFamiliar(tpl, {
+      faction: 'enemy',
+      summonerId: mon.id,
+      summonerType: 'monster',
+      ownerCharacterId: null,
+      level: Math.max(1, Number(mon.floor || 1) + Number(usedSkill.summonSpec.levelOffset || 0)),
+      durationRounds: Number(usedSkill.summonSpec.durationRounds || tpl.defaultDurationRounds || 3),
+      aiControlled: Boolean(summonBeat.aiFamiliarsEnabled),
+      customName: usedSkill.summonSpec.customName,
+    });
+    summonBeat.familiars.push(fam);
+    summonBeat.arena.tokens.push({
+      id: fam.id,
+      name: fam.name,
+      x: destX,
+      y: destY,
+      color: '#a855f7',
+      type: 'familiar',
+      hp: fam.hp,
+      maxHp: fam.maxHp,
+      hiddenFromPlayers: false,
+      label: fam.name.slice(0, 2).toUpperCase(),
+      iconId: fam.iconId,
+      ownerCharacterId: null,
+      faction: 'enemy',
+      summonerId: mon.id,
+      companionId: fam.id,
+      roundsRemaining: fam.roundsRemaining,
+    });
+    insertCombatantPreservingTurn(ctx.state, buildFamiliarCombatant(ctx.state, fam));
+    saveCombatSnapshotToBeat(ctx.state, summonBeat.id);
+    pushArenaFx(ctx.state, {
+      beatId: summonBeat.id,
+      kind: 'spell',
+      attackerId: mon.id,
+      targetId: fam.id,
+      from: { x: monTok.x, y: monTok.y },
+      to: { x: destX, y: destY },
+      element: fam.element,
+      label: `${mon.name} summoned ${fam.name}`,
+      unitPopups: [{ x: destX, y: destY, tokenId: fam.id, badge: 'SUMMONED', tone: 'warn' }],
+    });
+    const summary = `${mon.name} used ${usedSkill.name} and summoned ${fam.name} (${fam.roundsRemaining} rounds)!`;
+    pushSystemToast(ctx, { title: 'ENEMY FAMILIAR SUMMONED', message: summary, category: 'combat' });
+    ctx.state.combatLog.unshift({
+      id: `cblog-${Date.now()}-${crypto.randomInt(10, 99)}`,
+      beatId: summonBeat.id,
+      timestamp: new Date().toISOString(),
+      attacker: mon.name,
+      target: fam.name,
+      rawDamage: 0,
+      finalDamage: 0,
+      damageType: fam.element,
+      remainingHp: fam.hp,
+      maxHp: fam.maxHp,
+      summary,
+    });
+    commitState(ctx);
+    return { ok: true, familiar: fam, monster: mon };
+  }
+
+  if (!targetChar) return { status: 404, error: 'Target player character not found.' };
 
   const atkFormula = usedSkill
     ? `1d20${usedSkill.attackBonus >= 0 ? `+${usedSkill.attackBonus}` : usedSkill.attackBonus}`

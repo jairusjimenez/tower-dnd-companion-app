@@ -8824,6 +8824,191 @@ BOSS BATTLE: DEFEAT THE PIG KING - BOARDARIUS
       fs.rmSync(t2Dir, { recursive: true, force: true });
     }
   }
+
+  // =========================================================================
+  // SUITE 53: Pet Auto-Deployment, Familiar Summoning, Initiative Integrity & RBAC Masking
+  // =========================================================================
+  {
+    console.log('--- Running Suite 53: Pet Auto-Deploy, Summoning, Initiative & Masking ---');
+    const t3Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tower-s53-'));
+    const { app: t3App } = await buildApp({
+      dataDir: t3Dir,
+      stateFile: path.join(t3Dir, 'state.json'),
+      backupDir: path.join(t3Dir, 'backups'),
+      dmPasscode: 'dm123',
+    });
+    await t3App.listen({ port: 0, host: '127.0.0.1' });
+    const t3Url = `http://127.0.0.1:${(t3App.server.address() as AddressInfo).port}`;
+    try {
+      const dm = new CookieClient(t3Url);
+      const p1 = new CookieClient(t3Url);
+      assert.strictEqual((await dm.post('/api/auth/login', { identifier: 'admin', password: 'dm123' })).status, 200);
+      await dm.action('session_control', { action: 'start' });
+
+      await dm.action('dm_manage_invites', { subAction: 'add', email: 'p1_53@tower.gg', characterId: '__new__', characterName: 'Lyra', race: 'Human', className: 'Mage' });
+      assert.strictEqual((await p1.post('/api/auth/login', { identifier: 'p1_53@tower.gg', password: 'play1234' })).status, 200);
+      const sInit = (await dm.get('/api/state')).data;
+      const p1Id = sInit.playerAccounts['p1_53@tower.gg'].characterId as string;
+
+      // Grant 2 pets to Lyra (1 awake active, 1 fainted active at Lv 10)
+      await dm.action('update_character', { characterId: p1Id, updates: { level: 10, mp: 40, maxMp: 40 } });
+      const g1 = await dm.action('pet_action', { subAction: 'dm_grant_pet', characterId: p1Id, templateId: 'pet-ember-pup', name: 'Ember' });
+      const g2 = await dm.action('pet_action', { subAction: 'dm_grant_pet', characterId: p1Id, templateId: 'pet-moss-tortoise', name: 'Moss' });
+      const pet1Id = g1.data.pet.id as string;
+      const pet2Id = g2.data.pet.id as string;
+      const petsCopy = (await dm.get('/api/state')).data.characters[p1Id].pets;
+      petsCopy.find((p: any) => p.id === pet2Id).hp = 0;
+      petsCopy.find((p: any) => p.id === pet2Id).fainted = true;
+      await dm.action('update_character', { characterId: p1Id, updates: { pets: petsCopy } });
+
+      // Teach Lyra Summon Ember Sprite
+      const learnRes = await p1.action('spell_action', { subAction: 'learn', spellId: 'sp-summon-ember-sprite' });
+      assert.strictEqual(learnRes.status, 200, 'Player must be able to learn Summon Ember Sprite');
+
+      // Create combat beat with a monster that has a Summon Skill
+      const beatRes = await dm.action('story_action', {
+        subAction: 'add_beat',
+        beatType: 'combat',
+        title: '1F • Familiar Test Arena',
+        floor: 1,
+        presentNow: true,
+        encounters: [
+          {
+            name: 'Goblin Shaman',
+            maxHp: 40,
+            ac: 12,
+            dr: 0,
+            floor: 1,
+            rangeSpaces: 4,
+            attackFormula: '1d20+4',
+            damageFormula: '1d6+2',
+            skills: [
+              {
+                id: 'sk-summon-imp',
+                name: 'Call Bone Imp',
+                damageFormula: '0',
+                attackBonus: 0,
+                baseUsesPerCombat: 3,
+                maxUsesPerCombat: 3,
+                usesRemaining: 3,
+                summonSpec: { familiarTemplateId: 'fam-bone-imp', durationRounds: 2 },
+              },
+            ],
+          },
+        ],
+      });
+      assert.strictEqual(beatRes.status, 200);
+      const beatId = beatRes.data.beat.id as string;
+
+      // Roll initiative for the beat -> deploys awake Pet (Ember), skips fainted Pet (Moss)
+      const rollRes = await dm.action('initiative_action', { subAction: 'roll_all', beatId });
+      assert.strictEqual(rollRes.status, 200);
+      const stAfterRoll = (await dm.get('/api/state')).data;
+      const beatAfterRoll = stAfterRoll.storyBeats.find((b: any) => b.id === beatId);
+      const petTok = beatAfterRoll.arena.tokens.find((t: any) => t.id === pet1Id);
+      const faintedTok = beatAfterRoll.arena.tokens.find((t: any) => t.id === pet2Id);
+      assert.ok(petTok && petTok.type === 'pet', 'Awake active Pet must auto-deploy onto beat arena');
+      assert.strictEqual(faintedTok, undefined, 'Fainted Pet must NOT deploy onto beat arena');
+      const playerTok = beatAfterRoll.arena.tokens.find((t: any) => t.id === p1Id);
+      assert.notStrictEqual(`${petTok.x},${petTok.y}`, `${playerTok.x},${playerTok.y}`, 'Pet must not stack on owner tile');
+      assert.ok(stAfterRoll.combat.combatants.some((c: any) => c.id === pet1Id && c.type === 'pet'), 'Deployed Pet must be in initiative');
+
+      // Set Lyra as active turn
+      const lyraComb = stAfterRoll.combat.combatants.find((c: any) => c.id === p1Id);
+      await dm.action('initiative_action', { subAction: 'set_initiative', combatantId: p1Id, initiative: 90 });
+      // Ensure turnIndex points to Lyra
+      while ((await dm.get('/api/state')).data.combat.combatants[(await dm.get('/api/state')).data.combat.turnIndex]?.id !== p1Id) {
+        await dm.action('initiative_action', { subAction: 'next_turn', beatId });
+      }
+
+      // Casting Summon Spell onto occupied tile (owner's own tile) returns 400 and preserves MP & hasCastSpellThisTurn
+      const mpBeforeFail = (await dm.get('/api/state')).data.characters[p1Id].mp;
+      const badSummon = await p1.action('spell_action', {
+        subAction: 'cast',
+        spellId: 'sp-summon-ember-sprite',
+        beatId,
+        targetX: playerTok.x,
+        targetY: playerTok.y,
+      });
+      assert.strictEqual(badSummon.status, 400, 'Summoning onto occupied tile must return 400');
+      const stAfterBad = (await dm.get('/api/state')).data;
+      assert.strictEqual(stAfterBad.characters[p1Id].mp, mpBeforeFail, 'Failed summon must NOT deduct MP');
+
+      // Find an open tile adjacent to Lyra
+      const openX = Math.max(0, Math.min(19, playerTok.x + (petTok.x === playerTok.x + 1 ? -1 : 1)));
+      const openY = playerTok.y;
+      const goodSummon = await p1.action('spell_action', {
+        subAction: 'cast',
+        spellId: 'sp-summon-ember-sprite',
+        beatId,
+        targetX: openX,
+        targetY: openY,
+      });
+      assert.strictEqual(goodSummon.status, 200, 'Valid summon spell must succeed');
+      const fam1Id = goodSummon.data.familiar.id as string;
+      const stAfterSummon = (await dm.get('/api/state')).data;
+      assert.strictEqual(
+        stAfterSummon.combat.combatants[stAfterSummon.combat.turnIndex]?.id,
+        p1Id,
+        'Inserting summoned Familiar must preserve active turn combatant',
+      );
+      assert.ok(stAfterSummon.combat.combatants.some((c: any) => c.id === fam1Id && c.type === 'familiar'), 'Summoned Familiar must be in combat.combatants');
+
+      // Below Lv 10 cap = 1 familiar: drop Lyra to Lv 5 and reset cast flag -> 2nd summon must return 400
+      await dm.action('update_character', { characterId: p1Id, updates: { level: 5 } });
+      await dm.action('initiative_action', { subAction: 'next_turn', beatId });
+      while ((await dm.get('/api/state')).data.combat.combatants[(await dm.get('/api/state')).data.combat.turnIndex]?.id !== p1Id) {
+        await dm.action('initiative_action', { subAction: 'next_turn', beatId });
+      }
+      const open2X = Math.max(0, Math.min(19, playerTok.x));
+      const open2Y = Math.max(0, Math.min(19, playerTok.y - 1));
+      const capBlocked = await p1.action('spell_action', {
+        subAction: 'cast',
+        spellId: 'sp-summon-ember-sprite',
+        beatId,
+        targetX: open2X,
+        targetY: open2Y,
+      });
+      assert.strictEqual(capBlocked.status, 400, 'Lv 5 Adventurer cannot exceed 1 active Familiar');
+
+      // Monster Summon Skill spawns Enemy Familiar (masked for player, full for DM)
+      const monTok = beatAfterRoll.arena.tokens.find((t: any) => t.type === 'monster');
+      const monSummon = await dm.action('monster_attack', {
+        monsterId: monTok.id,
+        targetCharacterId: p1Id,
+        skillId: 'sk-summon-imp',
+        forceAction: true,
+      });
+      assert.strictEqual(monSummon.status, 200, 'Monster Summon Skill must spawn Enemy Familiar');
+      const enemyFamId = monSummon.data.familiar.id as string;
+      const playerView = (await p1.get('/api/state')).data;
+      const playerBeat = playerView.storyBeats.find((b: any) => b.id === beatId);
+      const maskedEnemyFam = (playerBeat.familiars || []).find((f: any) => f.id === enemyFamId);
+      assert.ok(maskedEnemyFam, 'Enemy familiar must be visible to player');
+      assert.strictEqual(maskedEnemyFam.hp, null, 'Unobserved Enemy Familiar exact HP must be masked for players');
+      assert.ok(typeof maskedEnemyFam.hpPct === 'number', 'Enemy Familiar hpPct must be exposed');
+      const dmView = (await dm.get('/api/state')).data;
+      const dmEnemyFam = (dmView.storyBeats.find((b: any) => b.id === beatId).familiars || []).find((f: any) => f.id === enemyFamId);
+      assert.ok(Number(dmEnemyFam.hp) > 0, 'DM must see exact Enemy Familiar HP');
+
+      // Advance turns until Enemy Familiar (duration 2 rounds) expires cleanly
+      for (let step = 0; step < 25; step++) {
+        const curSt = (await dm.get('/api/state')).data;
+        const curBeat = curSt.storyBeats.find((b: any) => b.id === beatId);
+        if (!(curBeat.familiars || []).some((f: any) => f.id === enemyFamId)) break;
+        await dm.action('initiative_action', { subAction: 'next_turn', beatId });
+      }
+      const stAfterExpiry = (await dm.get('/api/state')).data;
+      const beatAfterExpiry = stAfterExpiry.storyBeats.find((b: any) => b.id === beatId);
+      assert.ok(!(beatAfterExpiry.familiars || []).some((f: any) => f.id === enemyFamId), 'Expired Familiar must despawn from beat.familiars');
+      assert.ok(!stAfterExpiry.combat.combatants.some((c: any) => c.id === enemyFamId), 'Expired Familiar must despawn from combat.combatants');
+
+      console.log('ALL 53 PRODUCTION TEST SUITES PASSED!');
+    } finally {
+      await t3App.close();
+      fs.rmSync(t3Dir, { recursive: true, force: true });
+    }
+  }
 }
 
 runTests().catch((err) => {

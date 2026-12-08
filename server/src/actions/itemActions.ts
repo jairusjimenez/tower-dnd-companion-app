@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import {
+  DEFAULT_FAMILIAR_CATALOG,
   PLAYER_ATTACK_AREAS,
   UNIT_EFFECT_META,
   buildStarterEquipment,
@@ -7,13 +8,17 @@ import {
   clampSpellToFloor,
   computeEffectiveSpellMpCost,
   computePassiveModifiers,
+  createActiveFamiliar,
+  findNearestOpenArenaTile,
   getFavorTier,
+  getMaxActiveFamiliars,
   getMaxSpellsForLevel,
   getPartyFloor,
   getSpellCategory,
   isCombatBeat,
   isJobGrantedSpell,
   isStatsAndEquipmentLocked,
+  isTerrainImpassable,
   normalizeSpellElement,
   resolveConsumableEffects,
   scaleSpellForLevel,
@@ -31,6 +36,11 @@ import { extractGoogleDocId, parseDeityTextIntoEntries } from '../services/deiti
 import { rollDiceServer } from '../services/dice';
 import { manifestSpellFromPrompt } from '../services/spellCrafter';
 import { applyElementalTerrainCombo } from '../services/terrainEffects';
+import {
+  buildFamiliarCombatant,
+  insertCombatantPreservingTurn,
+  saveCombatSnapshotToBeat,
+} from '../services/beatCombatSync';
 import {
   applyUnitEffect,
   commitState,
@@ -306,6 +316,122 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
         recalculateCharacterAcAndDr(ctx.state, authChar);
       }
     };
+
+    if (sp.summonSpec) {
+      const summonBeat =
+        castBeat ||
+        (payload.beatId ? (ctx.state.storyBeats || []).find((b) => b.id === payload.beatId) : undefined) ||
+        (ctx.state.combat?.activeBeatId
+          ? (ctx.state.storyBeats || []).find((b) => b.id === ctx.state.combat.activeBeatId)
+          : undefined);
+      if (!summonBeat?.arena) {
+        return { status: 400, error: 'Summon spells require an active combat arena.' };
+      }
+      const casterTok = summonBeat.arena.tokens.find((t) => t.id === authChar.id);
+      if (!casterTok) {
+        return { status: 400, error: 'You must be deployed on the arena to summon a Familiar.' };
+      }
+      summonBeat.familiars = Array.isArray(summonBeat.familiars) ? summonBeat.familiars : [];
+      const activeCount = summonBeat.familiars.filter(
+        (f) => f.faction === 'ally' && f.summonerId === authChar.id && Number(f.hp ?? 0) > 0,
+      ).length;
+      const cap = getMaxActiveFamiliars(authChar.level);
+      if (activeCount >= cap) {
+        return {
+          status: 400,
+          error: `Familiar limit reached (${activeCount}/${cap}). Reach Level 10 to command 2 Familiars at once.`,
+        };
+      }
+
+      const maxRange = Math.max(1, Number(sp.rangeSpaces || 4) + (pMods.bonusSpellRangeSpaces || 0));
+      let destX = payload.targetX !== undefined ? Math.trunc(Number(payload.targetX)) : NaN;
+      let destY = payload.targetY !== undefined ? Math.trunc(Number(payload.targetY)) : NaN;
+      if (!Number.isFinite(destX) || !Number.isFinite(destY)) {
+        const autoTile = findNearestOpenArenaTile(summonBeat.arena, casterTok.x, casterTok.y);
+        if (!autoTile) return { status: 400, error: 'No open tile available to summon a Familiar.' };
+        destX = autoTile.x;
+        destY = autoTile.y;
+      } else {
+        if (destX < 0 || destY < 0 || destX >= summonBeat.arena.cols || destY >= summonBeat.arena.rows) {
+          return { status: 400, error: 'Summon target tile is out of bounds.' };
+        }
+        const dist = spaceDistanceBetweenPoints(casterTok.x, casterTok.y, destX, destY);
+        if (dist > maxRange) {
+          return { status: 400, error: `Summon target tile is out of range (max ${maxRange} spaces).` };
+        }
+        const occupied = summonBeat.arena.tokens.some((t) => t.x === destX && t.y === destY);
+        if (occupied) {
+          return { status: 400, error: 'Cannot summon a Familiar onto an occupied tile.' };
+        }
+        const terrainAtDest = (summonBeat.arena.terrain || []).find((tile) => tile.x === destX && tile.y === destY);
+        if (terrainAtDest && isTerrainImpassable(terrainAtDest)) {
+          return { status: 400, error: 'Cannot summon a Familiar onto impassable terrain.' };
+        }
+      }
+
+      const famCatalog =
+        ctx.state.familiarCatalog && ctx.state.familiarCatalog.length > 0
+          ? ctx.state.familiarCatalog
+          : DEFAULT_FAMILIAR_CATALOG;
+      const tpl = famCatalog.find((f) => f.id === sp.summonSpec?.familiarTemplateId) || famCatalog[0];
+      if (!tpl) return { status: 404, error: 'Familiar template not found.' };
+
+      // All validations passed -> deduct MP, mark spell cast, spawn Familiar
+      authChar.mp = Math.max(0, authChar.mp - cost);
+      applyCastSideEffects();
+      if (casterTok && !isReactionCast) {
+        casterTok.hasCastSpellThisTurn = true;
+      }
+
+      const fam = createActiveFamiliar(tpl, {
+        faction: 'ally',
+        summonerId: authChar.id,
+        summonerType: 'player',
+        ownerCharacterId: authChar.id,
+        level: Math.max(1, authChar.level + Number(sp.summonSpec.levelOffset || 0)),
+        durationRounds: Number(sp.summonSpec.durationRounds || tpl.defaultDurationRounds || 4),
+        aiControlled: false,
+        customName: sp.summonSpec.customName,
+      });
+      summonBeat.familiars.push(fam);
+      summonBeat.arena.tokens.push({
+        id: fam.id,
+        name: fam.name,
+        x: destX,
+        y: destY,
+        color: '#22d3ee',
+        type: 'familiar',
+        hp: fam.hp,
+        maxHp: fam.maxHp,
+        hiddenFromPlayers: false,
+        label: fam.name.slice(0, 2).toUpperCase(),
+        iconId: fam.iconId,
+        ownerCharacterId: authChar.id,
+        faction: 'ally',
+        summonerId: authChar.id,
+        companionId: fam.id,
+        roundsRemaining: fam.roundsRemaining,
+      });
+      insertCombatantPreservingTurn(ctx.state, buildFamiliarCombatant(ctx.state, fam));
+      saveCombatSnapshotToBeat(ctx.state, summonBeat.id);
+      pushArenaFx(ctx.state, {
+        beatId: summonBeat.id,
+        kind: 'spell',
+        attackerId: authChar.id,
+        targetId: fam.id,
+        from: { x: casterTok.x, y: casterTok.y },
+        to: { x: destX, y: destY },
+        element: sp.element,
+        label: `Summoned ${fam.name}`,
+        unitPopups: [{ x: destX, y: destY, tokenId: fam.id, badge: 'SUMMONED', tone: 'ward' }],
+      });
+      const summary = `${authChar.name} cast ${sp.name} and summoned ${fam.name} (${fam.roundsRemaining} rounds, ${cost} MP)!`;
+      logPlayerHistory(ctx.state, authChar.id, 'spell', summary);
+      pushSystemToast(ctx, { title: 'FAMILIAR SUMMONED', message: summary, category: 'spell' });
+      syncCharacterDerived(ctx, authChar.id);
+      commitState(ctx);
+      return { ok: true, familiar: fam, spell: sp, character: authChar };
+    }
 
     if (payload.targetMonsterId) {
       const targetMon = ctx.state.monsters.find((m) => m.id === payload.targetMonsterId);

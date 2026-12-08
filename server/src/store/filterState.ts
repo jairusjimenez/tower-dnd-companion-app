@@ -1,8 +1,10 @@
 import {
+  DEFAULT_FAMILIAR_CATALOG,
   PASSIVE_SKILL_POOL,
   computeSegmentedBarTicks,
   getPartyFloor,
   getPassiveOddsForFloor,
+  type ActiveFamiliar,
   type ExplorationBeatState,
   type ExplorationNode,
   type FilteredGameState,
@@ -53,6 +55,43 @@ export function maskMonsterForRole(
     attackFormula: '',
     damageFormula: '',
     skills: [],
+    healthTier: 'Unknown',
+    hpPct,
+    hpBarTicks,
+    observedByViewer: false,
+  };
+}
+
+export function maskFamiliarForRole(
+  fam: ActiveFamiliar,
+  state: GameState,
+  role: UserRole,
+  characterId: string | null = null,
+): ActiveFamiliar {
+  const healthTier = computeMonsterHealthTier(fam.hp, fam.maxHp);
+  const hpPct =
+    fam.maxHp && fam.maxHp > 0
+      ? Math.max(0, Math.min(100, Math.round((Number(fam.hp ?? 0) / Number(fam.maxHp)) * 100)))
+      : 0;
+  const hpBarTicks = computeSegmentedBarTicks(Number(fam.maxHp ?? 0), 'monster');
+  if (role === 'dm' || fam.faction === 'ally') {
+    return { ...fam, healthTier, hpPct, hpBarTicks, observedByViewer: true };
+  }
+  const hasObserved = Boolean(
+    characterId && state.characters?.[characterId]?.observedMonsterIds?.includes(fam.id),
+  );
+  if (hasObserved) {
+    return { ...fam, healthTier, hpPct, hpBarTicks, observedByViewer: true };
+  }
+  return {
+    ...fam,
+    hp: null,
+    maxHp: null,
+    ac: 0,
+    dr: 0,
+    attackBonus: 0,
+    damageDice: '',
+    spells: [],
     healthTier: 'Unknown',
     hpPct,
     hpBarTicks,
@@ -243,12 +282,24 @@ export function filterStateForRole(
             if (t.type === 'monster' && deadMonsterIds.has(t.id)) return false;
             return isDm || !t.hiddenFromPlayers;
           })
-          .map((t) => (!isDm && t.type === 'monster' && !observedSet.has(t.id) ? { ...t, hp: null, maxHp: null } : t));
+          .map((t) => {
+            if (!isDm && t.type === 'monster' && !observedSet.has(t.id)) {
+              return { ...t, hp: null, maxHp: null };
+            }
+            if (!isDm && t.type === 'familiar' && t.faction === 'enemy' && !observedSet.has(t.id)) {
+              return { ...t, hp: null, maxHp: null };
+            }
+            return t;
+          });
         const arenaChests = (arena.chests || []).map((c) =>
           !isDm && c.kind === 'mimic' ? { ...c, kind: 'standard' as const, mimicTriggered: undefined } : c,
         );
+        const filteredFamiliars = (b.familiars || []).map((f) =>
+          maskFamiliarForRole(f, srcState, role, characterId),
+        );
         const mapped = {
           ...b,
+          familiars: filteredFamiliars,
           arena: { ...arena, tokens: arenaTokens, chests: arenaChests },
           ...(b.exploration ? { exploration: maskExplorationForRole(b.exploration, role) } : {}),
         };
