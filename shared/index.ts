@@ -9,3 +9,4 @@ export * from './tokenIcons';
 export * from './settlements';
 export * from './settlementCutscenes';
 export * from './jobs';
+export * from './companions';

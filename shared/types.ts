@@ -115,12 +115,15 @@ export interface EquipmentItem {
 export interface InventoryItem {
   id: string;
   name: string;
-  category: 'consumable' | 'weapon' | 'armor' | 'relic' | 'skill_book' | 'material' | string;
+  category: 'consumable' | 'weapon' | 'armor' | 'relic' | 'skill_book' | 'material' | 'treat' | string;
   type?: string;
   qty: number;
   healHp?: number;
   healMp?: number;
   grantXp?: number;
+  treatIntimacyXp?: number;
+  treatTameBonus?: number;
+  treatHealHp?: number;
   slot?: EquipmentSlot | '';
   attackBonus?: number;
   damageDice?: string;
@@ -138,6 +141,150 @@ export interface InventoryItem {
   notes?: string;
 }
 
+export interface SummonSpec {
+  familiarTemplateId: string;
+  durationRounds: number;
+  customName?: string;
+  levelOffset?: number;
+}
+
+export type CompanionStatKey = 'STR' | 'AGI' | 'VIT' | 'INT' | 'PER' | 'LUCK';
+export type CompanionStatBlock = Record<CompanionStatKey, number>;
+
+export interface PetEvolutionStage {
+  stage: 0 | 1 | 2;
+  stageTitle: 'Base' | 'Awakened' | 'Sovereign';
+  formName: string;
+  iconId: TokenIconId;
+  minLevel: number;
+  minIntimacy: number;
+  statMultiplier: number;
+  unlockedSpell?: Spell;
+  description?: string;
+}
+
+export interface PetTemplate {
+  id: string;
+  speciesName: string;
+  element: SpellElement;
+  iconId: TokenIconId;
+  description: string;
+  baseHp: number;
+  baseMp: number;
+  baseAc: number;
+  baseDr: number;
+  speedSpaces: number;
+  rangeSpaces: number;
+  baseStats: CompanionStatBlock;
+  damageDice: string;
+  damageType: string;
+  evolutions: PetEvolutionStage[];
+}
+
+export interface PlayerPet {
+  id: string;
+  templateId: string;
+  name: string;
+  speciesName: string;
+  element: SpellElement;
+  iconId: TokenIconId;
+  portraitUrl?: string;
+  obtainedFrom?: string;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  intimacyLevel: number;
+  intimacyXp: number;
+  intimacyXpToNext: number;
+  evolutionStage: 0 | 1 | 2;
+  evolutions: PetEvolutionStage[];
+  baseHp: number;
+  baseMp: number;
+  baseAc: number;
+  baseDr: number;
+  baseStats: CompanionStatBlock;
+  hp: number;
+  maxHp: number;
+  mp: number;
+  maxMp: number;
+  ac: number;
+  dr: number;
+  speedSpaces: number;
+  stats: CompanionStatBlock;
+  attackBonus: number;
+  damageDice: string;
+  damageType: string;
+  rangeSpaces: number;
+  spells: Spell[];
+  fainted: boolean;
+  activeEffects?: ActiveUnitEffect[];
+}
+
+export interface FamiliarTemplate {
+  id: string;
+  name: string;
+  element: SpellElement;
+  iconId: TokenIconId;
+  defaultFaction: 'ally' | 'enemy';
+  description: string;
+  baseHp: number;
+  baseMp: number;
+  baseAc: number;
+  baseDr: number;
+  speedSpaces: number;
+  rangeSpaces: number;
+  baseStats: CompanionStatBlock;
+  damageDice: string;
+  damageType: string;
+  defaultDurationRounds: number;
+  spells: Spell[];
+}
+
+export interface ActiveFamiliar {
+  id: string;
+  templateId: string;
+  name: string;
+  faction: 'ally' | 'enemy';
+  summonerId: string;
+  summonerType: 'player' | 'monster';
+  ownerCharacterId?: string | null;
+  level: number;
+  element: SpellElement;
+  iconId: TokenIconId;
+  hp: number | null;
+  maxHp: number | null;
+  mp: number;
+  maxMp: number;
+  ac: number;
+  dr: number;
+  speedSpaces: number;
+  stats: CompanionStatBlock;
+  attackBonus: number;
+  damageDice: string;
+  damageType: string;
+  rangeSpaces: number;
+  spells: Spell[];
+  roundsRemaining: number;
+  maxRounds: number;
+  aiControlled: boolean;
+  activeEffects?: ActiveUnitEffect[];
+  healthTier?: string;
+  hpPct?: number;
+  hpBarTicks?: Array<{ pct: number; major: boolean }>;
+  observedByViewer?: boolean;
+}
+
+export interface TreatTemplate {
+  id: string;
+  name: string;
+  tier: ChestTier;
+  priceGold: number;
+  treatIntimacyXp: number;
+  treatTameBonus: number;
+  treatHealHp: number;
+  notes: string;
+}
+
 export interface Spell {
   id: string;
   name: string;
@@ -151,6 +298,7 @@ export interface Spell {
   attackAreaModifier?: number;
   healFormula?: string;
   effectSpec?: UnitEffectSpec | null;
+  summonSpec?: SummonSpec | null;
   spellCategory?: 'damage' | 'utility';
   scalesWithLevel?: boolean;
   actionType: 'Action' | 'Reaction' | string;
@@ -419,6 +567,8 @@ export interface Character {
   observedWeakSpots?: Record<string, ObservedWeakSpot>;
   observedMonsterIds?: string[];
   activeEffects?: ActiveUnitEffect[];
+  pets?: PlayerPet[];
+  activePetIds?: string[];
   combatPassiveFlags?: {
     lastDamageType?: string;
     hitsTakenThisRound?: number;
@@ -486,6 +636,7 @@ export interface MonsterSkill {
   attackAreaModifier?: number;
   healFormula?: string;
   effectSpec?: UnitEffectSpec | null;
+  summonSpec?: SummonSpec | null;
 }
 
 export interface Monster {
@@ -499,6 +650,7 @@ export interface Monster {
   agi?: number;
   rangeSpaces: number;
   iconId?: TokenIconId;
+  tamable?: boolean;
   attackArea?: MonsterAttackArea;
   attackAreaModifier?: number;
   healFormula?: string;
@@ -622,6 +774,7 @@ export interface BestiaryEntry {
   skills?: MonsterSkill[];
   dropsChest?: boolean;
   chestTier?: ChestTier;
+  tamable?: boolean;
 }
 
 export interface MapToken {
@@ -630,12 +783,17 @@ export interface MapToken {
   x: number;
   y: number;
   color: string;
-  type: 'player' | 'monster' | 'npc' | string;
+  type: 'player' | 'monster' | 'npc' | 'pet' | 'familiar' | string;
   hp: number | null;
   maxHp: number | null;
   hiddenFromPlayers?: boolean;
   label?: string;
   iconId?: TokenIconId;
+  ownerCharacterId?: string | null;
+  faction?: 'ally' | 'enemy';
+  summonerId?: string | null;
+  companionId?: string | null;
+  roundsRemaining?: number;
   hasMovedThisTurn?: boolean;
   hasObservedThisTurn?: boolean;
   hasUsedConsumableThisTurn?: boolean;
@@ -1194,6 +1352,23 @@ export type BeatUnlockReward = (
       targetSettlementId?: string;
       label: string;
     }
+  | {
+      id: string;
+      kind: 'pet';
+      petTemplateId: string;
+      petName?: string;
+      level?: number;
+      recipientCharacterId?: string | null;
+      label: string;
+    }
+  | {
+      id: string;
+      kind: 'treat';
+      treatId: string;
+      qty?: number;
+      recipientCharacterId?: string | null;
+      label: string;
+    }
 ) & {
   grantVia?: 'immediate' | 'city_royalty';
   targetCityName?: string;
@@ -1238,7 +1413,7 @@ export interface ExplorationHubState {
 export interface MerchantShopItem {
   id: string;
   name: string;
-  category: 'consumable' | 'weapon' | 'armor' | 'gear';
+  category: 'consumable' | 'weapon' | 'armor' | 'gear' | 'treat' | 'pet_egg';
   priceGold: number;
   description: string;
   slot?: EquipmentSlot;
@@ -1246,6 +1421,11 @@ export interface MerchantShopItem {
   damageFormula?: string;
   healAmount?: number;
   mpRestore?: number;
+  treatId?: string;
+  treatIntimacyXp?: number;
+  treatTameBonus?: number;
+  treatHealHp?: number;
+  petTemplateId?: string;
   stock?: number | null;
 }
 
@@ -1284,6 +1464,8 @@ export interface StoryBeat {
   xpAwarded?: boolean;
   maxRounds?: number;
   aiDmEnabled?: boolean;
+  aiFamiliarsEnabled?: boolean;
+  familiars?: ActiveFamiliar[];
   savedCombat?: BeatCombatSnapshot | null;
   defeatSummary?: CombatDefeatRecord | null;
   defeatedLog?: MonsterDefeatSummary[];
@@ -1365,13 +1547,16 @@ export interface TowerMapState {
 export interface Combatant {
   id: string;
   name: string;
-  type: 'player' | 'monster' | string;
+  type: 'player' | 'monster' | 'pet' | 'familiar' | string;
   initiative: number;
   initMod?: number;
   hp: number;
   maxHp: number;
   ac: number;
   hiddenFromPlayers?: boolean;
+  ownerCharacterId?: string | null;
+  faction?: 'ally' | 'enemy';
+  summonerId?: string | null;
 }
 
 export interface PendingReaction {
@@ -1681,6 +1866,8 @@ export interface GameState {
   recentMonsterDefeats?: MonsterDefeatSummary[];
   recentArenaFx?: ArenaFxEvent[];
   bestiary: BestiaryEntry[];
+  petCatalog?: PetTemplate[];
+  familiarCatalog?: FamiliarTemplate[];
   npcRoster?: NpcEntry[];
   treasureCatalog?: TreasureEntry[];
   chestCatalog?: Record<ChestTier, ChestTierConfig>;
@@ -2013,6 +2200,8 @@ export interface FilteredGameState {
   recentMonsterDefeats?: MonsterDefeatSummary[];
   recentArenaFx?: ArenaFxEvent[];
   bestiary: BestiaryEntry[];
+  petCatalog?: PetTemplate[];
+  familiarCatalog?: FamiliarTemplate[];
   npcRoster?: NpcEntry[];
   treasureCatalog?: TreasureEntry[];
   chestCatalog?: Record<ChestTier, ChestTierConfig>;

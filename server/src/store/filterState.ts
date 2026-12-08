@@ -217,6 +217,8 @@ export function filterStateForRole(
     recentMonsterDefeats,
     recentArenaFx,
     bestiary: isDm ? srcState.bestiary : [],
+    petCatalog: srcState.petCatalog || [],
+    familiarCatalog: srcState.familiarCatalog || [],
     npcRoster: isDm ? srcState.npcRoster || [] : [],
     treasureCatalog: isDm ? srcState.treasureCatalog || [] : [],
     chestCatalog: isDm ? srcState.chestCatalog : undefined,

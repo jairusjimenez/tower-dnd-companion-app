@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  DEFAULT_FAMILIAR_CATALOG,
+  DEFAULT_PET_CATALOG,
   DEFAULT_STAT_MILESTONES,
   getDefaultSkillsForMonster,
   inferDefaultAttackAreaForMonster,
@@ -82,16 +84,42 @@ export function migrateGameState(raw: unknown): GameState {
   }
   const defaultGrimoireIds = new Set(DEFAULT_TOWER_GRIMOIRE.map((s) => s.id));
   if (Array.isArray(parsed.grimoire)) {
+    const existingGrimoireIds = new Set(parsed.grimoire.map((g) => g.id));
+    for (const defSpell of DEFAULT_TOWER_GRIMOIRE) {
+      if (defSpell.summonSpec && !existingGrimoireIds.has(defSpell.id)) {
+        parsed.grimoire.push(JSON.parse(JSON.stringify(defSpell)));
+        existingGrimoireIds.add(defSpell.id);
+      }
+    }
     for (const g of parsed.grimoire) {
-      if (defaultGrimoireIds.has(g.id) && g.scalesWithLevel === undefined) {
+      if (defaultGrimoireIds.has(g.id) && g.scalesWithLevel === undefined && !g.summonSpec) {
         g.scalesWithLevel = true;
       }
     }
   }
+  if (!Array.isArray(parsed.petCatalog) || parsed.petCatalog.length === 0) {
+    parsed.petCatalog = DEFAULT_PET_CATALOG.map((p) => JSON.parse(JSON.stringify(p)));
+  } else {
+    const existingPetTplIds = new Set(parsed.petCatalog.map((p) => p.id));
+    for (const def of DEFAULT_PET_CATALOG) {
+      if (!existingPetTplIds.has(def.id)) parsed.petCatalog.push(JSON.parse(JSON.stringify(def)));
+    }
+  }
+  if (!Array.isArray(parsed.familiarCatalog) || parsed.familiarCatalog.length === 0) {
+    parsed.familiarCatalog = DEFAULT_FAMILIAR_CATALOG.map((f) => JSON.parse(JSON.stringify(f)));
+  } else {
+    const existingFamTplIds = new Set(parsed.familiarCatalog.map((f) => f.id));
+    for (const def of DEFAULT_FAMILIAR_CATALOG) {
+      if (!existingFamTplIds.has(def.id)) parsed.familiarCatalog.push(JSON.parse(JSON.stringify(def)));
+    }
+  }
   for (const ch of Object.values(parsed.characters || {})) {
-    if (Array.isArray(ch?.spells)) {
+    if (!ch) continue;
+    if (!Array.isArray(ch.pets)) ch.pets = [];
+    if (!Array.isArray(ch.activePetIds)) ch.activePetIds = [];
+    if (Array.isArray(ch.spells)) {
       for (const s of ch.spells) {
-        if (defaultGrimoireIds.has(s.id) && s.scalesWithLevel === undefined) {
+        if (defaultGrimoireIds.has(s.id) && s.scalesWithLevel === undefined && !s.summonSpec) {
           s.scalesWithLevel = true;
         }
       }
@@ -103,6 +131,7 @@ export function migrateGameState(raw: unknown): GameState {
     // Deduplicate excess monster tokens that were spawned beyond attached encounter counts
     const removedMonsterIds = new Set<string>();
     for (const beat of parsed.storyBeats) {
+      if (beat && !Array.isArray(beat.familiars)) beat.familiars = [];
       if (!beat?.arena?.tokens || !Array.isArray(beat.encounters)) continue;
       const allowedCounts = new Map<string, number>();
       for (const enc of beat.encounters) {

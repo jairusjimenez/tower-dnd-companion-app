@@ -8522,6 +8522,143 @@ BOSS BATTLE: DEFEAT THE PIG KING - BOARDARIUS
       fs.rmSync(mqTempDir, { recursive: true, force: true });
     }
   }
+
+  // =========================================================================
+  // SUITE 51: Shared Companion Rules, Catalogs & State Migration
+  // =========================================================================
+  {
+    console.log('--- Running Suite 51: Shared Companion Rules, Catalogs & State Migration ---');
+    const sharedComp: any = await import('../shared');
+    const { migrateGameState } = await import('../server/src/store/jsonStore');
+
+    assert.strictEqual(typeof sharedComp.getMaxActivePets, 'function', 'getMaxActivePets must be exported from shared');
+    assert.strictEqual(typeof sharedComp.getMaxActiveFamiliars, 'function', 'getMaxActiveFamiliars must be exported from shared');
+    assert.strictEqual(sharedComp.getMaxActivePets(1), 1);
+    assert.strictEqual(sharedComp.getMaxActivePets(9), 1);
+    assert.strictEqual(sharedComp.getMaxActivePets(10), 2);
+    assert.strictEqual(sharedComp.getMaxActivePets(25), 2);
+    assert.strictEqual(sharedComp.getMaxActiveFamiliars(1), 1);
+    assert.strictEqual(sharedComp.getMaxActiveFamiliars(9), 1);
+    assert.strictEqual(sharedComp.getMaxActiveFamiliars(10), 2);
+    assert.strictEqual(sharedComp.getMaxActiveFamiliars(20), 2);
+
+    assert.ok(Array.isArray(sharedComp.DEFAULT_PET_CATALOG) && sharedComp.DEFAULT_PET_CATALOG.length >= 6, 'At least 6 Pet presets');
+    assert.ok(Array.isArray(sharedComp.DEFAULT_FAMILIAR_CATALOG) && sharedComp.DEFAULT_FAMILIAR_CATALOG.length >= 10, 'At least 10 Familiar presets');
+    assert.ok(Array.isArray(sharedComp.DEFAULT_TREAT_CATALOG) && sharedComp.DEFAULT_TREAT_CATALOG.length >= 5, 'At least 5 Treat presets');
+
+    // Pet creation, XP clamping at owner.level, and evolution thresholds (Lv 10+Int 3, Lv 35+Int 6)
+    const pet = sharedComp.createPetFromTemplate(sharedComp.DEFAULT_PET_CATALOG[0], { level: 1 });
+    assert.strictEqual(pet.level, 1);
+    assert.strictEqual(pet.evolutionStage, 0);
+    assert.strictEqual(pet.fainted, false);
+    const xpRes = sharedComp.grantPetXp(pet, 999999, 5);
+    assert.strictEqual(xpRes.leveledUp, true);
+    assert.strictEqual(pet.level, 5, 'Pet level must clamp at owner.level');
+    assert.strictEqual(pet.xp, pet.xpToNext - 1, 'Clamped pet XP must stop at xpToNext - 1');
+
+    // Evolution checks
+    pet.level = 9;
+    pet.intimacyLevel = 3;
+    assert.strictEqual(sharedComp.canPetEvolve(pet).eligible, false, 'Must reject Stage 1 at Lv 9 + Intimacy 3');
+    pet.level = 10;
+    pet.intimacyLevel = 2;
+    assert.strictEqual(sharedComp.canPetEvolve(pet).eligible, false, 'Must reject Stage 1 at Lv 10 + Intimacy 2');
+    pet.level = 10;
+    pet.intimacyLevel = 3;
+    const evo1 = sharedComp.canPetEvolve(pet);
+    assert.strictEqual(evo1.eligible, true, 'Must allow Stage 1 at Lv 10 + Intimacy 3');
+    assert.strictEqual(evo1.nextStage?.statMultiplier, 1.25);
+
+    pet.evolutionStage = 1;
+    pet.level = 34;
+    pet.intimacyLevel = 6;
+    assert.strictEqual(sharedComp.canPetEvolve(pet).eligible, false, 'Must reject Stage 2 at Lv 34 + Intimacy 6');
+    pet.level = 35;
+    pet.intimacyLevel = 5;
+    assert.strictEqual(sharedComp.canPetEvolve(pet).eligible, false, 'Must reject Stage 2 at Lv 35 + Intimacy 5');
+    pet.level = 35;
+    pet.intimacyLevel = 6;
+    const evo2 = sharedComp.canPetEvolve(pet);
+    assert.strictEqual(evo2.eligible, true, 'Must allow Stage 2 at Lv 35 + Intimacy 6');
+    assert.strictEqual(evo2.nextStage?.statMultiplier, 1.55);
+
+    // Tamability & DC
+    assert.strictEqual(sharedComp.isMonsterTamable({ name: 'Dire Wolf' }), true);
+    assert.strictEqual(sharedComp.isMonsterTamable({ name: 'Pig King Boardarius', iconId: 'boss' }), false);
+    assert.strictEqual(sharedComp.isMonsterTamable({ name: 'Pig King Boardarius', iconId: 'boss', tamable: true }), true);
+    assert.strictEqual(sharedComp.isMonsterTamable({ name: 'Dire Wolf', tamable: false }), false);
+    assert.strictEqual(sharedComp.computeTameDc(1), 10);
+    assert.strictEqual(sharedComp.computeTameDc(10), 15);
+
+    // Monster -> Pet conversion
+    const tamedPet = sharedComp.createPetFromMonster(
+      { id: 'm-wolf', name: 'Dire Wolf', floor: 4, maxHp: 30, hp: 5, ac: 13, dr: 1, rangeSpaces: 1, iconId: 'beast', attackFormula: '1d20+4', damageFormula: '1d6+2' },
+      3,
+    );
+    assert.strictEqual(tamedPet.level, 3, 'Tamed pet level clamped to ownerLevel');
+    assert.strictEqual(tamedPet.evolutions.length, 3, 'Tamed pet must have 3 evolution stages');
+
+    // Familiar creation
+    const fam = sharedComp.createActiveFamiliar(sharedComp.DEFAULT_FAMILIAR_CATALOG[0], {
+      faction: 'ally',
+      summonerId: 'char-1',
+      summonerType: 'player',
+      ownerCharacterId: 'char-1',
+      level: 5,
+      durationRounds: 4,
+    });
+    assert.strictEqual(fam.faction, 'ally');
+    assert.strictEqual(fam.roundsRemaining, 4);
+    assert.strictEqual(fam.maxRounds, 4);
+    assert.ok(fam.maxHp > 0 && fam.ac >= 10);
+
+    // findNearestOpenArenaTile skips impassable terrain & occupied tokens
+    const testArena: any = {
+      cols: 6,
+      rows: 6,
+      biome: 'forest',
+      terrain: [
+        { x: 2, y: 1, type: 'rock' },
+        { x: 3, y: 2, type: 'cliff' },
+      ],
+      tokens: [
+        { id: 'p1', name: 'Hero', type: 'player', x: 2, y: 2, color: '#fff', hp: 20, maxHp: 20 },
+        { id: 'm1', name: 'Mob', type: 'monster', x: 1, y: 2, color: '#f00', hp: 10, maxHp: 10 },
+      ],
+      chests: [],
+    };
+    const openTile = sharedComp.findNearestOpenArenaTile(testArena, 2, 2);
+    assert.ok(openTile, 'Must find an open tile');
+    assert.notStrictEqual(`${openTile.x},${openTile.y}`, '2,2', 'Must not stack on origin token');
+    assert.notStrictEqual(`${openTile.x},${openTile.y}`, '1,2', 'Must not stack on occupied token');
+    assert.notStrictEqual(`${openTile.x},${openTile.y}`, '2,1', 'Must not land on rock');
+    assert.notStrictEqual(`${openTile.x},${openTile.y}`, '3,2', 'Must not land on cliff');
+
+    // Migration of legacy v1.3 save
+    const { getInitialState } = await import('../server/src/store/initialState');
+    const legacy = JSON.parse(JSON.stringify(getInitialState()));
+    delete legacy.petCatalog;
+    delete legacy.familiarCatalog;
+    for (const c of Object.values(legacy.characters) as any[]) {
+      delete c.pets;
+      delete c.activePetIds;
+    }
+    for (const b of legacy.storyBeats) {
+      delete b.familiars;
+    }
+    const migrated: any = migrateGameState(legacy);
+    assert.ok(Array.isArray(migrated.petCatalog) && migrated.petCatalog.length >= 6, 'migrateGameState seeds petCatalog');
+    assert.ok(Array.isArray(migrated.familiarCatalog) && migrated.familiarCatalog.length >= 10, 'migrateGameState seeds familiarCatalog');
+    assert.ok(migrated.grimoire.some((s: any) => Boolean(s.summonSpec)), 'migrateGameState seeds elemental summon spells');
+    for (const c of Object.values(migrated.characters) as any[]) {
+      assert.ok(Array.isArray(c.pets), 'migrateGameState initializes ch.pets');
+      assert.ok(Array.isArray(c.activePetIds), 'migrateGameState initializes ch.activePetIds');
+    }
+    for (const b of migrated.storyBeats) {
+      assert.ok(Array.isArray(b.familiars), 'migrateGameState initializes beat.familiars');
+    }
+    console.log('ALL 51 PRODUCTION TEST SUITES PASSED!');
+  }
 }
 
 runTests().catch((err) => {
