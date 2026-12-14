@@ -2514,7 +2514,7 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       const obsEntry = {
         id: `roll-${Date.now()}-${crypto.randomInt(10, 99)}`,
         timestamp: new Date().toISOString(),
-        rollerName: ch?.name || 'Climber',
+        rollerName: ch?.name || 'Adventurer',
         rollerRole: ctx.role,
         label: `PER Observe Check vs ${monTok.name}`,
         formula: `1d20${perMod >= 0 ? `+${perMod}` : perMod}`,

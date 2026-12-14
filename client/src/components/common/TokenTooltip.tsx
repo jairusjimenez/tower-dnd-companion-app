@@ -70,6 +70,18 @@ export function TokenTooltip() {
   const isDm = session?.role === 'dm';
   const liveMon = tok.type === 'monster' ? state?.monsters?.find((m) => m.id === tok.id) : undefined;
   const liveChar = tok.type === 'player' && tok.id ? state?.characters?.[tok.id] : undefined;
+  const livePet =
+    tok.type === 'pet'
+      ? Object.values(state?.characters || {})
+          .flatMap((c) => c.pets || [])
+          .find((p) => p.id === tok.id)
+      : undefined;
+  const liveFam =
+    tok.type === 'familiar'
+      ? (state?.storyBeats || [])
+          .flatMap((b) => b.familiars || [])
+          .find((f) => f.id === tok.id)
+      : undefined;
 
   const terrainRule = getTerrainEffectRule(tok.terrainType);
   const isTerrainTok = tok.type === 'terrain';
@@ -81,6 +93,10 @@ export function TokenTooltip() {
   const monObservedHpText = liveMon?.observedByViewer && liveMon.hp !== null && liveMon.maxHp
     ? ` • ${liveMon.hp}/${liveMon.maxHp} HP`
     : '';
+  const famObservedHpText =
+    liveFam && (isDm || liveFam.faction === 'ally' || liveFam.observedByViewer) && liveFam.hp !== null && liveFam.maxHp
+      ? ` • ${liveFam.hp}/${liveFam.maxHp} HP`
+      : '';
   const subLabel = isTerrainTok
     ? ''
     : tok.npcRole
@@ -89,20 +105,32 @@ export function TokenTooltip() {
         ? isDm
           ? ` • ${hpText}`
           : monObservedHpText
-        : tok.type === 'player'
-          ? isDm
-            ? ` • ${hpText}`
-            : liveChar
-              ? ` • Lv ${liveChar.level}`
-              : ''
-          : '';
+        : tok.type === 'pet'
+          ? livePet
+            ? ` • Pet Lv ${livePet.level} • ${livePet.hp}/${livePet.maxHp} HP`
+            : ` • Pet${tok.maxHp ? ` • ${hpText}` : ''}`
+          : tok.type === 'familiar'
+            ? liveFam
+              ? ` • ${liveFam.faction === 'enemy' ? 'Enemy Familiar' : 'Familiar'}${famObservedHpText} • ${liveFam.roundsRemaining}r`
+              : ` • ${tok.faction === 'enemy' ? 'Enemy Familiar' : 'Familiar'}`
+            : tok.type === 'player'
+              ? isDm
+                ? ` • ${hpText}`
+                : liveChar
+                  ? ` • Lv ${liveChar.level}`
+                  : ''
+              : '';
 
   const effects: ActiveUnitEffect[] =
     tok.type === 'monster'
       ? liveMon?.activeEffects || tok.activeEffects || []
       : tok.type === 'player'
         ? liveChar?.activeEffects || tok.activeEffects || []
-        : tok.activeEffects || [];
+        : tok.type === 'pet'
+          ? livePet?.activeEffects || tok.activeEffects || []
+          : tok.type === 'familiar'
+            ? liveFam?.activeEffects || tok.activeEffects || []
+            : tok.activeEffects || [];
 
   const buffs = effects.filter((e) => e.category === 'buff');
   const debuffs = effects.filter((e) => e.category === 'debuff');
@@ -115,7 +143,7 @@ export function TokenTooltip() {
 
   const typeClass = isTerrainTok
     ? `terrain-${terrainRule?.category || 'cover'}`
-    : tok.type === 'monster'
+    : tok.type === 'monster' || (tok.type === 'familiar' && (liveFam?.faction === 'enemy' || tok.faction === 'enemy'))
       ? 'monster'
       : tok.type === 'npc'
         ? 'npc'

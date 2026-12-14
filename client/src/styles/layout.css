@@ -113,6 +113,17 @@
 }
 .subnav::-webkit-scrollbar { display: none; }
 
+.dm-nav {
+  gap: 4px;
+  padding: 8px 10px;
+}
+.dm-nav .nav-btn {
+  padding: 6px 8px;
+  font-size: 0.78rem;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .nav-btn {
   min-height: 38px;
   padding: 7px 10px;

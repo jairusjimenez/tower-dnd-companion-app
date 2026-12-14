@@ -118,13 +118,37 @@ export function runAiDmTurns(
           bestDist = bestCheb;
         }
       }
-      if (bestDist <= famRange) {
+      const targetType =
+        nearest.type === 'player'
+          ? 'player'
+          : nearest.type === 'pet'
+            ? 'pet'
+            : nearest.type === 'familiar'
+              ? 'familiar'
+              : 'monster';
+      const castableSpell = (fam.spells || []).find((sp) => {
+        const mpCost = Math.max(0, Number(sp.mpCost || 0));
+        if (Number(fam.mp || 0) < mpCost) return false;
+        const spRange = Math.max(1, Number(sp.rangeSpaces || famRange));
+        const hasDmg = Boolean(sp.damageDice && sp.damageDice.trim() !== '0');
+        return hasDmg && bestDist <= spRange;
+      });
+      if (castableSpell) {
+        companionCombatAction(dmCtx, {
+          subAction: 'cast_spell',
+          beatId: beat.id,
+          companionId: fam.id,
+          spellId: castableSpell.id,
+          targetId: nearest.id,
+          targetType,
+        });
+      } else if (bestDist <= famRange) {
         companionCombatAction(dmCtx, {
           subAction: 'attack',
           beatId: beat.id,
           companionId: fam.id,
           targetId: nearest.id,
-          targetType: nearest.type === 'player' ? 'player' : nearest.type === 'pet' ? 'pet' : nearest.type === 'familiar' ? 'familiar' : 'monster',
+          targetType,
         });
       }
       handlers.initiativeAction(dmCtx, { subAction: 'next_turn', _fromAiDm: true });

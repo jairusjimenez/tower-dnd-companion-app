@@ -27,6 +27,7 @@ export async function buildApp(configOverrides: Partial<ServerConfig> = {}): Pro
   const app = Fastify({
     logger: false,
     bodyLimit: 2 * 1024 * 1024,
+    trustProxy: true,
   });
 
   await app.register(fastifyCookie);
@@ -45,7 +46,7 @@ export async function buildApp(configOverrides: Partial<ServerConfig> = {}): Pro
   });
 
   await app.register(fastifyRateLimit, {
-    max: 600,
+    max: 1200,
     timeWindow: '1 minute',
   });
 

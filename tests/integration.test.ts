@@ -9334,6 +9334,16 @@ BOSS BATTLE: DEFEAT THE PIG KING - BOARDARIUS
                 usesRemaining: 2,
                 summonSpec: { familiarTemplateId: 'fam-bone-imp', durationRounds: 1 },
               },
+              {
+                id: 'sk-ranged-bolt',
+                name: 'Ranged Hex Bolt',
+                damageFormula: '1d6+2',
+                attackBonus: 8,
+                rangeSpaces: 6,
+                baseUsesPerCombat: 3,
+                maxUsesPerCombat: 3,
+                usesRemaining: 3,
+              },
             ],
           },
         ],
@@ -9342,7 +9352,9 @@ BOSS BATTLE: DEFEAT THE PIG KING - BOARDARIUS
       await dm.action('initiative_action', { subAction: 'roll_all', beatId });
 
       // Critical #2: Companion cast_spell with missing targetId on damage spell returns 400 WITHOUT spending MP
-      while ((await dm.get('/api/state')).data.combat.combatants[(await dm.get('/api/state')).data.combat.turnIndex]?.id !== petId) {
+      for (let guard = 0; guard < 12; guard++) {
+        const stCur = (await dm.get('/api/state')).data;
+        if (stCur.combat.combatants[stCur.combat.turnIndex]?.id === petId) break;
         await dm.action('initiative_action', { subAction: 'next_turn', beatId });
       }
       const petBeforeBadSpell = (await dm.get('/api/state')).data.characters[p1Id].pets.find((p: any) => p.id === petId);
@@ -9364,7 +9376,9 @@ BOSS BATTLE: DEFEAT THE PIG KING - BOARDARIUS
       const efId = efRes.data.familiar.id as string;
 
       // Put Kira on turn and cast Ember Spark at Enemy Familiar
-      while ((await dm.get('/api/state')).data.combat.combatants[(await dm.get('/api/state')).data.combat.turnIndex]?.id !== p1Id) {
+      for (let guard = 0; guard < 12; guard++) {
+        const stCur = (await dm.get('/api/state')).data;
+        if (stCur.combat.combatants[stCur.combat.turnIndex]?.id === p1Id) break;
         await dm.action('initiative_action', { subAction: 'next_turn', beatId });
       }
       const spHitFam = await p1.action('spell_action', {
@@ -9376,9 +9390,30 @@ BOSS BATTLE: DEFEAT THE PIG KING - BOARDARIUS
       });
       assert.strictEqual(spHitFam.status, 200, 'Player spell_action must be able to target Enemy Familiar directly');
 
+      // P1 Regression: Melee-base monster (rangeSpaces: 1) using a ranged skill (rangeSpaces: 6) on a Pet 4 spaces away must succeed
+      await dm.action('update_monster', { monsterId: monTok.id, rangeSpaces: 1 });
+      const beatForRange = (await dm.get('/api/state')).data.storyBeats.find((b: any) => b.id === beatId);
+      const petTokPos = beatForRange.arena.tokens.find((t: any) => t.id === petId);
+      await dm.action('story_action', {
+        subAction: 'move_token',
+        beatId,
+        tokenId: monTok.id,
+        x: Math.max(0, petTokPos.x),
+        y: Math.max(0, petTokPos.y - 4),
+      });
+      const rangedSkillOnPetRes = await dm.action('monster_attack', {
+        monsterId: monTok.id,
+        skillId: 'sk-ranged-bolt',
+        targetCompanionId: petId,
+        targetCompanionType: 'pet',
+      });
+      assert.strictEqual(rangedSkillOnPetRes.status, 200, `Ranged monster skill must honor skill.rangeSpaces against companions: ${JSON.stringify(rangedSkillOnPetRes.data)}`);
+
       // Important #3: all_allies buff (Mending Light regen) applies to living Ally Pet & ticks down on Pet turn
       await dm.action('initiative_action', { subAction: 'next_turn', beatId });
-      while ((await dm.get('/api/state')).data.combat.combatants[(await dm.get('/api/state')).data.combat.turnIndex]?.id !== p1Id) {
+      for (let guard = 0; guard < 12; guard++) {
+        const stCur = (await dm.get('/api/state')).data;
+        if (stCur.combat.combatants[stCur.combat.turnIndex]?.id === p1Id) break;
         await dm.action('initiative_action', { subAction: 'next_turn', beatId });
       }
       await p1.action('spell_action', { subAction: 'cast', spellId: 'sp-mending-light', beatId });
@@ -9395,7 +9430,9 @@ BOSS BATTLE: DEFEAT THE PIG KING - BOARDARIUS
       const combList = stBeforeTail.combat.combatants;
       assert.strictEqual(combList[combList.length - 1].id, efTailId, 'Tail familiar must be last in turn order');
       // Advance until just before tail familiar
-      while ((await dm.get('/api/state')).data.combat.turnIndex !== combList.length - 2) {
+      for (let guard = 0; guard < 12; guard++) {
+        const stCur = (await dm.get('/api/state')).data;
+        if (stCur.combat.turnIndex === combList.length - 2) break;
         await dm.action('initiative_action', { subAction: 'next_turn', beatId });
       }
       const roundBeforeTailExpiry = (await dm.get('/api/state')).data.combat.round;

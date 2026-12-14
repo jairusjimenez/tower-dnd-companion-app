@@ -52,22 +52,22 @@ export function PlayerPetsSubTab({ ch, isInCombat }: PlayerPetsSubTabProps) {
 
   return (
     <section className="pstats-panel">
-      <div className="pstats-section-head">
-        <div className="pstats-section-title-row">
-          <span className="pstats-section-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <div className="pstats-section-head pet-section-head">
+        <div className="pstats-section-title-row pet-section-title-row">
+          <span className="pstats-section-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
             <PawIcon size={15} />
             <span>COMPANION PETS</span>
           </span>
-          <span className="tag tag-green" style={{ fontVariantNumeric: 'tabular-nums' }}>
+          <span className="tag tag-green pet-meta-pill" style={{ fontVariantNumeric: 'tabular-nums' }}>
             Active: {activePetIds.length} / {maxActive}
           </span>
           {ch.level < 10 && (
-            <span className="muted" style={{ fontSize: '0.72rem' }}>
+            <span className="muted" style={{ fontSize: '0.72rem', whiteSpace: 'nowrap' }}>
               2nd slot unlocks at Lv 10
             </span>
           )}
         </div>
-        <span className="tag tag-gold" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontVariantNumeric: 'tabular-nums' }}>
+        <span className="tag tag-gold pet-meta-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontVariantNumeric: 'tabular-nums' }}>
           <TreatIcon size={13} />
           <span>{treats.reduce((s, t) => s + Number(t.qty || 0), 0)} Treats</span>
         </span>
@@ -118,12 +118,11 @@ export function PlayerPetsSubTab({ ch, isInCombat }: PlayerPetsSubTabProps) {
                         </button>
                       </div>
                     ) : (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <strong style={{ fontSize: '0.96rem', color: 'var(--text-primary)' }}>{pet.name}</strong>
+                      <div className="pet-card-name-row">
+                        <strong className="pet-card-name" title={pet.name}>{pet.name}</strong>
                         <button
                           type="button"
-                          className="btn btn-xs btn-outline readonly-allow"
-                          style={{ padding: '1px 6px', fontSize: '0.66rem' }}
+                          className="btn btn-xs btn-outline readonly-allow pet-rename-btn"
                           onClick={() => {
                             setRenamingId(pet.id);
                             setRenameDraft(pet.name);
@@ -137,7 +136,7 @@ export function PlayerPetsSubTab({ ch, isInCombat }: PlayerPetsSubTabProps) {
                       {pet.speciesName} · Lv {pet.level} · {pet.element}
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <div className="pet-card-badges">
                     <span className={`pet-stage-pill stage-${pet.evolutionStage}`}>{stageTitle}</span>
                     {pet.fainted ? (
                       <span className="tag tag-red">Fainted</span>

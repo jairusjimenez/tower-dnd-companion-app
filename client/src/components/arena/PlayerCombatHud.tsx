@@ -920,7 +920,7 @@ export function PlayerCombatHud({
               <button
                 type="button"
                 id="btn-beat-end-turn"
-                className={`btn btn-sm ${isMyCombatTurn || isCompanionTurn ? 'btn-gold' : 'btn-outline'} pcombat-endturn-fab`}
+                className={`btn btn-sm ${isMyCombatTurn || isCompanionTurn ? 'btn-gold' : 'btn-outline is-waiting'} pcombat-endturn-fab`}
                 disabled={!isMyCombatTurn && !isCompanionTurn}
                 onClick={async () => {
                   setSheet('none');
@@ -1331,6 +1331,12 @@ export function PlayerCombatHud({
                                       {c.name}{' '}
                                       {c.type === 'monster' ? (
                                         <span className="tag tag-crimson">MONSTER</span>
+                                      ) : c.type === 'familiar' && c.faction === 'enemy' ? (
+                                        <span className="tag tag-crimson">ENEMY FAMILIAR</span>
+                                      ) : c.type === 'familiar' ? (
+                                        <span className="tag tag-cyan">FAMILIAR</span>
+                                      ) : c.type === 'pet' ? (
+                                        <span className="tag tag-green">PET</span>
                                       ) : c.id === characterId ? (
                                         <span className="tag tag-gold">YOU</span>
                                       ) : (

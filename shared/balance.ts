@@ -632,6 +632,9 @@ export function scaleMonsterSkillForFloor(
     ...(skill.attackAreaModifier !== undefined && skill.attackAreaModifier !== 0
       ? { attackAreaModifier: clampAttackAreaModifier(skill.attackAreaModifier) }
       : {}),
+    ...(skill.rangeSpaces !== undefined && Number(skill.rangeSpaces) > 0
+      ? { rangeSpaces: Math.max(1, Math.trunc(Number(skill.rangeSpaces))) }
+      : {}),
     ...(skill.healFormula ? { healFormula: skill.healFormula } : {}),
     ...(skill.summonSpec ? { summonSpec: { ...skill.summonSpec } } : {}),
     ...(skill.effectSpec

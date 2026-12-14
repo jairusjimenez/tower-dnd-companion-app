@@ -26,7 +26,10 @@ export function registerStateRoutes(app: FastifyInstance, ctx: ServerContext): v
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
       Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
     });
+    reply.raw.flushHeaders?.();
+    reply.raw.write('retry: 3000\n\n');
 
     const detach = sseHub.addClient({
       raw: reply.raw,

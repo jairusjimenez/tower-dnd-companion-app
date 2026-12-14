@@ -634,6 +634,7 @@ export interface MonsterSkill {
   description?: string;
   attackArea?: MonsterAttackArea;
   attackAreaModifier?: number;
+  rangeSpaces?: number;
   healFormula?: string;
   effectSpec?: UnitEffectSpec | null;
   summonSpec?: SummonSpec | null;

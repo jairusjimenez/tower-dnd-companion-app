@@ -1591,11 +1591,56 @@ button.pcombat-bento-tile.is-expanded {
   border-color: rgba(239, 68, 68, 0.45);
 }
 
+.pet-section-head {
+  flex-wrap: wrap;
+}
+
+.pet-section-title-row {
+  flex-wrap: wrap;
+}
+
+.pet-meta-pill {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .pet-card-head {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: 8px;
+}
+
+.pet-card-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.pet-card-name {
+  font-size: 0.96rem;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.pet-rename-btn {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  font-size: 0.66rem;
+}
+
+.pet-card-badges {
+  display: flex;
+  gap: 4px;
+  flex-wrap: nowrap;
+  align-items: center;
+  flex-shrink: 0;
+  justify-content: flex-end;
 }
 
 .pet-stage-pill {

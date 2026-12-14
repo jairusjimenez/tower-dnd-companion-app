@@ -441,7 +441,7 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
     const compTok = compBeat.arena.tokens.find((t) => t.id === compId);
     if (!monTok || !compTok) return { status: 404, error: 'Monster or companion token not found.' };
     const dist = spaceDistanceBetweenPoints(monTok.x, monTok.y, compTok.x, compTok.y);
-    const maxRange = Math.max(1, Number(mon.rangeSpaces || 1));
+    const maxRange = Math.max(1, Number(usedSkill?.rangeSpaces || mon.rangeSpaces || 1));
     if (dist > Math.max(2, maxRange + 1) && !payload.forceAction) {
       return { status: 400, error: `${mon.name} is out of range (${dist}/${maxRange} spaces).` };
     }
@@ -556,7 +556,7 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
   let fxMonPos: { x: number; y: number } | null = null;
   let fxTgtPos: { x: number; y: number } | null = null;
   let monTerrainMods: UnitTerrainCombatModifiers | null = null;
-  let effectiveRange = Math.max(1, Number(mon.rangeSpaces || 1));
+  let effectiveRange = Math.max(1, Number(usedSkill?.rangeSpaces || mon.rangeSpaces || 1));
   if (hostBeat?.arena) {
     const monTok = hostBeat.arena.tokens.find((t) => t.id === mon.id);
     const tgtTok = hostBeat.arena.tokens.find((t) => t.id === targetChar.id);

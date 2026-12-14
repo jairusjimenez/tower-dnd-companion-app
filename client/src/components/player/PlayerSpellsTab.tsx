@@ -335,13 +335,15 @@ export function PlayerSpellsTab({ ch }: { ch: Character }) {
                         : 'Utility Slot Full'
                       : null;
                 const hasDiceDmg = Boolean(sp.damageDice && sp.damageDice.trim() !== '0');
-                const subMetric = hasDiceDmg
-                  ? `${sp.damageDice} • ${sp.rangeSpaces} Sp`
-                  : sp.healFormula
-                    ? `Heal ${sp.healFormula}`
-                    : sp.effectSpec
-                      ? formatUnitEffectSpec(sp.effectSpec)
-                      : `${sp.rangeSpaces} Sp`;
+                const subMetric = sp.summonSpec
+                  ? `Summon • ${sp.summonSpec.durationRounds || 4}r`
+                  : hasDiceDmg
+                    ? `${sp.damageDice} • ${sp.rangeSpaces} Sp`
+                    : sp.healFormula
+                      ? `Heal ${sp.healFormula}`
+                      : sp.effectSpec
+                        ? formatUnitEffectSpec(sp.effectSpec)
+                        : `${sp.rangeSpaces} Sp`;
 
                 return (
                   <button
@@ -364,7 +366,13 @@ export function PlayerSpellsTab({ ch }: { ch: Character }) {
                     }
                   >
                     <div className="rpg-rarity-bar" style={{ background: theme.color }} />
-                    {known && <span className="rpg-spell-known">Known ✓</span>}
+                    {known ? (
+                      <span className="rpg-spell-known">Known ✓</span>
+                    ) : sp.summonSpec ? (
+                      <span className="rpg-spell-known" style={{ background: 'rgba(14,165,233,0.22)', color: '#7dd3fc', borderColor: 'rgba(56,189,248,0.55)' }}>
+                        SUMMON
+                      </span>
+                    ) : null}
                     <span className="rpg-spell-mp">{sp.mpCost} MP</span>
                     <div
                       className="rpg-icon-socket"

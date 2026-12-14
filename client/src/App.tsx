@@ -1,13 +1,9 @@
-import { useEffect } from 'react';
-import { BeatDetailView } from './components/arena/BeatDetailView';
+import { Suspense, lazy, useEffect } from 'react';
 import { BeatMapModal } from './components/arena/BeatMapModal';
 import { AccountModal } from './components/auth/AccountModal';
 import { LoginView } from './components/auth/LoginView';
 import { ToastStack } from './components/common/ToastStack';
 import { TokenTooltip } from './components/common/TokenTooltip';
-import { DmCharModal } from './components/dm/DmCharModal';
-import { DmSessionModal } from './components/dm/DmSessionModal';
-import { DmView } from './components/dm/DmView';
 import { AttackRollModal } from './components/modals/AttackRollModal';
 import { ChestChallengeModal } from './components/modals/ChestChallengeModal';
 import { ChestRevealModal } from './components/modals/ChestRevealModal';
@@ -23,9 +19,26 @@ import { StoryBeatFinishedModal } from './components/modals/StoryBeatFinishedMod
 import { StoryPromptModal } from './components/modals/StoryPromptModal';
 import { TradeModal } from './components/modals/TradeModal';
 import { TurnNotificationModal } from './components/modals/TurnNotificationModal';
-import { OnboardingView } from './components/onboarding/OnboardingView';
-import { PlayerView } from './components/player/PlayerView';
 import { useVtt } from './context/VttContext';
+
+const BeatDetailView = lazy(() =>
+  import('./components/arena/BeatDetailView').then((m) => ({ default: m.BeatDetailView })),
+);
+const DmView = lazy(() =>
+  import('./components/dm/DmView').then((m) => ({ default: m.DmView })),
+);
+const DmCharModal = lazy(() =>
+  import('./components/dm/DmCharModal').then((m) => ({ default: m.DmCharModal })),
+);
+const DmSessionModal = lazy(() =>
+  import('./components/dm/DmSessionModal').then((m) => ({ default: m.DmSessionModal })),
+);
+const OnboardingView = lazy(() =>
+  import('./components/onboarding/OnboardingView').then((m) => ({ default: m.OnboardingView })),
+);
+const PlayerView = lazy(() =>
+  import('./components/player/PlayerView').then((m) => ({ default: m.PlayerView })),
+);
 
 export function App() {
   const { session, state, authLoading, showOnboarding, activeBeatDetailId, setActiveBeatDetailId } = useVtt();
@@ -80,9 +93,22 @@ export function App() {
     }
   }
 
+  const viewFallback = (
+    <main className="view active">
+      <div className="login-stage">
+        <div className="login-shell">
+          <section className="login-monolith" style={{ textAlign: 'center' }}>
+            <div className="badge-tower mb-xs">TOWER SYSTEM INTERFACE</div>
+            <h1 style={{ margin: '6px 0' }}>Loading Interface...</h1>
+          </section>
+        </div>
+      </div>
+    </main>
+  );
+
   return (
     <>
-      {primaryView}
+      <Suspense fallback={viewFallback}>{primaryView}</Suspense>
       <AccountModal />
       <BeatMapModal />
       <AttackRollModal />
@@ -100,8 +126,12 @@ export function App() {
       <StoryPromptModal />
       <TradeModal />
       <TurnNotificationModal />
-      <DmCharModal />
-      <DmSessionModal />
+      {session?.role === 'dm' && (
+        <Suspense fallback={null}>
+          <DmCharModal />
+          <DmSessionModal />
+        </Suspense>
+      )}
       <ToastStack />
       <TokenTooltip />
     </>

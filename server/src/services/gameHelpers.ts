@@ -728,8 +728,8 @@ export function createNewCharacterRecord(
   for (const s of state.mechanics.stats) {
     stats[s.key] = Number(s.defaultValue ?? 12);
   }
-  const cleanName = String(name || 'New Climber').trim().slice(0, 50);
-  const prompt = `${race || 'Human'} ${className || 'Tower Climber'} named ${cleanName} in dark fantasy gear, Korean manhwa webtoon style`;
+  const cleanName = String(name || 'New Adventurer').trim().slice(0, 50);
+  const prompt = `${race || 'Human'} ${className || 'Tower Adventurer'} named ${cleanName} in dark fantasy gear, Korean manhwa webtoon style`;
   const char: Character = {
     id,
     name: cleanName,

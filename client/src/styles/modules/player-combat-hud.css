@@ -232,7 +232,7 @@
   overflow: auto;
   -webkit-overflow-scrolling: touch;
   background: #04070f;
-  padding: 8px;
+  padding: 8px 8px 54px;
   cursor: grab;
   user-select: none;
 }
@@ -346,6 +346,24 @@
   font-size: 0.9rem;
   font-weight: 800;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+}
+
+@media (max-width: 640px) {
+  .pcombat-endturn-fab.is-waiting {
+    min-height: 28px;
+    padding: 0 10px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    max-width: 148px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0.78;
+    background: rgba(6, 11, 24, 0.82);
+    backdrop-filter: blur(6px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+  }
 }
 
 .pcombat-sheet-backdrop {

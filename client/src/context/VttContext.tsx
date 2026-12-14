@@ -351,6 +351,37 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
     setState(data);
   }, []);
 
+  // Live-table mobile resilience: resync state & revive SSE after phone sleep, tab switch, or Wi-Fi->5G switch
+  const lastResyncAtRef = useRef<number>(0);
+  useEffect(() => {
+    if (!session) return;
+    const handleResume = (forceReconnect: boolean) => {
+      const now = Date.now();
+      if (now - lastResyncAtRef.current < 2000) return;
+      lastResyncAtRef.current = now;
+      void refreshState().catch(() => {
+        // Ignore transient offline error; SSE / next resume will recover
+      });
+      if (forceReconnect || !sseRef.current || sseRef.current.readyState === EventSource.CLOSED) {
+        connectSse();
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        handleResume(false);
+      }
+    };
+    const onOnline = () => {
+      handleResume(true);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [session, refreshState, connectSse]);
+
   const enterSession = useCallback(
     async (newSession: SessionIdentity, opts?: { showOnboarding?: boolean; preserveBeat?: boolean }) => {
       seenDefeatIdsRef.current.clear();
