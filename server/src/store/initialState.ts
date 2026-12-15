@@ -695,6 +695,7 @@ export function getInitialState(): GameState {
     playerHistory: [],
     mainQuests: [],
     activeMainQuestId: null,
+    customJobs: [],
     rollLog: [
       {
         id: 'roll-init-1',
