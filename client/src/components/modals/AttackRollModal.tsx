@@ -171,6 +171,7 @@ export function AttackRollModal() {
                   ? { attackAreaModifier: attackRollRequest.attackAreaModifier }
                   : {}),
                 ...(attackRollRequest.isSkill ? { isSkill: true } : {}),
+                ...(attackRollRequest.skillId ? { skillId: attackRollRequest.skillId } : {}),
                 ...(attackRollRequest.healFormula ? { healFormula: attackRollRequest.healFormula } : {}),
                 ...(attackRollRequest.effectSpec ? { effectSpec: attackRollRequest.effectSpec } : {}),
               },
