@@ -33,6 +33,7 @@ import { syncLinkedExplorationHubOnBeatEnd } from '../explorationHubActions';
 import { syncLinkedSettlementBuildOnCombatEnd } from '../settlementBuildActions';
 import { grantBeatCompletionUnlocks } from '../../services/beatUnlocks';
 import { clearBeatFamiliars, despawnSummonerFamiliars, findPetById } from '../../services/beatCombatSync';
+import { grantCharacterJobXp } from '../../services/jobEngine';
 import { type ActionRequestContext } from '../types';
 
 export function checkAndTriggerBeatVictory(ctx: ActionRequestContext, beat: StoryBeat | null | undefined): boolean {
@@ -49,6 +50,11 @@ export function checkAndTriggerBeatVictory(ctx: ActionRequestContext, beat: Stor
   const log = beat.defeatedLog || [];
   beat.status = 'resolved';
   const beatXp = awardBeatCompletionXpOnce(ctx, beat);
+  for (const ch of Object.values(ctx.state.characters || {})) {
+    if (ch?.jobState?.activeRootJobId || ch?.awakenedJobId) {
+      grantCharacterJobXp(ch, 25, ctx.state.customJobs, ctx);
+    }
+  }
   beat.victorySummary = {
     timestamp: new Date().toISOString(),
     roundsTaken: Math.max(1, Number(ctx.state.combat?.round || 1)),
@@ -193,6 +199,12 @@ export function awardMonsterDefeatLoot(
     items.push({ name: drop.itemName, category: drop.category, tier: drop.tier, notes: drop.notes });
   }
   if (monster.loot) monster.loot.dropped = true;
+  const defeatJobXp = Math.max(1, Math.round(xpGained * 0.2));
+  for (const ch of Object.values(ctx.state.characters || {})) {
+    if (ch && Number(ch.hp ?? 0) > 0 && (ch.jobState?.activeRootJobId || ch.awakenedJobId)) {
+      grantCharacterJobXp(ch, defeatJobXp, ctx.state.customJobs, ctx);
+    }
+  }
   removeMonsterTokensFromMaps(ctx.state, monster.id);
   syncCharacterDerived(ctx, killerChar.id);
 

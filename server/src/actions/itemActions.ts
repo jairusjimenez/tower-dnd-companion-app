@@ -17,6 +17,7 @@ import {
   getSpellCategory,
   isCombatBeat,
   isJobGrantedSpell,
+  isPartyInCombat,
   isStatsAndEquipmentLocked,
   isTerrainImpassable,
   normalizeSpellElement,
@@ -33,6 +34,11 @@ import {
   type UnitEffectSpec,
 } from '../../../shared';
 import { extractGoogleDocId, parseDeityTextIntoEntries } from '../services/deities';
+import {
+  getCharacterAbilityMasteryMultiplier,
+  isTrackedJobAbility,
+  recordCombatJobProgress,
+} from '../services/jobEngine';
 import { rollDiceServer } from '../services/dice';
 import { manifestSpellFromPrompt } from '../services/spellCrafter';
 import { applyElementalTerrainCombo } from '../services/terrainEffects';
@@ -549,6 +555,7 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
         statKey: 'INT',
         attackRoll: true,
         isSpell: true,
+        spellId: sp.id,
         spellElement: sp.element,
         spellName: sp.name,
         rangeSpaces: sp.rangeSpaces,
@@ -603,7 +610,8 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
 
     if (castHealFormula) {
       const hRoll = rollDiceServer({ formula: castHealFormula });
-      const healAmt = Math.max(1, hRoll.total);
+      const masteryMult = getCharacterAbilityMasteryMultiplier(authChar, sp.id);
+      const healAmt = Math.max(1, Math.round(hRoll.total * masteryMult));
       if (castEffectSpec?.target === 'all_allies') {
         const allies = Object.values(ctx.state.characters);
         for (const ally of allies) {
@@ -699,6 +707,17 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
     if (castTok && !isReactionCast) {
       castTok.hasCastSpellThisTurn = true;
     }
+    recordCombatJobProgress(
+      authChar,
+      {
+        abilityId: sp.id,
+        isJobAbility: isTrackedJobAbility(authChar, sp.id),
+        floor: Math.max(1, Number(castBeat?.floor || authChar.currentFloor || ctx.state.map?.currentFloor || 1)),
+        inCombat: isPartyInCombat(ctx.state),
+      },
+      ctx.state.customJobs,
+      ctx,
+    );
     syncCharacterDerived(ctx, authChar.id);
     if (castBeat && castTok) {
       const unitPopups: ArenaFxUnitPopup[] = [];

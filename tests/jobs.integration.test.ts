@@ -139,3 +139,136 @@ test('Task 4 job_action API: Archer unlock, RBAC 403, breakthrough, exclusive cu
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('Task 5 Combat Mastery & Anti-Cheese: out-of-combat block, MP/range skill validation, mastery rank-up, and victory Job XP', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tower-vtt-jobs-combat-'));
+  const { app } = await buildApp({
+    port: 0,
+    host: '127.0.0.1',
+    dataDir: tempDir,
+    stateFile: path.join(tempDir, 'state.json'),
+    backupDir: path.join(tempDir, 'backups'),
+    dmPasscode: 'dm123',
+    sessionSecret: 'jobs-combat-secret-32chars-minimum!',
+    isProduction: false,
+  });
+  await app.listen({ port: 0, host: '127.0.0.1' });
+  const addr = app.server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const dm = new CookieClient(baseUrl);
+    const healer = new CookieClient(baseUrl);
+    const archer = new CookieClient(baseUrl);
+
+    await dm.post('/api/auth/login', { identifier: 'admin', password: 'dm123' });
+    await dm.action('dm_manage_invites', { subAction: 'add', email: 'h@t.gg', characterId: '__new__', characterName: 'Sera', race: 'Human', className: 'Novice' });
+    await dm.action('dm_manage_invites', { subAction: 'add', email: 'a@t.gg', characterId: '__new__', characterName: 'Vex', race: 'Elf', className: 'Novice' });
+    await healer.post('/api/auth/activate', { email: 'h@t.gg', username: 'sera', password: 'password123' });
+    await archer.post('/api/auth/activate', { email: 'a@t.gg', username: 'vex', password: 'password123' });
+    const hId = (await healer.get('/api/auth/me')).data.session.characterId as string;
+    const aId = (await archer.get('/api/auth/me')).data.session.characterId as string;
+
+    await dm.action('job_action', { subAction: 'unlock_job', jobId: 'healer' });
+    await dm.action('job_action', { subAction: 'unlock_job', jobId: 'archer' });
+    await healer.action('job_action', { subAction: 'awaken_starter', jobId: 'healer' });
+    await archer.action('job_action', { subAction: 'awaken_starter', jobId: 'archer' });
+
+    // 1. Out-of-combat anti-cheese: casting Mend Light outside combat awards 0 Mastery and 0 Job XP
+    await dm.action('update_character', { characterId: hId, updates: { hp: 5, mp: 30, maxMp: 30 } });
+    const oocCast = await healer.action('spell_action', { subAction: 'cast', spellId: 'job-healer-mend', targetCharacterId: hId });
+    assert.equal(oocCast.status, 200);
+    let st = await dm.get('/api/state');
+    assert.equal(st.data.characters[hId].jobState.skillMastery['job-healer-mend'].uses, 0, 'Out-of-combat heal must grant 0 mastery uses');
+    assert.equal(st.data.characters[hId].jobState.lines.healer.jobXp, 0, 'Out-of-combat heal must grant 0 Job XP');
+
+    // Create & present an active combat beat with a monster
+    const beatRes = await dm.action('story_action', {
+      subAction: 'add_beat',
+      title: 'Archer Range Trial',
+      beatType: 'combat',
+      floor: 1,
+      narration: 'A target slime shimmers on the training grid.',
+      encounters: [{ name: 'Target Slime', maxHp: 40, ac: 8, dr: 0, startX: 10, startY: 5 }],
+    });
+    assert.equal(beatRes.status, 200);
+    const beatId = beatRes.data.beat.id as string;
+    await dm.action('story_action', { subAction: 'present_beat', beatId });
+    st = await dm.get('/api/state');
+    const monsterId = st.data.monsters.find((m: any) => m.name === 'Target Slime')?.id as string;
+    assert.ok(monsterId, 'Expected Target Slime to spawn on beat presentation');
+    // Place Archer at (2,5) [dist 8 -> out of range 4] and Healer at (3,5)
+    await dm.action('story_action', { subAction: 'move_beat_token', beatId, tokenId: aId, x: 2, y: 5 });
+    await dm.action('story_action', { subAction: 'move_beat_token', beatId, tokenId: hId, x: 3, y: 5 });
+
+    // 2. Combat Skill MP=0 rejection (400, no Mastery increment)
+    await dm.action('update_character', { characterId: aId, updates: { mp: 0 } });
+    const noMpRes = await archer.action('inflict_damage', {
+      monsterId,
+      beatId,
+      skillId: 'job-archer-shot',
+      rawDamage: 8,
+    });
+    assert.equal(noMpRes.status, 400, 'Skill with 0 MP must fail with 400');
+
+    // 3. Combat Skill out-of-range rejection (dist 8 > rangeSpaces 4 -> 400, MP untouched)
+    await dm.action('update_character', { characterId: aId, updates: { mp: 20, maxMp: 20 } });
+    const oorRes = await archer.action('inflict_damage', {
+      monsterId,
+      beatId,
+      skillId: 'job-archer-shot',
+      rawDamage: 8,
+    });
+    assert.equal(oorRes.status, 400, 'Skill out of range must fail with 400');
+    st = await dm.get('/api/state');
+    assert.equal(st.data.characters[aId].mp, 20, 'Out-of-range skill must not spend MP');
+
+    // 4. Move Archer into range (x=7, y=5 -> dist 3 <= 4) and ensure it's Archer's turn
+    await dm.action('story_action', { subAction: 'move_beat_token', beatId, tokenId: aId, x: 7, y: 5 });
+    const comb = (await dm.get('/api/state')).data.combat;
+    const archerIdx = (comb.combatants || []).findIndex((c: any) => c.id === aId);
+    if (archerIdx >= 0 && comb.turnIndex !== archerIdx) {
+      for (let step = 0; step < (comb.combatants || []).length; step++) {
+        const cur = (await dm.get('/api/state')).data.combat;
+        if (cur.combatants?.[cur.turnIndex]?.id === aId) break;
+        await dm.action('initiative_action', { subAction: 'next_turn' });
+      }
+    }
+    const inRangeRes = await archer.action('inflict_damage', {
+      monsterId,
+      beatId,
+      skillId: 'job-archer-shot',
+      rawDamage: 10,
+    });
+    assert.equal(inRangeRes.status, 200, `Expected 200, got ${inRangeRes.status}: ${JSON.stringify(inRangeRes.data)}`);
+    st = await dm.get('/api/state');
+    assert.equal(st.data.characters[aId].mp, 18, 'Piercing Shot must deduct 2 MP');
+    assert.equal(st.data.characters[aId].jobState.skillMastery['job-archer-shot'].uses, 1);
+    assert.ok(st.data.characters[aId].jobState.lines.archer.jobXp >= 12);
+
+    // 5. In-combat Healer casts Mend Light 3 times (across turns) -> reaches Mastery Rank 2
+    await dm.action('update_character', { characterId: hId, updates: { mp: 30, maxMp: 30 } });
+    for (let i = 0; i < 3; i++) {
+      // Advance turns until it is Healer's turn so per-turn cast limit resets
+      for (let step = 0; step < 6; step++) {
+        await dm.action('initiative_action', { subAction: 'next_turn' });
+        const cur = (await dm.get('/api/state')).data.combat;
+        if (cur.combatants?.[cur.turnIndex]?.id === hId) break;
+      }
+      const c = await healer.action('spell_action', { subAction: 'cast', spellId: 'job-healer-mend', targetCharacterId: hId, beatId });
+      assert.equal(c.status, 200, `Cast ${i + 1} failed: ${JSON.stringify(c.data)}`);
+    }
+    st = await dm.get('/api/state');
+    assert.equal(st.data.characters[hId].jobState.skillMastery['job-healer-mend'].rank, 2, '3 combat uses should rank up to Rank 2');
+
+    // 6. Finish the monster -> Victory beat-clear awards bonus Job XP
+    const archerXpBeforeKill = st.data.characters[aId].jobState.lines.archer.jobXp + st.data.characters[aId].jobState.lines.archer.jobLevel * 100;
+    await dm.action('inflict_damage', { monsterId, beatId, attackerId: aId, rawDamage: 200 });
+    st = await dm.get('/api/state');
+    const archerXpAfterKill = st.data.characters[aId].jobState.lines.archer.jobXp + st.data.characters[aId].jobState.lines.archer.jobLevel * 100;
+    assert.ok(archerXpAfterKill > archerXpBeforeKill + 20, 'Monster defeat + beat clear must award bonus Job XP');
+  } finally {
+    await app.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
