@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   JOB_TIER_META,
   buildDefaultJobPassives,
+  findJobById,
   getBreakthroughSpecForTier,
   type JobArchetype,
   type JobDefinition,
@@ -73,20 +74,38 @@ function slugify(str: string): string {
   );
 }
 
-function inferArchetypeFromConcept(concept: string, explicit?: JobArchetype): JobArchetype {
+function inferArchetypeFromConcept(
+  concept: string,
+  explicit?: JobArchetype,
+  parentJobIds?: string[],
+): JobArchetype {
   if (explicit) return explicit;
   const lc = concept.toLowerCase();
   const hasMagic = /\b(mage|arcane|necro|shadow|fire|ice|frost|storm|rune|void|astral|spell|summon)\b/.test(lc);
-  const hasHeal = /\b(heal|cleric|priest|saint|bard|mend|holy|light|paladin|spirit|druid)\b/.test(lc);
+  const hasHeal = /\b(heal|cleric|priest|saint|bard|mend|holy|light|paladin|spirit|druid|medic)\b/.test(lc);
   const hasBow = /\b(arch|bow|sniper|gun|rifle|ranger|hunt|arrow|sharpshooter)\b/.test(lc);
-  const hasMelee = /\b(sword|blade|knight|warrior|berserk|spear|axe|monk|brawler|samurai|assassin)\b/.test(lc);
+  const hasMelee = /\b(sword|blade|katana|ronin|knight|warrior|berserk|spear|axe|monk|brawler|samurai|assassin|duelist|vanguard|gladiator)\b/.test(lc);
   const count = [hasMagic, hasHeal, hasBow, hasMelee].filter(Boolean).length;
   if (count >= 2) return 'hybrid';
-  if (hasBow) return 'archer';
-  if (hasHeal) return 'healer';
-  if (hasMagic) return 'mage';
-  if (hasMelee) return 'warrior';
-  return 'custom';
+
+  const parentArch = (parentJobIds || [])
+    .map((pid) => findJobById(pid)?.archetype)
+    .find((a): a is JobArchetype => Boolean(a && a !== 'custom'));
+
+  const detected: JobArchetype | null = hasBow
+    ? 'archer'
+    : hasHeal
+      ? 'healer'
+      : hasMagic
+        ? 'mage'
+        : hasMelee
+          ? 'warrior'
+          : null;
+
+  if (detected && parentArch && parentArch !== 'hybrid' && detected !== parentArch) {
+    return 'hybrid';
+  }
+  return detected || parentArch || 'custom';
 }
 
 function inferElementFromConcept(concept: string): SpellElement {
@@ -103,7 +122,7 @@ export function buildLocalCustomJobDraft(input: CustomJobCraftInput): JobDefinit
   const concept = String(input.concept || 'Tower Specialist').trim();
   const tier = (input.tier && input.tier >= 1 && input.tier <= 5 ? input.tier : 1) as JobTier;
   const meta = JOB_TIER_META[tier];
-  const arch = inferArchetypeFromConcept(concept, input.archetype);
+  const arch = inferArchetypeFromConcept(concept, input.archetype, input.parentJobIds);
   const element = inferElementFromConcept(concept);
 
   // Build concise display name from first 2-3 significant words
@@ -146,11 +165,29 @@ export function buildLocalCustomJobDraft(input: CustomJobCraftInput): JobDefinit
   const [midPassive, capPassive] = buildDefaultJobPassives(id, name, tier, arch, arch === 'hybrid' ? 'mage' : undefined);
   const midLv = Math.floor(meta.maxJobLevel / 2);
 
+  const cleanConcept = concept.slice(0, 160).trim();
+  const archLabel =
+    arch === 'hybrid'
+      ? 'hybrid martial-arcane'
+      : arch === 'warrior'
+        ? 'martial vanguard'
+        : arch === 'archer'
+          ? 'precision marksman'
+          : arch === 'healer'
+            ? 'restorative support'
+            : arch === 'mage'
+              ? 'arcane caster'
+              : 'specialist';
+  const description =
+    cleanConcept.toLowerCase() === name.toLowerCase()
+      ? `A Tier ${tier} ${archLabel} discipline forged in the Tower, blending ${element} arts with signature combat mastery.`
+      : `${name}: ${cleanConcept}`;
+
   return {
     id,
     name,
     icon,
-    description: `${name}: ${concept.slice(0, 160)}`,
+    description,
     tier,
     archetype: arch,
     parentJobIds: tier > 1 ? input.parentJobIds || [] : [],

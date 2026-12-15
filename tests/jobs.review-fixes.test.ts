@@ -11,6 +11,7 @@ import {
   grantCharacterJobXp,
   swapCharacterJobLine,
 } from '../server/src/services/jobEngine';
+import { buildLocalCustomJobDraft } from '../server/src/services/jobCrafter';
 
 function makeChar(id = 'char-1'): Character {
   return {
@@ -154,4 +155,109 @@ test('Review Fix I1: Non-warrior hybrids (Arcane Archer, Mystic Sage) get archet
   assert.equal(sagePassives[0].effects?.bonusMeleeDamage, undefined, 'Mystic Sage (Mage+Healer) must NOT get Warrior bonusMeleeDamage');
   assert.ok((sagePassives[0].effects?.bonusSpellPower || 0) > 0, 'Mystic Sage must get bonusSpellPower');
   assert.ok(getChildJobs('ranger').length > 0, 'Legacy ranger still has Tier 2+ children');
+});
+
+test('QA Fix P0.1: Job Change revokes Stat-Awakening skills and maxMp/maxHp bonuses when stats drop below threshold', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vtt-qa-p0-'));
+  const { app } = await buildApp({ dataDir: tempDir, dmPasscode: 'dm123' });
+  await app.listen({ port: 0, host: '127.0.0.1' });
+  const baseUrl = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+
+  const post = async (cookie: string, url: string, body: unknown) => {
+    const res = await fetch(`${baseUrl}${url}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+      body: JSON.stringify(body),
+    });
+    const setCookie = res.headers.get('set-cookie')?.split(';')[0] || cookie;
+    return { status: res.status, data: await res.json().catch(() => ({})), cookie: setCookie };
+  };
+
+  try {
+    const dmLogin = await post('', '/api/auth/login', { identifier: 'admin', password: 'dm123' });
+    const dmCookie = dmLogin.cookie;
+    await post(dmCookie, '/api/action', {
+      type: 'dm_manage_invites',
+      payload: { subAction: 'add', email: 'p3@t.gg', characterId: '__new__', characterName: 'Lyra', race: 'Elf', className: 'Novice' },
+    });
+    const pLogin = await post('', '/api/auth/activate', { email: 'p3@t.gg', username: 'lyra', password: 'password123' });
+    const pCookie = pLogin.cookie;
+    const meRes = await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie: pCookie } });
+    const pId = ((await meRes.json()) as any).session.characterId as string;
+
+    const getChar = async () => {
+      const sRes = await fetch(`${baseUrl}/api/state`, { headers: { cookie: pCookie } });
+      const s = (await sRes.json()) as any;
+      return s.characters[pId] as Character;
+    };
+
+    const baseChar = await getChar();
+    const baseMaxMp = baseChar.maxMp;
+    const baseInt = baseChar.stats.INT;
+
+    await post(dmCookie, '/api/action', { type: 'job_action', payload: { subAction: 'unlock_job', jobId: 'mage' } });
+    await post(dmCookie, '/api/action', { type: 'job_action', payload: { subAction: 'unlock_job', jobId: 'healer' } });
+    await post(pCookie, '/api/action', { type: 'job_action', payload: { subAction: 'awaken_starter', jobId: 'mage' } });
+    await post(dmCookie, '/api/action', { type: 'job_action', payload: { subAction: 'grant_job_xp', characterId: pId, amount: 5000 } });
+
+    const mageChar = await getChar();
+    assert.ok(mageChar.stats.INT >= 20, `Expected Mage Lv 10 INT >= 20, got ${mageChar.stats.INT}`);
+    assert.ok((mageChar.awakenings || []).includes('ms-int-20'), 'Mage Lv 10 should unlock ms-int-20 awakening');
+    assert.ok(
+      (mageChar.skills || []).some((s) => s.id === 'awk-ms-int-20'),
+      'Mage Lv 10 should have Archmage Resonance skill',
+    );
+
+    // DM offers Healer swap -> P3 accepts
+    await post(dmCookie, '/api/action', {
+      type: 'job_action',
+      payload: { subAction: 'offer_job_change', characterId: pId, targetJobId: 'healer' },
+    });
+    const swapRes = await post(pCookie, '/api/action', {
+      type: 'job_action',
+      payload: { subAction: 'respond_job_change', accept: true, targetJobId: 'healer' },
+    });
+    assert.equal(swapRes.status, 200);
+
+    const healerChar = await getChar();
+    const healerDef = findJobById('healer')!;
+    const expectedHealerInt = baseInt + Number(healerDef.statBonuses?.INT || 0);
+    const expectedHealerMaxMp = baseMaxMp + Number(healerDef.statBonuses?.INT || 0);
+    assert.equal(healerChar.stats.INT, expectedHealerInt, 'INT must revert to base + Healer bonus');
+    assert.ok(!(healerChar.awakenings || []).includes('ms-int-20'), 'ms-int-20 awakening must be revoked when INT drops below 20');
+    assert.ok(
+      !(healerChar.skills || []).some((s) => s.id === 'awk-ms-int-20'),
+      'Archmage Resonance skill must be revoked when INT drops below 20',
+    );
+    assert.equal(
+      healerChar.maxMp,
+      expectedHealerMaxMp,
+      `Expected Healer Lv 1 maxMp ${expectedHealerMaxMp} (no +15 phantom MP), got ${healerChar.maxMp}`,
+    );
+    assert.ok(healerChar.mp <= healerChar.maxMp, 'mp must be clamped to maxMp');
+  } finally {
+    await app.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('QA Fix P2.3: Local custom job crafter avoids tautological description and respects parent archetype', () => {
+  const ronin = buildLocalCustomJobDraft({
+    concept: 'Shadow Katana Ronin',
+    tier: 2,
+    parentJobIds: ['warrior'],
+  });
+  assert.notEqual(
+    ronin.description.trim().toLowerCase(),
+    'shadow katana ronin: shadow katana ronin',
+    'Description must not repeat the job name tautologically',
+  );
+  assert.ok(
+    Number(ronin.statBonuses?.STR || 0) > 0,
+    `Expected STR bonus for Warrior-parent Shadow Katana Ronin, got ${JSON.stringify(ronin.statBonuses)}`,
+  );
+  assert.ok(
+    Number(ronin.perLevelStatGrowth?.STR || 0) > 0,
+    `Expected STR per-level growth for Warrior-parent Shadow Katana Ronin, got ${JSON.stringify(ronin.perLevelStatGrowth)}`,
+  );
 });

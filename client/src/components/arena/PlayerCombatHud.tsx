@@ -368,11 +368,21 @@ export function PlayerCombatHud({
   }, [latestStatus, showTransientStatus]);
 
   useEffect(() => {
+    if (movedDone && effectiveMode === 'move') {
+      setStatusPhase('hidden');
+      if (!attacksExhausted) {
+        setBeatActionMode('attack');
+      }
+    }
+  }, [movedDone, effectiveMode, attacksExhausted, setBeatActionMode]);
+
+  useEffect(() => {
     if (mapHint === lastHintRef.current) return;
     lastHintRef.current = mapHint;
     const modeTitle = effectiveMode === 'attack' ? 'ATTACK' : effectiveMode === 'observe' ? 'OBSERVE' : 'MOVE';
+    if (modeTitle === 'MOVE' && movedDone) return;
     showTransientStatus(modeTitle, mapHint, 'tag-cyan');
-  }, [effectiveMode, mapHint, showTransientStatus]);
+  }, [effectiveMode, mapHint, movedDone, showTransientStatus]);
 
   const effectiveCellPx = fitCellPx ? Math.max(14, Math.min(72, Math.round(fitCellPx * zoom))) : null;
 
@@ -940,11 +950,13 @@ export function PlayerCombatHud({
                   }
                 }}
               >
-                {isCompanionTurn
-                  ? `End ${activeCompanionName} Turn`
-                  : isMyCombatTurn
-                    ? 'End Turn'
-                    : `Wait (${activeCombatant?.name || 'Turn'})`}
+                <span className="pcombat-endturn-label">
+                  {isCompanionTurn
+                    ? `End ${activeCompanionName} Turn`
+                    : isMyCombatTurn
+                      ? 'End Turn'
+                      : `Wait (${activeCombatant?.name || 'Turn'})`}
+                </span>
               </button>
             )}
           </div>

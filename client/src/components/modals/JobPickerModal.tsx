@@ -45,14 +45,50 @@ export function JobPickerModal({ open, onClose, defaultCharacterId, mode = 'star
     : selectedCharId || defaultCharacterId || characters[0]?.id || '';
   const targetChar = targetCharId ? state?.characters?.[targetCharId] : undefined;
 
-  const activeJobId =
-    (targetChar?.jobState?.activeRootJobId
-      ? targetChar.jobState.lines?.[targetChar.jobState.activeRootJobId]?.currentJobId
-      : null) ||
-    targetChar?.awakenedJobId ||
-    null;
+  const activeLine = targetChar?.jobState?.activeRootJobId
+    ? targetChar.jobState.lines?.[targetChar.jobState.activeRootJobId]
+    : null;
+  const activeJobId = activeLine?.currentJobId || targetChar?.awakenedJobId || null;
   const activeJob = activeJobId ? findJobById(activeJobId, customJobs) : null;
   const sealsOwned = targetChar?.jobState?.advancementSeals || 0;
+  const pendingOffer = targetChar?.jobState?.pendingJobChangeOffer || null;
+  const isCommittedStarterLock = !isDm && mode === 'starter' && Boolean(activeJob) && !pendingOffer;
+
+  const btSpec = activeJob ? activeJob.breakthrough || getBreakthroughSpecForTier((activeJob.tier || 1) as JobTier) : null;
+  const breakthroughGate = useMemo(() => {
+    if (mode !== 'advance' || !activeJob || !btSpec || !targetChar) return null;
+    const jobLevel = activeLine?.jobLevel || 1;
+    const tierAbilityIds = new Set<string>();
+    if (activeJob.starterSkill?.id) tierAbilityIds.add(activeJob.starterSkill.id);
+    if (activeJob.starterSpell?.id) tierAbilityIds.add(activeJob.starterSpell.id);
+    for (const m of activeJob.milestones || []) {
+      if (m.skill?.id) tierAbilityIds.add(m.skill.id);
+      if (m.spell?.id) tierAbilityIds.add(m.spell.id);
+    }
+    let bestRank = 0;
+    for (const id of tierAbilityIds) {
+      const rank = targetChar.jobState?.skillMastery?.[id]?.rank || 0;
+      if (rank > bestRank) bestRank = rank;
+    }
+    const levelMet = jobLevel >= btSpec.requiredJobLevel;
+    const masteryMet = tierAbilityIds.size === 0 || bestRank >= btSpec.requiredMasteryRank;
+    const goldOwned = Number(targetChar.currency?.gold || 0);
+    const stonesOwned = Number(targetChar.currency?.manaStones || 0);
+    const tributeMet = useSeal
+      ? sealsOwned > 0
+      : (goldOwned >= btSpec.goldCost && stonesOwned >= btSpec.manaStoneCost) || sealsOwned > 0;
+    const missing: string[] = [];
+    if (!levelMet) missing.push(`Job Lv ${jobLevel}/${btSpec.requiredJobLevel}`);
+    if (!masteryMet) missing.push(`Mastery R${bestRank}/${btSpec.requiredMasteryRank}`);
+    if (!tributeMet) missing.push('Tribute/Seal');
+    return {
+      levelMet,
+      masteryMet,
+      tributeMet,
+      ready: levelMet && masteryMet && tributeMet,
+      missing,
+    };
+  }, [mode, activeJob, btSpec, targetChar, activeLine?.jobLevel, useSeal, sealsOwned]);
 
   useEffect(() => {
     if (open) setUseSeal(sealsOwned > 0);
@@ -190,31 +226,47 @@ export function JobPickerModal({ open, onClose, defaultCharacterId, mode = 'star
           </div>
         )}
         <div style={{ marginTop: 10 }}>
-          <button
-            type="button"
-            className={isActive ? 'btn btn-outline btn-sm' : 'btn btn-gold btn-sm'}
-            disabled={busyJobId !== null || isActive}
-            onClick={() => void handleSelectJob(job)}
-            style={{ width: '100%' }}
-          >
-            {busyJobId === job.id
-              ? isAdvance
-                ? 'Advancing...'
-                : 'Awakening...'
-              : isActive
-                ? 'Currently Active ✓'
-                : isAdvance
-                  ? `Advance to ${job.name}`
-                  : mode === 'job_change'
-                    ? `Change Job to ${job.name}`
-                    : `Awaken ${job.name}`}
-          </button>
+          {(() => {
+            const gateBlocked = isAdvance && !isDm && Boolean(breakthroughGate && !breakthroughGate.ready);
+            const committedBlocked = !isAdvance && !isActive && isCommittedStarterLock;
+            const disabled = busyJobId !== null || isActive || gateBlocked || committedBlocked;
+            return (
+              <button
+                type="button"
+                className={isActive || gateBlocked || committedBlocked ? 'btn btn-outline btn-sm' : 'btn btn-gold btn-sm'}
+                disabled={disabled}
+                onClick={() => void handleSelectJob(job)}
+                style={{ width: '100%' }}
+                title={
+                  gateBlocked && breakthroughGate
+                    ? `Missing: ${breakthroughGate.missing.join(' · ')}`
+                    : committedBlocked
+                      ? 'Ask the DM for a Job Change Offer to switch starter jobs.'
+                      : undefined
+                }
+              >
+                {busyJobId === job.id
+                  ? isAdvance
+                    ? 'Advancing...'
+                    : 'Awakening...'
+                  : isActive
+                    ? 'Currently Active ✓'
+                    : gateBlocked
+                      ? 'Locked — Breakthrough Gate Unmet'
+                      : committedBlocked
+                        ? 'Committed (Ask DM to Swap)'
+                        : isAdvance
+                          ? `Advance to ${job.name}`
+                          : mode === 'job_change'
+                            ? `Change Job to ${job.name}`
+                            : `Awaken ${job.name}`}
+              </button>
+            );
+          })()}
         </div>
       </div>
     );
   };
-
-  const btSpec = activeJob ? activeJob.breakthrough || getBreakthroughSpecForTier((activeJob.tier || 1) as JobTier) : null;
 
   return createPortal(
     <div className="modal-backdrop rpg-sheet-backdrop" role="dialog" aria-modal="true" aria-label="Job Awakening and Advancement" onClick={onClose}>
@@ -260,10 +312,19 @@ export function JobPickerModal({ open, onClose, defaultCharacterId, mode = 'star
           </div>
         )}
 
+        {isCommittedStarterLock && activeJob && (
+          <div className="item-card small mb-xs" style={{ borderColor: 'rgba(148, 163, 184, 0.35)' }}>
+            <strong>Committed Path: {activeJob.name}</strong> — Switching to another Starter Job requires a DM Job Change Offer.
+          </div>
+        )}
+
         {mode === 'advance' && btSpec && (
           <div className="item-card small mb-xs" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <span>
               <strong>Breakthrough Cost:</strong> {btSpec.goldCost}g + {btSpec.manaStoneCost} Mana Stones (or 1 Seal — owned: {sealsOwned})
+              {!isDm && breakthroughGate && !breakthroughGate.ready && (
+                <span className="muted"> · Unmet: {breakthroughGate.missing.join(' · ')}</span>
+              )}
             </span>
             {sealsOwned > 0 && (
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>

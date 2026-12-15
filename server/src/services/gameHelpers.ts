@@ -519,9 +519,12 @@ export function syncCharacterDerived(ctx: ActionRequestContext, charId: string):
   ch.awakenings = ch.awakenings || [];
   ch.skills = ch.skills || [];
 
+  let awakeningsChanged = false;
   for (const ms of milestones) {
     const score = Number(ch.stats?.[ms.statKey] || 0);
-    if (score >= Number(ms.threshold || 20) && !ch.awakenings.includes(ms.id)) {
+    const threshold = Number(ms.threshold || 20);
+    if (score >= threshold && !ch.awakenings.includes(ms.id)) {
+      awakeningsChanged = true;
       ch.awakenings.push(ms.id);
       if (ms.bonusHp) {
         ch.maxHp = Number(ch.maxHp || 0) + Number(ms.bonusHp);
@@ -551,7 +554,22 @@ export function syncCharacterDerived(ctx: ActionRequestContext, charId: string):
         target: ch.id,
       });
       logPlayerHistory(ctx.state, ch.id, 'awakening', `Unlocked ${ms.abilityName} (${ms.statKey} ${ms.threshold})`);
+    } else if (score < threshold && ch.awakenings.includes(ms.id)) {
+      awakeningsChanged = true;
+      ch.awakenings = ch.awakenings.filter((id) => id !== ms.id);
+      if (ms.bonusHp) {
+        ch.maxHp = Math.max(1, Number(ch.maxHp || 10) - Number(ms.bonusHp));
+        ch.hp = Math.min(ch.maxHp, Number(ch.hp || 0));
+      }
+      if (ms.bonusMp) {
+        ch.maxMp = Math.max(0, Number(ch.maxMp || 0) - Number(ms.bonusMp));
+        ch.mp = Math.min(ch.maxMp, Number(ch.mp || 0));
+      }
+      ch.skills = ch.skills.filter((s) => s.id !== `awk-${ms.id}` && s.name !== ms.abilityName);
     }
+  }
+  if (awakeningsChanged) {
+    recalculateCharacterAcAndDr(ctx.state, ch);
   }
 
   const tok = ctx.state.map.tokens.find((t) => t.id === charId);

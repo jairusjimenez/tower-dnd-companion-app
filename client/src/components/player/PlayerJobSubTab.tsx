@@ -83,18 +83,21 @@ export function PlayerJobSubTab({ ch, onOpenJobPicker }: PlayerJobSubTabProps) {
 
   const trackedAbilities = useMemo(() => {
     const entries = Object.entries(jobState?.skillMastery || {});
-    return entries.map(([id, entry]) => {
-      const sk = (ch.skills || []).find((s) => s.id === id);
-      const sp = (ch.spells || []).find((s) => s.id === id);
-      return {
-        id,
-        name: sk?.name || sp?.name || id,
-        kind: sp ? 'Spell' : 'Skill',
-        mpCost: sp?.mpCost ?? sk?.mpCost ?? 0,
-        entry,
-        multPct: Math.round(getMasteryMultiplier(entry.rank) * 100),
-      };
-    });
+    return entries
+      .map(([id, entry]) => {
+        const sk = (ch.skills || []).find((s) => s.id === id);
+        const sp = (ch.spells || []).find((s) => s.id === id);
+        if (!sk && !sp) return null;
+        return {
+          id,
+          name: sk?.name || sp?.name || id,
+          kind: sp ? 'Spell' : 'Skill',
+          mpCost: sp?.mpCost ?? sk?.mpCost ?? 0,
+          entry,
+          multPct: Math.round(getMasteryMultiplier(entry.rank) * 100),
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
   }, [jobState?.skillMastery, ch.skills, ch.spells]);
 
   const jobPassives = useMemo(

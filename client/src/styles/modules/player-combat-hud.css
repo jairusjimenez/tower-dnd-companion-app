@@ -346,18 +346,37 @@
   font-size: 0.9rem;
   font-weight: 800;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+  max-width: min(240px, 55vw);
+}
+
+.pcombat-endturn-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 @media (max-width: 640px) {
+  .pcombat-zoom-btn {
+    min-width: 28px;
+    height: 28px;
+    padding: 0 6px;
+    font-size: 0.9rem;
+  }
+
+  .pcombat-zoom-pct {
+    min-width: 40px;
+    font-size: 0.72rem;
+  }
+
   .pcombat-endturn-fab.is-waiting {
     min-height: 28px;
     padding: 0 10px;
     font-size: 0.72rem;
     font-weight: 700;
-    max-width: 148px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    max-width: 138px;
     opacity: 0.78;
     background: rgba(6, 11, 24, 0.82);
     backdrop-filter: blur(6px);
