@@ -200,16 +200,22 @@ async function tryGeminiNameAndFlavor(opts: {
       : '';
     const specSummary = `Element: ${opts.element}, Tier: ${opts.tier}, Subtype: ${opts.actionType}, Area: ${opts.attackArea}, Range: ${opts.rangeSpaces} spaces, Damage: ${opts.damageDice}, Heal: ${opts.healFormula || 'None'}, Effect: ${opts.effectSpec ? `${opts.effectSpec.kind}(${opts.effectSpec.potency},${opts.effectSpec.duration}t)` : 'None'}`;
 
-    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000));
-    const call = ai.interactions.create({
-      model,
-      system_instruction:
-        'You name custom spells for a Korean Manhwa Tower LitRPG ("The Tower"). Return strictly valid JSON: {"name":"2-4 word epic spell name","explanation":"1 concise, vivid flavor sentence (max 130 chars) describing the visual/tactical feel without repeating dice numbers, MP cost, range, or the player prompt."}',
-      input: `Player prompt: "${opts.prompt}"\nLocked mechanical stats: ${specSummary}${inversionHint}`,
-      store: false,
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 4000);
     });
+    const call = ai.interactions
+      .create({
+        model,
+        system_instruction:
+          'You name custom spells for a Korean Manhwa Tower LitRPG ("The Tower"). Return strictly valid JSON: {"name":"2-4 word epic spell name","explanation":"1 concise, vivid flavor sentence (max 130 chars) describing the visual/tactical feel without repeating dice numbers, MP cost, range, or the player prompt."}',
+        input: `Player prompt: "${opts.prompt}"\nLocked mechanical stats: ${specSummary}${inversionHint}`,
+        store: false,
+      })
+      .catch(() => null);
 
     const interaction = await Promise.race([call, timeout]);
+    if (timer) clearTimeout(timer);
     if (!interaction || !('output_text' in interaction)) return null;
     const raw = (interaction.output_text || '').trim();
     const jsonMatch = raw.match(/\{[\s\S]*\}/);

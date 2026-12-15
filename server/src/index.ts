@@ -1,10 +1,12 @@
 import { buildApp } from './app';
 
 async function main(): Promise<void> {
-  const { app, config } = await buildApp();
+  const { app, config, sseHub } = await buildApp();
 
   const shutdown = async () => {
     try {
+      // End active SSE streams before app.close() so SIGTERM drains immediately instead of hanging
+      sseHub.stopHeartbeat();
       await app.close();
     } finally {
       process.exit(0);

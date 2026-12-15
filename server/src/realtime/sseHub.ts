@@ -14,12 +14,20 @@ export class SseHub {
 
   constructor(private readonly getState: () => GameState) {}
 
+  getClientCount(): number {
+    return this.clients.size;
+  }
+
   startHeartbeat(intervalMs = 20000): void {
     if (this.heartbeatTimer) return;
     this.heartbeatTimer = setInterval(() => {
       for (const client of this.clients) {
+        if (client.raw.destroyed || client.raw.writableEnded) {
+          this.clients.delete(client);
+          continue;
+        }
         try {
-          client.raw.write(': heartbeat\n\n');
+          client.raw.write('event: ping\ndata: {}\n\n');
         } catch {
           this.clients.delete(client);
         }
@@ -32,6 +40,15 @@ export class SseHub {
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
+    }
+    for (const client of this.clients) {
+      try {
+        if (!client.raw.writableEnded && !client.raw.destroyed) {
+          client.raw.end();
+        }
+      } catch {
+        // Ignore socket teardown errors
+      }
     }
     this.clients.clear();
   }
@@ -52,6 +69,10 @@ export class SseHub {
   broadcast(eventName: 'state' | 'toast' = 'state', extraPayload: ToastMessage | null = null): void {
     const state = this.getState();
     for (const client of this.clients) {
+      if (client.raw.destroyed || client.raw.writableEnded) {
+        this.clients.delete(client);
+        continue;
+      }
       try {
         if (
           eventName === 'toast'

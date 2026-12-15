@@ -924,16 +924,22 @@ async function tryGeminiBeatPolish(opts: {
   try {
     const ai = new GoogleGenAI({ apiKey });
     const model = (process.env.GEMINI_CHRONICLE_MODEL || 'gemini-4-hydrogen').trim();
-    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500));
-    const call = ai.interactions.create({
-      model,
-      system_instruction:
-        'You design tabletop RPG story/combat beats for "The Tower". Return strictly valid JSON: {"title":"<floor>F • Short Title","narration":"1-2 vivid sentences shown to Adventurers.","dmSecret":"1 concise DM secret/tactical note.","promptQuestion":"Optional 1-line question for Adventurers or empty string","promptOptions":["Option 1","Option 2","Option 3"]}. Always call players "Adventurers" (never "Climbers").',
-      input: `Floor: ${opts.floor}F (${opts.themeLabel})\nPreset: ${opts.preset} (${opts.beatType})\nDM Prompt: "${opts.prompt || 'Generate a fitting scene for this floor'}"\nStaged Monsters: ${opts.monstersSummary || 'None'}\nStaged NPC: ${opts.npcSummary || 'None'}\nChest Present: ${opts.hasChest ? 'Yes' : 'No'}`,
-      store: false,
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 4500);
     });
+    const call = ai.interactions
+      .create({
+        model,
+        system_instruction:
+          'You design tabletop RPG story/combat beats for "The Tower". Return strictly valid JSON: {"title":"<floor>F • Short Title","narration":"1-2 vivid sentences shown to Adventurers.","dmSecret":"1 concise DM secret/tactical note.","promptQuestion":"Optional 1-line question for Adventurers or empty string","promptOptions":["Option 1","Option 2","Option 3"]}. Always call players "Adventurers" (never "Climbers").',
+        input: `Floor: ${opts.floor}F (${opts.themeLabel})\nPreset: ${opts.preset} (${opts.beatType})\nDM Prompt: "${opts.prompt || 'Generate a fitting scene for this floor'}"\nStaged Monsters: ${opts.monstersSummary || 'None'}\nStaged NPC: ${opts.npcSummary || 'None'}\nChest Present: ${opts.hasChest ? 'Yes' : 'No'}`,
+        store: false,
+      })
+      .catch(() => null);
 
     const interaction = await Promise.race([call, timeout]);
+    if (timer) clearTimeout(timer);
     if (!interaction || !('output_text' in interaction)) return null;
     const raw = (interaction.output_text || '').trim();
     const jsonMatch = raw.match(/\{[\s\S]*\}/);

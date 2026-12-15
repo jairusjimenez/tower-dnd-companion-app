@@ -384,3 +384,39 @@
   max-height: 85vh;
   overflow-y: auto;
 }
+
+.connection-banner {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9500;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(8px);
+  max-width: calc(100vw - 24px);
+}
+.connection-banner.is-offline {
+  border-color: rgba(239, 68, 68, 0.65);
+  color: #fecaca;
+}
+.connection-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fbbf24;
+  flex-shrink: 0;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.connection-banner.is-offline .connection-dot {
+  background: #ef4444;
+}

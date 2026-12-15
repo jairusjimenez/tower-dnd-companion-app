@@ -15,7 +15,7 @@ import {
   type Character,
   type CharacterSkill,
 } from '../../../shared';
-import { generateCharacterArt } from '../services/art';
+import { generateCharacterArt, persistRasterDataUrlToDisk } from '../services/art';
 import {
   applyDamageWithTempHp,
   commitState,
@@ -224,8 +224,8 @@ export async function generateCharacterArtAction(
     : String(payload.style || ch.portraitStyle || 'Korean Manhwa Webtoon');
 
   const generated = isUpload
-    ? { url: uploadedRaw, engine: 'Uploaded Portrait' }
-    : await generateCharacterArt(prompt, style, ch);
+    ? { url: persistRasterDataUrlToDisk(ctx.config.dataDir, uploadedRaw), engine: 'Uploaded Portrait' }
+    : await generateCharacterArt(prompt, style, ch, ctx.config.dataDir);
 
   if (!isUpload) {
     ch.portraitPrompt = prompt;

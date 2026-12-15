@@ -94,6 +94,8 @@ interface VttContextValue {
   session: SessionIdentity | null;
   state: FilteredGameState | null;
   authLoading: boolean;
+  connectionStatus: 'connected' | 'reconnecting' | 'offline';
+  reconnectNow: () => void;
   showOnboarding: boolean;
   setShowOnboarding: (v: boolean) => void;
   toasts: ToastMessage[];
@@ -194,6 +196,7 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<SessionIdentity | null>(null);
   const [state, setState] = useState<FilteredGameState | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [connectionStatus, setConnectionStatus] = useState<'connected' | 'reconnecting' | 'offline'>('connected');
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [latestStatus, setLatestStatus] = useState<{ title: string; message: string; category: string; timestamp: string } | null>(null);
@@ -242,6 +245,8 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
   const [requestedSettlementId, setRequestedSettlementId] = useState<string | null>(null);
 
   const sseRef = useRef<EventSource | null>(null);
+  const lastSseActivityRef = useRef<number>(Date.now());
+  const wasDisconnectedRef = useRef<boolean>(false);
   const seenToastIdsRef = useRef<Set<string>>(new Set());
   const seenRollIdRef = useRef<string | null>(null);
   const seenDefeatIdsRef = useRef<Set<string>>(new Set());
@@ -324,10 +329,36 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const refreshState = useCallback(async () => {
+    const data = await apiFetch<FilteredGameState>('/api/state');
+    setState(data);
+  }, []);
+
   const connectSse = useCallback(() => {
     disconnectSse();
+    lastSseActivityRef.current = Date.now();
     const es = new EventSource('/api/events');
+    es.onopen = () => {
+      lastSseActivityRef.current = Date.now();
+      setConnectionStatus('connected');
+      if (wasDisconnectedRef.current) {
+        wasDisconnectedRef.current = false;
+        void refreshState().catch(() => {
+          // Next state event will sync
+        });
+      }
+    };
+    es.onerror = () => {
+      wasDisconnectedRef.current = true;
+      setConnectionStatus(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'reconnecting');
+    };
+    es.addEventListener('ping', () => {
+      lastSseActivityRef.current = Date.now();
+      setConnectionStatus('connected');
+    });
     es.addEventListener('state', (ev) => {
+      lastSseActivityRef.current = Date.now();
+      setConnectionStatus('connected');
       try {
         const next = JSON.parse((ev as MessageEvent).data) as FilteredGameState;
         setState(next);
@@ -336,6 +367,7 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
       }
     });
     es.addEventListener('toast', (ev) => {
+      lastSseActivityRef.current = Date.now();
       try {
         const t = JSON.parse((ev as MessageEvent).data) as ToastMessage;
         pushLocalToast(t);
@@ -344,14 +376,19 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
       }
     });
     sseRef.current = es;
-  }, [disconnectSse, pushLocalToast]);
+  }, [disconnectSse, pushLocalToast, refreshState]);
 
-  const refreshState = useCallback(async () => {
-    const data = await apiFetch<FilteredGameState>('/api/state');
-    setState(data);
-  }, []);
+  const reconnectNow = useCallback(() => {
+    setConnectionStatus(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'reconnecting');
+    connectSse();
+    void refreshState()
+      .then(() => setConnectionStatus('connected'))
+      .catch(() => {
+        // Banner remains visible until SSE/network recovers
+      });
+  }, [connectSse, refreshState]);
 
-  // Live-table mobile resilience: resync state & revive SSE after phone sleep, tab switch, or Wi-Fi->5G switch
+  // Live-table mobile resilience: resync state & revive SSE after phone sleep, tab switch, Wi-Fi->5G switch, or zombie sockets
   const lastResyncAtRef = useRef<number>(0);
   useEffect(() => {
     if (!session) return;
@@ -372,13 +409,33 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
       }
     };
     const onOnline = () => {
+      setConnectionStatus('reconnecting');
       handleResume(true);
     };
+    const onOffline = () => {
+      wasDisconnectedRef.current = true;
+      setConnectionStatus('offline');
+    };
+    const watchdog = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setConnectionStatus('offline');
+        return;
+      }
+      if (Date.now() - lastSseActivityRef.current > 45_000) {
+        wasDisconnectedRef.current = true;
+        setConnectionStatus('reconnecting');
+        handleResume(true);
+      }
+    }, 15_000);
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
     return () => {
+      window.clearInterval(watchdog);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
     };
   }, [session, refreshState, connectSse]);
 
@@ -721,6 +778,8 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
         session,
         state,
         authLoading,
+        connectionStatus,
+        reconnectNow,
         showOnboarding,
         setShowOnboarding,
         toasts,

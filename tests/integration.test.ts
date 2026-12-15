@@ -9429,10 +9429,11 @@ BOSS BATTLE: DEFEAT THE PIG KING - BOARDARIUS
       const stBeforeTail = (await dm.get('/api/state')).data;
       const combList = stBeforeTail.combat.combatants;
       assert.strictEqual(combList[combList.length - 1].id, efTailId, 'Tail familiar must be last in turn order');
-      // Advance until just before tail familiar
+      // Advance until just before tail familiar (checking live combatants list in case an earlier familiar expired)
       for (let guard = 0; guard < 12; guard++) {
         const stCur = (await dm.get('/api/state')).data;
-        if (stCur.combat.turnIndex === combList.length - 2) break;
+        const curList = stCur.combat.combatants;
+        if (curList[stCur.combat.turnIndex + 1]?.id === efTailId) break;
         await dm.action('initiative_action', { subAction: 'next_turn', beatId });
       }
       const roundBeforeTailExpiry = (await dm.get('/api/state')).data.combat.round;

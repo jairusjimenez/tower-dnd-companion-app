@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Character } from '../../../shared';
 
 interface ArtPalette {
@@ -165,10 +167,41 @@ export function generateSvgPortraitDataUri(promptText: string, style?: string, c
   return `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
 }
 
+const RASTER_DATA_URL_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i;
+
+/**
+ * Persists a raster base64 data URL (PNG/JPEG/WebP/GIF) to `${dataDir}/uploads/<sha256>.<ext>`
+ * and returns a lightweight `/api/uploads/<filename>` URL so large images never bloat
+ * `state.json` or SSE broadcasts. Falls back to the original URL if disk is read-only.
+ */
+export function persistRasterDataUrlToDisk(dataDir: string, url: string): string {
+  const match = RASTER_DATA_URL_RE.exec(String(url || '').trim());
+  if (!match) return url;
+  const rawExt = match[1].toLowerCase();
+  const ext = rawExt === 'jpeg' ? 'jpg' : rawExt;
+  const b64 = match[2].replace(/\s+/g, '');
+  try {
+    const buf = Buffer.from(b64, 'base64');
+    if (buf.length === 0) return url;
+    const hash = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 24);
+    const filename = `${hash}.${ext}`;
+    const uploadsDir = path.join(dataDir, 'uploads');
+    fs.mkdirSync(uploadsDir, { recursive: true });
+    const fullPath = path.join(uploadsDir, filename);
+    if (!fs.existsSync(fullPath)) {
+      fs.writeFileSync(fullPath, buf);
+    }
+    return `/api/uploads/${filename}`;
+  } catch {
+    return url;
+  }
+}
+
 export async function generateCharacterArt(
   promptText: string,
   style?: string,
   character?: Partial<Character> | null,
+  dataDir?: string,
 ): Promise<{ url: string; engine: string }> {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   if (apiKey && typeof fetch === 'function') {
@@ -178,6 +211,7 @@ export async function generateCharacterArt(
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(25_000),
           body: JSON.stringify({
             instances: [{ prompt: `${style || 'Korean manhwa webtoon character portrait'}, ${promptText}` }],
             parameters: { sampleCount: 1, aspectRatio: '3:4' },
@@ -188,7 +222,9 @@ export async function generateCharacterArt(
         const json = (await resp.json()) as { predictions?: Array<{ bytesBase64Encoded?: string }> };
         const b64 = json?.predictions?.[0]?.bytesBase64Encoded;
         if (b64) {
-          return { url: `data:image/png;base64,${b64}`, engine: 'gemini-imagen-3' };
+          const dataUrl = `data:image/png;base64,${b64}`;
+          const finalUrl = dataDir ? persistRasterDataUrlToDisk(dataDir, dataUrl) : dataUrl;
+          return { url: finalUrl, engine: 'gemini-imagen-3' };
         }
       }
     } catch {

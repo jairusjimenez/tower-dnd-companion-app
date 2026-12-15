@@ -202,15 +202,21 @@ async function tryGeminiMonsterPolish(opts: {
   try {
     const ai = new GoogleGenAI({ apiKey });
     const model = (process.env.GEMINI_CHRONICLE_MODEL || 'gemini-4-hydrogen').trim();
-    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500));
-    const call = ai.interactions.create({
-      model,
-      system_instruction:
-        'You craft tabletop RPG monster entries for "The Tower". Return strictly valid JSON: {"name":"Short Monster Name","notes":"1 concise tactical/lore sentence.","skillName":"Signature Skill Name","skillDesc":"1 concise skill effect line."}. Always refer to players as "Adventurers" (never "Climbers").',
-      input: `Floor: ${opts.floor}F (${opts.themeLabel})\nArchetype: ${opts.draft.archetype}\nPrompt: "${opts.prompt || opts.draft.name}"\nCurrent Name: ${opts.draft.name}`,
-      store: false,
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 4500);
     });
+    const call = ai.interactions
+      .create({
+        model,
+        system_instruction:
+          'You craft tabletop RPG monster entries for "The Tower". Return strictly valid JSON: {"name":"Short Monster Name","notes":"1 concise tactical/lore sentence.","skillName":"Signature Skill Name","skillDesc":"1 concise skill effect line."}. Always refer to players as "Adventurers" (never "Climbers").',
+        input: `Floor: ${opts.floor}F (${opts.themeLabel})\nArchetype: ${opts.draft.archetype}\nPrompt: "${opts.prompt || opts.draft.name}"\nCurrent Name: ${opts.draft.name}`,
+        store: false,
+      })
+      .catch(() => null);
     const interaction = await Promise.race([call, timeout]);
+    if (timer) clearTimeout(timer);
     if (!interaction || !('output_text' in interaction)) return null;
     const raw = (interaction.output_text || '').trim();
     const jsonMatch = raw.match(/\{[\s\S]*\}/);

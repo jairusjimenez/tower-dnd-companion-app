@@ -41,7 +41,16 @@ const PlayerView = lazy(() =>
 );
 
 export function App() {
-  const { session, state, authLoading, showOnboarding, activeBeatDetailId, setActiveBeatDetailId } = useVtt();
+  const {
+    session,
+    state,
+    authLoading,
+    connectionStatus,
+    reconnectNow,
+    showOnboarding,
+    activeBeatDetailId,
+    setActiveBeatDetailId,
+  } = useVtt();
 
   const activeBeatExists = Boolean(
     activeBeatDetailId && state?.storyBeats?.some((b) => b.id === activeBeatDetailId),
@@ -108,6 +117,23 @@ export function App() {
 
   return (
     <>
+      {session && connectionStatus !== 'connected' && (
+        <div
+          className={`connection-banner ${connectionStatus === 'offline' ? 'is-offline' : 'is-reconnecting'}`}
+          role="status"
+          aria-live="polite"
+        >
+          <span className="connection-dot" aria-hidden="true" />
+          <span>
+            {connectionStatus === 'offline'
+              ? 'Offline — waiting for network…'
+              : 'Reconnecting to Tower live sync…'}
+          </span>
+          <button type="button" className="btn btn-xs btn-ghost" onClick={reconnectNow}>
+            Sync Now
+          </button>
+        </div>
+      )}
       <Suspense fallback={viewFallback}>{primaryView}</Suspense>
       <AccountModal />
       <BeatMapModal />
