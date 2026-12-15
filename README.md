@@ -1,8 +1,10 @@
-# The Tower — DnD Companion App (`v1.4`)
+# The Tower — DnD Companion App (`v1.5`)
 
 A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** virtual tabletop and companion app built with **Full-Stack TypeScript, React 18 (Vite), and Fastify**, synchronized live across Dungeon Masters and Adventurers via **Server-Sent Events (SSE)**.
 
-> **New in `v1.4` — Pets & Summoned Familiars:** Permanent auto-growing, treat-fed, 3-stage evolvable **Pets** (*Base → Awakened at Lv 10 + Intimacy 3 → Sovereign at Lv 35 + Intimacy 6*) with **In-Combat Taming** (`≤30% HP` + Treats), plus spell- and monster-summoned temporary **Familiars** with own Initiative turns, level-scaled caps (`1` below Lv 10 / `2` at Lv 10+), direct AC/DR combat resolution, automatic Player HUD companion takeover, and DM **Companions Forge** + **AI Familiars** toggle.
+> **New in `v1.5` — 5-Tier Job Advancement, Archer Class, Skill Mastery & DM Job Forge:** Adds **Archer** as a 4th Starter Job alongside Warrior, Healer, and Mage; a full **5-Tier Job Graph** (`Starter Cap Lv 10 → Advanced Lv 20 → Expert Lv 30 → Master Lv 40 → Sovereign Lv 50`) with 8 pure branches + **6 built-in Hybrid paths** (*Spellblade*, *War Cleric*, *Blade Dancer*, *Arcane Archer*, *Field Warden*, *Mystic Sage*); combat-only **Use-Based Skill Mastery** (`Rank 1 = 80% → Rank 10 = 150%`); **2 mechanical Job Passive Skills per tier** wired directly into `computePassiveModifiers`; **Triple Breakthrough Gate** (Job Lv cap + current-tier Mastery Rank + Tribute or DM **Advancement Seal**) with **Keep-on-Reset**; DM-offered **Job Changes**; and a **DM Job Forge** (manual + AI Dream-Job Crafter with instant deterministic local draft).
+
+> **In `v1.4` — Pets & Summoned Familiars:** Permanent auto-growing, treat-fed, 3-stage evolvable **Pets** (*Base → Awakened at Lv 10 + Intimacy 3 → Sovereign at Lv 35 + Intimacy 6*) with **In-Combat Taming** (`≤30% HP` + Treats), plus spell- and monster-summoned temporary **Familiars** with own Initiative turns, level-scaled caps (`1` below Lv 10 / `2` at Lv 10+), direct AC/DR combat resolution, automatic Player HUD companion takeover, and DM **Companions Forge** + **AI Familiars** toggle.
 
 ![The Tower Login Screen](docs/images/login.png)
 
@@ -42,7 +44,7 @@ A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** vi
 
 ---
 
-## What's Implemented (`Version 1.4`)
+## What's Implemented (`Version 1.5`)
 
 ### 1. Security, Signed Cookie Sessions & RBAC Onboarding
 - **Two-Step Authentication (`The Tower — DnD Companion App`)**: Clean glassmorphic **Username or Email -> Password** login flow with **no mock accounts or demo quick-login shortcuts**.
