@@ -323,6 +323,8 @@ export interface CharacterSkill {
   bonus?: number;
   rank?: string;
   mpCost?: number;
+  diceFormula?: string;
+  rangeSpaces?: number;
   cooldown?: string;
   description?: string;
   unlockedByStat?: string;
@@ -453,6 +455,8 @@ export interface PassiveSkill {
   name: string;
   tier: PassiveTier;
   description: string;
+  source?: 'gacha' | 'job' | 'custom';
+  jobId?: string;
   bonusAc?: number;
   bonusDr?: number;
   bonusHp?: number;
@@ -569,6 +573,7 @@ export interface Character {
   activeEffects?: ActiveUnitEffect[];
   pets?: PlayerPet[];
   activePetIds?: string[];
+  jobState?: CharacterJobState;
   combatPassiveFlags?: {
     lastDamageType?: string;
     hitsTakenThisRound?: number;
@@ -1309,18 +1314,109 @@ export interface SettlementBuildState {
   completedAt?: string | null;
 }
 
+export type JobTier = 1 | 2 | 3 | 4 | 5;
+export type JobArchetype = 'warrior' | 'healer' | 'mage' | 'archer' | 'hybrid' | 'custom';
+
+export interface JobMilestoneUnlock {
+  jobLevel: number;
+  skill?: {
+    id: string;
+    name: string;
+    description: string;
+    stat: 'STR' | 'AGI' | 'VIT' | 'INT' | 'PER' | 'LUCK';
+    mpCost: number;
+    diceFormula?: string;
+    rangeSpaces?: number;
+    bonus?: number;
+  };
+  spell?: {
+    id: string;
+    name: string;
+    element: SpellElement;
+    mpCost: number;
+    power: string;
+    description: string;
+    kind: 'attack' | 'heal' | 'buff';
+    rangeSpaces?: number;
+    areaText?: string;
+  };
+  passive?: {
+    id: string;
+    name: string;
+    description: string;
+    tier: PassiveTier;
+    bonusHp?: number;
+    bonusMp?: number;
+    bonusAc?: number;
+    bonusDr?: number;
+    bonusSpeedSpaces?: number;
+    effects?: PassiveEffects;
+  };
+}
+
+export interface JobBreakthroughSpec {
+  requiredJobLevel: number;
+  requiredMasteryRank: number;
+  goldCost: number;
+  manaStoneCost: number;
+}
+
+export interface SkillMasteryEntry {
+  uses: number;
+  rank: number;
+  xp: number;
+  xpToNext: number;
+}
+
+export interface JobLineRecord {
+  rootJobId: string;
+  currentJobId: string;
+  tier: JobTier;
+  jobLevel: number;
+  jobXp: number;
+  jobXpToNext: number;
+  completedJobIds: string[];
+  earnedStatBonuses: Record<string, number>;
+  unlockedAbilityIds: string[];
+  unlockedPassiveIds: string[];
+}
+
+export interface PendingJobChangeOffer {
+  offeredAt: string;
+  targetJobId?: string | null;
+  message?: string;
+}
+
+export interface CharacterJobState {
+  activeRootJobId: string | null;
+  lines: Record<string, JobLineRecord>;
+  skillMastery: Record<string, SkillMasteryEntry>;
+  advancementSeals: number;
+  pendingJobChangeOffer?: PendingJobChangeOffer | null;
+}
+
 export interface JobDefinition {
   id: string;
   name: string;
   icon: string;
   description: string;
+  tier?: JobTier;
+  archetype?: JobArchetype;
+  parentJobIds?: string[];
+  hybridSecondaryArchetype?: 'warrior' | 'healer' | 'mage' | 'archer';
+  maxJobLevel?: number;
   statBonuses: Record<string, number>;
+  perLevelStatGrowth?: Record<string, number>;
+  milestones?: JobMilestoneUnlock[];
+  breakthrough?: JobBreakthroughSpec;
   starterSkill?: {
     id: string;
     name: string;
     description: string;
     mpCost?: number;
     diceFormula?: string;
+    rangeSpaces?: number;
+    stat?: 'STR' | 'AGI' | 'VIT' | 'INT' | 'PER' | 'LUCK';
   };
   starterSpell?: {
     id: string;
@@ -1330,7 +1426,12 @@ export interface JobDefinition {
     power: string;
     description: string;
     kind?: 'attack' | 'heal' | 'buff';
+    rangeSpaces?: number;
+    areaText?: string;
   };
+  isCustom?: boolean;
+  unlocked?: boolean;
+  exclusiveToCharacterId?: string | null;
   unlockedAt?: string;
   sourceBeatTitle?: string;
 }
@@ -1892,6 +1993,7 @@ export interface GameState {
   chronicleIntegrations?: ChronicleIntegrationStatus;
   settlements?: Settlement[];
   unlockedJobs?: JobDefinition[];
+  customJobs?: JobDefinition[];
   mainQuests?: CampaignQuest[];
   activeMainQuestId?: string | null;
   rollLog: RollLogEntry[];
@@ -2220,6 +2322,7 @@ export interface FilteredGameState {
   chronicleIntegrations?: ChronicleIntegrationStatus;
   settlements?: Settlement[];
   unlockedJobs?: JobDefinition[];
+  customJobs?: JobDefinition[];
   mainQuests?: CampaignQuest[];
   activeMainQuestId?: string | null;
   rollLog: RollLogEntry[];
