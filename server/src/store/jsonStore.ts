@@ -4,10 +4,15 @@ import {
   DEFAULT_FAMILIAR_CATALOG,
   DEFAULT_PET_CATALOG,
   DEFAULT_STAT_MILESTONES,
+  findJobById,
+  findRootJobId,
   getDefaultSkillsForMonster,
+  getMasteryUsesRequired,
   inferDefaultAttackAreaForMonster,
+  jobXpToNextForLevel,
   scaleMonsterSkillForFloor,
   type GameState,
+  type JobTier,
 } from '../../../shared';
 import { DEFAULT_TOWER_GRIMOIRE, getInitialState } from './initialState';
 import type { StateRepository } from './repository';
@@ -42,6 +47,7 @@ export function migrateGameState(raw: unknown): GameState {
   if (!Array.isArray(parsed.sessionRecaps)) parsed.sessionRecaps = [];
   if (!Array.isArray(parsed.mainQuests)) parsed.mainQuests = [];
   if (parsed.activeMainQuestId === undefined) parsed.activeMainQuestId = null;
+  if (!Array.isArray(parsed.customJobs)) parsed.customJobs = [];
   if (parsed.session && parsed.session.partyNavigation === undefined) {
     parsed.session.partyNavigation = null;
   }
@@ -117,6 +123,43 @@ export function migrateGameState(raw: unknown): GameState {
     if (!ch) continue;
     if (!Array.isArray(ch.pets)) ch.pets = [];
     if (!Array.isArray(ch.activePetIds)) ch.activePetIds = [];
+    if (ch.awakenedJobId && !ch.jobState) {
+      const def = findJobById(ch.awakenedJobId, parsed.customJobs);
+      const rootId = findRootJobId(ch.awakenedJobId, parsed.customJobs);
+      const tier = ((def?.tier && def.tier >= 1 && def.tier <= 5 ? def.tier : 1) as JobTier);
+      const unlockedAbilityIds: string[] = [];
+      const skillMastery: Record<string, { uses: number; rank: number; xp: number; xpToNext: number }> = {};
+      const starterSkillId = def?.starterSkill?.id;
+      const starterSpellId = def?.starterSpell?.id;
+      if (starterSkillId && (ch.skills || []).some((s) => s.id === starterSkillId)) {
+        unlockedAbilityIds.push(starterSkillId);
+        skillMastery[starterSkillId] = { uses: 0, rank: 1, xp: 0, xpToNext: getMasteryUsesRequired(1) };
+      }
+      if (starterSpellId && (ch.spells || []).some((s) => s.id === starterSpellId)) {
+        unlockedAbilityIds.push(starterSpellId);
+        skillMastery[starterSpellId] = { uses: 0, rank: 1, xp: 0, xpToNext: getMasteryUsesRequired(1) };
+      }
+      ch.jobState = {
+        activeRootJobId: rootId,
+        lines: {
+          [rootId]: {
+            rootJobId: rootId,
+            currentJobId: def?.id || ch.awakenedJobId,
+            tier,
+            jobLevel: 1,
+            jobXp: 0,
+            jobXpToNext: jobXpToNextForLevel(tier, 1),
+            completedJobIds: [],
+            earnedStatBonuses: { ...(ch.appliedJobBonuses || {}) },
+            unlockedAbilityIds,
+            unlockedPassiveIds: [],
+          },
+        },
+        skillMastery,
+        advancementSeals: 0,
+        pendingJobChangeOffer: null,
+      };
+    }
     if (Array.isArray(ch.spells)) {
       for (const s of ch.spells) {
         if (defaultGrimoireIds.has(s.id) && s.scalesWithLevel === undefined && !s.summonSpec) {

@@ -43,6 +43,7 @@ import { chronicleAction } from './chronicleActions';
 import { settlementAction } from './settlementActions';
 import { settlementBuildAction } from './settlementBuildActions';
 import { awakenJobAction, explorationHubAction } from './explorationHubActions';
+import { jobAction } from './jobActions';
 import { questAction } from './questActions';
 import { companionCombatAction, petAction } from './companionActions';
 import type { ActionRequestContext, ActionResult } from './types';
@@ -98,6 +99,7 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
   settlement_build_action: settlementBuildAction,
   exploration_hub_action: explorationHubAction,
   awaken_job: awakenJobAction,
+  job_action: jobAction,
   quest_action: questAction,
   pet_action: petAction,
   companion_combat_action: companionCombatAction,

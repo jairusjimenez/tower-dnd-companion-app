@@ -3,8 +3,10 @@ import { computeStatModifier, formatActiveUnitEffect, type RollLogEntry } from '
 import { useVtt } from '../../context/VttContext';
 import { DiceTrayStage } from '../common/DiceTrayStage';
 import { SegmentedBar } from '../common/SegmentedBar';
+import { DmJobsTab } from './DmJobsTab';
 
 type PartySubTab = 'party' | 'dice';
+type PartySectionTab = 'roster' | 'jobs';
 
 const SLOT_LABELS: Record<string, string> = {
   mainHand: 'Weapon',
@@ -19,6 +21,7 @@ export function DmPartyTab() {
   const { state, sendAction, pushLocalToast, setDmCharModalId } = useVtt();
 
   const [partyViewTab, setPartyViewTab] = useState<PartySubTab>('party');
+  const [sectionTab, setSectionTab] = useState<PartySectionTab>('roster');
   const [expandedCharIds, setExpandedCharIds] = useState<Record<string, boolean>>({});
   const [massBusy, setMassBusy] = useState(false);
   const [partyBusy, setPartyBusy] = useState(false);
@@ -180,6 +183,33 @@ export function DmPartyTab() {
 
   return (
     <div className="dm-party-shell">
+      <div className="rpg-spell-tabs" role="tablist" aria-label="DM Party Sections" style={{ marginBottom: 10 }}>
+        <button
+          type="button"
+          id="btn-dm-party-section-roster"
+          role="tab"
+          aria-selected={sectionTab === 'roster'}
+          className={`rpg-spell-tab-btn readonly-allow ${sectionTab === 'roster' ? 'active' : ''}`}
+          onClick={() => setSectionTab('roster')}
+        >
+          Adventurers ({chars.length})
+        </button>
+        <button
+          type="button"
+          id="btn-dm-party-section-jobs"
+          role="tab"
+          aria-selected={sectionTab === 'jobs'}
+          className={`rpg-spell-tab-btn readonly-allow ${sectionTab === 'jobs' ? 'active' : ''}`}
+          onClick={() => setSectionTab('jobs')}
+        >
+          Job Forge ({(state.customJobs || []).length} Custom)
+        </button>
+      </div>
+
+      {sectionTab === 'jobs' ? (
+        <DmJobsTab />
+      ) : (
+      <>
       <div className="rpg-spell-tabs dm-party-mobile-tabs" role="tablist" aria-label="DM Party Views">
         <button
           type="button"
@@ -750,6 +780,8 @@ export function DmPartyTab() {
           </div>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

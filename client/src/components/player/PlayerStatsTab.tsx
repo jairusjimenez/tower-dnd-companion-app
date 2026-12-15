@@ -30,9 +30,11 @@ import {
   TentIcon,
 } from '../Icons';
 import { StatInspectorModal, type InspectedStatTarget } from '../modals/StatInspectorModal';
+import { JobPickerModal } from '../modals/JobPickerModal';
 import { PlayerPetsSubTab } from './PlayerPetsSubTab';
+import { PlayerJobSubTab } from './PlayerJobSubTab';
 
-type StatsSubTab = 'attributes' | 'passives' | 'pets' | 'history';
+type StatsSubTab = 'attributes' | 'job' | 'passives' | 'pets' | 'history';
 
 type InspectKey =
   | { kind: 'attribute'; key: string }
@@ -106,6 +108,7 @@ export function PlayerStatsTab({
   } = useVtt();
 
   const [subTab, setSubTab] = useState<StatsSubTab>('attributes');
+  const [jobPickerMode, setJobPickerMode] = useState<'starter' | 'advance' | 'job_change' | null>(null);
   const [showFormula, setShowFormula] = useState(false);
   const [inspectKey, setInspectKey] = useState<InspectKey>(null);
   const [notesDraft, setNotesDraft] = useState(ch.notes || '');
@@ -596,6 +599,17 @@ export function PlayerStatsTab({
         <button
           type="button"
           role="tab"
+          aria-selected={subTab === 'job'}
+          className={`rpg-spell-tab-btn readonly-allow ${subTab === 'job' ? 'active' : ''}`}
+          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
+          onClick={() => setSubTab('job')}
+        >
+          <span>Job</span>
+          {Boolean(ch.jobState?.pendingJobChangeOffer) && <span className="pstats-seg-dot" aria-hidden="true" />}
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={subTab === 'passives'}
           className={`rpg-spell-tab-btn readonly-allow ${subTab === 'passives' ? 'active' : ''}`}
           style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}
@@ -912,6 +926,7 @@ export function PlayerStatsTab({
                       <span className="rpg-spell-tile-el" style={{ color: theme.color }}>
                         {p.tier}
                       </span>
+                      {p.source === 'job' && <span className="tag tag-gold" style={{ fontSize: 9, padding: '1px 4px' }}>JOB</span>}
                       {stacks > 1 && <span className="rpg-passive-stack-badge">&times;{stacks}</span>}
                     </div>
                     <div className="rpg-spell-tile-icon">
@@ -943,6 +958,14 @@ export function PlayerStatsTab({
             </div>
           </details>
         </section>
+      )}
+
+      {/* TAB 1.5: JOB ADVANCEMENT & MASTERY */}
+      {subTab === 'job' && (
+        <PlayerJobSubTab
+          ch={ch}
+          onOpenJobPicker={(mode) => setJobPickerMode(mode)}
+        />
       )}
 
       {/* TAB 2.5: COMPANION PETS */}
@@ -1038,6 +1061,12 @@ export function PlayerStatsTab({
         onClose={() => setInspectKey(null)}
         onRollStat={(statKey, mod) => void handleRollStatCheck(statKey, mod)}
         onAdjustStat={handleAdjustStat}
+      />
+      <JobPickerModal
+        open={jobPickerMode !== null}
+        mode={jobPickerMode || 'starter'}
+        defaultCharacterId={ch.id}
+        onClose={() => setJobPickerMode(null)}
       />
     </div>
   );

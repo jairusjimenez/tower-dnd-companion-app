@@ -8,6 +8,7 @@ import {
   formatActiveUnitEffect,
   formatMonsterAttackArea,
   formatUnitEffectSpec,
+  getMasteryMultiplier,
   hasSpiritsOfNatureBlessing,
   isMonsterTamable,
   normalizeSpellElement,
@@ -311,7 +312,7 @@ export function PlayerCombatHud({
   const usedConsumableThisTurn = Boolean(myTok?.hasUsedConsumableThisTurn && beatHasMonsters);
   const hasCastSpellThisTurn = Boolean(myTok?.hasCastSpellThisTurn && beatHasMonsters);
   const hasAttackedThisTurn = usedAttacks > 0 && beatHasMonsters;
-  const spellsLockedThisTurn = hasAttackedThisTurn || hasCastSpellThisTurn;
+  const spellsLockedThisTurn = (hasAttackedThisTurn && attacksExhausted) || hasCastSpellThisTurn;
   const nonBasicSkills = (me.skills || []).filter((sk) => sk.name.trim().toLowerCase() !== 'basic combat');
   const spellsAndSkillsCount = (me.spells || []).length + nonBasicSkills.length;
   const activeFocusUnitId = hasTurnOrder && activeCombatant?.id ? activeCombatant.id : characterId;
@@ -1100,19 +1101,39 @@ export function PlayerCombatHud({
                             sk.attackArea || playerAttackAreaOverride || me.equipment?.mainHand?.attackArea || 'single';
                           const skMod =
                             sk.attackAreaModifier ?? playerAreaModOverride ?? me.equipment?.mainHand?.attackAreaModifier ?? 0;
+                          const skMp = Math.max(0, Number(sk.mpCost || 0));
+                          const notEnoughMp = skMp > 0 && Number(me.mp || 0) < skMp;
+                          const mastery = sk.id ? me.jobState?.skillMastery?.[sk.id] : undefined;
+                          const masteryPct = mastery ? Math.round(getMasteryMultiplier(mastery.rank) * 100) : null;
+                          const skRange = sk.rangeSpaces && sk.rangeSpaces > 0 ? sk.rangeSpaces : null;
+                          const myTok = (beat.arena?.tokens || []).find((t) => t.id === me.id);
+                          const bestTarget =
+                            (myTok && skRange
+                              ? arenaMons.find(
+                                  (m) => Math.max(Math.abs(m.x - myTok.x), Math.abs(m.y - myTok.y)) <= skRange,
+                                )
+                              : undefined) || arenaMons[0];
                           return (
                             <div key={sk.id || `${sk.name}-${idx}`} className="item-card">
-                              <div className="item-card-top">
-                                <strong>
-                                  {sk.name}{' '}
+                              <div className="item-card-top" style={{ flexWrap: 'wrap', gap: 6 }}>
+                                <strong style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
+                                  <span>{sk.name}</span>
+                                  {skMp > 0 && <span className="tag tag-cyan">{skMp} MP</span>}
+                                  {sk.diceFormula && <span className="tag tag-outline">{sk.diceFormula}</span>}
+                                  {skRange && <span className="tag tag-outline">{skRange} Sp</span>}
+                                  {mastery && masteryPct !== null && (
+                                    <span className="tag tag-gold" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                                      Rk {mastery.rank} · {masteryPct}%
+                                    </span>
+                                  )}
                                   <span className="tag tag-purple">{formatMonsterAttackArea(skArea, skMod)}</span>
                                 </strong>
                                 <button
                                   type="button"
                                   className="btn btn-xs btn-crimson"
-                                  disabled={!isMyCombatTurn || attacksExhausted || arenaMons.length === 0}
+                                  disabled={!isMyCombatTurn || attacksExhausted || arenaMons.length === 0 || notEnoughMp}
                                   onClick={async () => {
-                                    const targetMonTok = arenaMons[0];
+                                    const targetMonTok = bestTarget;
                                     if (!targetMonTok) return;
                                     setSheet('none');
                                     setPlayerAttackAreaOverride(skArea);
@@ -1125,14 +1146,18 @@ export function PlayerCombatHud({
                                       beatId: beat.id,
                                       attackArea: skArea,
                                       attackAreaModifier: skMod,
+                                      skillId: sk.id,
                                       skillName: sk.name,
+                                      ...(sk.diceFormula ? { diceFormulaOverride: sk.diceFormula } : {}),
                                       isSkill: true,
                                       ...(choiceExtra.healFormula ? { healFormula: choiceExtra.healFormula } : {}),
                                       ...(choiceExtra.effectSpec ? { effectSpec: choiceExtra.effectSpec } : {}),
                                     });
                                   }}
                                 >
-                                  Use on {arenaMons[0]?.name || 'Monster'}
+                                  {notEnoughMp
+                                    ? `Need ${skMp} MP`
+                                    : `Use on ${bestTarget?.name || 'Monster'}`}
                                 </button>
                               </div>
                               {sk.description && <div className="small muted">{sk.description}</div>}

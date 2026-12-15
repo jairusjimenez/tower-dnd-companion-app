@@ -27,6 +27,7 @@ import { craftExplorationHubState } from '../services/explorationHubCrafter';
 import { createDefaultBeatArena } from '../store/initialState';
 import { spawnMonsterAction } from './combatActions';
 import { grantBeatCompletionUnlocks } from '../services/beatUnlocks';
+import { jobAction } from './jobActions';
 import type { ActionRequestContext, ActionResult } from './types';
 
 function pushHubLog(
@@ -577,99 +578,9 @@ export function explorationHubAction(
   return { status: 400, error: `Unknown exploration_hub_action: ${action}` };
 }
 
-export function awakenJobAction(
+export async function awakenJobAction(
   ctx: ActionRequestContext,
   payload: Record<string, unknown>,
-): ActionResult {
-  const jobId = String(payload.jobId || '').trim().toLowerCase();
-  if (!jobId) {
-    return { status: 400, error: 'jobId is required.' };
-  }
-
-  const unlocked = (ctx.state.unlockedJobs || []).find(
-    (j) => j.id.toLowerCase() === jobId || j.name.toLowerCase() === jobId,
-  );
-  if (!unlocked) {
-    return { status: 400, error: 'That Job has not been unlocked yet!' };
-  }
-
-  const { ch, error } = resolveAuthorizedCharacter(
-    ctx,
-    payload.characterId ? String(payload.characterId) : null,
-    'awaken a Job',
-  );
-  if (error || !ch) return error!;
-
-  ch.stats = ch.stats || {};
-  ch.skills = ch.skills || [];
-  ch.spells = ch.spells || [];
-
-  if (ch.appliedJobBonuses) {
-    for (const [stat, delta] of Object.entries(ch.appliedJobBonuses)) {
-      ch.stats[stat] = Math.max(1, Number(ch.stats[stat] ?? 10) - Number(delta || 0));
-    }
-  }
-  if (ch.awakenedJobId) {
-    const prevPrefix = `job-${ch.awakenedJobId.toLowerCase()}-`;
-    ch.skills = ch.skills.filter((s) => !String(s.id || '').startsWith(prevPrefix));
-    ch.spells = ch.spells.filter((sp) => !String(sp.id || '').startsWith(prevPrefix));
-  }
-
-  const applied: Record<string, number> = {};
-  for (const [stat, delta] of Object.entries(unlocked.statBonuses || {})) {
-    const d = Number(delta || 0);
-    if (d !== 0) {
-      ch.stats[stat] = Number(ch.stats[stat] ?? 10) + d;
-      applied[stat] = d;
-    }
-  }
-  ch.appliedJobBonuses = applied;
-  ch.awakenedJobId = unlocked.id;
-  ch.className = unlocked.name;
-
-  if (unlocked.starterSkill) {
-    const exists = ch.skills.some((s) => s.id === unlocked.starterSkill!.id);
-    if (!exists) {
-      ch.skills.push({
-        id: unlocked.starterSkill.id,
-        name: unlocked.starterSkill.name,
-        description: unlocked.starterSkill.description,
-        stat: Object.keys(unlocked.statBonuses || {})[0] || 'STR',
-        bonus: 2,
-        mpCost: unlocked.starterSkill.mpCost ?? 2,
-      });
-    }
-  }
-
-  if (unlocked.starterSpell) {
-    const exists = ch.spells.some((sp) => sp.id === unlocked.starterSpell!.id);
-    if (!exists) {
-      ch.spells.push({
-        id: unlocked.starterSpell.id,
-        name: unlocked.starterSpell.name,
-        element: unlocked.starterSpell.element,
-        mpCost: unlocked.starterSpell.mpCost,
-        damageDice: unlocked.starterSpell.kind === 'heal' ? '' : unlocked.starterSpell.power,
-        damageType: unlocked.starterSpell.kind === 'heal' ? 'Healing' : unlocked.starterSpell.element,
-        rangeSpaces: 4,
-        areaText: 'Single Target',
-        actionType: 'Action',
-        explanation: unlocked.starterSpell.description,
-        ...(unlocked.starterSpell.kind === 'heal' ? { healFormula: unlocked.starterSpell.power } : {}),
-        spellCategory: unlocked.starterSpell.kind === 'heal' ? 'utility' : 'damage',
-      });
-    }
-  }
-
-  syncCharacterDerived(ctx, ch.id);
-  logPlayerHistory(ctx.state, ch.id, 'system', `Awakened the ${unlocked.name} Job!`);
-  pushSystemToast(ctx, {
-    title: 'JOB AWAKENED!',
-    message: `${ch.name} awakened as ${unlocked.icon} ${unlocked.name}!`,
-    category: 'loot',
-    target: ch.id,
-  });
-
-  commitState(ctx);
-  return { ok: true, character: ch, job: unlocked };
+): Promise<ActionResult> {
+  return jobAction(ctx, { ...payload, subAction: 'awaken_starter' });
 }

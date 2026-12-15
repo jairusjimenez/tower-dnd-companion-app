@@ -16,6 +16,7 @@ const LONG_RUNNING_ACTION_TYPES = new Set([
   'bestiary_action',
   'spell_action',
   'exploration_action',
+  'job_action',
 ]);
 
 export async function apiFetch<T = Record<string, unknown>>(

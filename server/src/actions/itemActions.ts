@@ -17,6 +17,7 @@ import {
   getSpellCategory,
   isCombatBeat,
   isJobGrantedSpell,
+  isPartyInCombat,
   isStatsAndEquipmentLocked,
   isTerrainImpassable,
   normalizeSpellElement,
@@ -33,6 +34,11 @@ import {
   type UnitEffectSpec,
 } from '../../../shared';
 import { extractGoogleDocId, parseDeityTextIntoEntries } from '../services/deities';
+import {
+  getCharacterAbilityMasteryMultiplier,
+  isTrackedJobAbility,
+  recordCombatJobProgress,
+} from '../services/jobEngine';
 import { rollDiceServer } from '../services/dice';
 import { manifestSpellFromPrompt } from '../services/spellCrafter';
 import { applyElementalTerrainCombo } from '../services/terrainEffects';
@@ -477,8 +483,6 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
       const targetMon = ctx.state.monsters.find((m) => m.id === payload.targetMonsterId);
       if (!targetMon) return { status: 404, error: 'Target monster not found.' };
       if (Number(targetMon.hp ?? 0) <= 0) return { status: 400, error: `${targetMon.name} is already defeated.` };
-      authChar.mp = Math.max(0, authChar.mp - cost);
-      applyCastSideEffects();
       const castHealFormula = typeof payload.healFormula === 'string' && payload.healFormula.trim()
         ? payload.healFormula.trim()
         : sp.healFormula;
@@ -487,12 +491,25 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
         (!sp.damageDice || sp.damageDice.trim() === '0') &&
         Boolean(castEffectSpec && (castEffectSpec as UnitEffectSpec).kind && UNIT_EFFECT_META[(castEffectSpec as UnitEffectSpec).kind]);
       if (isPureDebuffUtility) {
+        authChar.mp = Math.max(0, authChar.mp - cost);
+        applyCastSideEffects();
         const eff = castEffectSpec as UnitEffectSpec;
         const applied = applyUnitEffect(targetMon, eff, sp.name, authChar.id);
         syncMonsterDerived(ctx, targetMon.id);
         if (castTok && !isReactionCast) {
           castTok.hasCastSpellThisTurn = true;
         }
+        recordCombatJobProgress(
+          authChar,
+          {
+            abilityId: sp.id,
+            isJobAbility: isTrackedJobAbility(authChar, sp.id),
+            floor: Math.max(1, Number(castBeat?.floor || authChar.currentFloor || ctx.state.map?.currentFloor || 1)),
+            inCombat: isPartyInCombat(ctx.state),
+          },
+          ctx.state.customJobs,
+          ctx,
+        );
         const comboBeat = castBeat || (payload.beatId ? (ctx.state.storyBeats || []).find((b) => b.id === payload.beatId) : undefined);
         const monTok = (comboBeat?.arena?.tokens || []).find((t) => t.id === targetMon.id);
         if (comboBeat?.arena && monTok) {
@@ -549,6 +566,7 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
         statKey: 'INT',
         attackRoll: true,
         isSpell: true,
+        spellId: sp.id,
         spellElement: sp.element,
         spellName: sp.name,
         rangeSpaces: sp.rangeSpaces,
@@ -558,10 +576,13 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
         ...(castEffectSpec ? { effectSpec: castEffectSpec } : {}),
       });
       if (dmgRes.error) return dmgRes;
+      authChar.mp = Math.max(0, authChar.mp - cost);
+      applyCastSideEffects();
       if (castTok && !isReactionCast) {
         castTok.hasCastSpellThisTurn = true;
-        commitState(ctx);
       }
+      syncCharacterDerived(ctx, authChar.id);
+      commitState(ctx);
       const summary =
         typeof (dmgRes.logEntry as { summary?: unknown } | undefined)?.summary === 'string'
           ? String((dmgRes.logEntry as { summary: string }).summary)
@@ -603,7 +624,8 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
 
     if (castHealFormula) {
       const hRoll = rollDiceServer({ formula: castHealFormula });
-      const healAmt = Math.max(1, hRoll.total);
+      const masteryMult = getCharacterAbilityMasteryMultiplier(authChar, sp.id);
+      const healAmt = Math.max(1, Math.round(hRoll.total * masteryMult));
       if (castEffectSpec?.target === 'all_allies') {
         const allies = Object.values(ctx.state.characters);
         for (const ally of allies) {
@@ -699,6 +721,17 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
     if (castTok && !isReactionCast) {
       castTok.hasCastSpellThisTurn = true;
     }
+    recordCombatJobProgress(
+      authChar,
+      {
+        abilityId: sp.id,
+        isJobAbility: isTrackedJobAbility(authChar, sp.id),
+        floor: Math.max(1, Number(castBeat?.floor || authChar.currentFloor || ctx.state.map?.currentFloor || 1)),
+        inCombat: isPartyInCombat(ctx.state),
+      },
+      ctx.state.customJobs,
+      ctx,
+    );
     syncCharacterDerived(ctx, authChar.id);
     if (castBeat && castTok) {
       const unitPopups: ArenaFxUnitPopup[] = [];

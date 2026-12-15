@@ -77,6 +77,7 @@ export interface AttackRollRequest {
   beatId: string;
   attackArea?: AttackArea;
   attackAreaModifier?: number;
+  skillId?: string;
   skillName?: string;
   diceFormulaOverride?: string;
   damageTypeOverride?: string;

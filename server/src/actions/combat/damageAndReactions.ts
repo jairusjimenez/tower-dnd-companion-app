@@ -22,6 +22,7 @@ import {
   getWeaponAttackInfo,
   hasObserveLineOfSight,
   isBossToken,
+  isPartyInCombat,
   type ArenaFxUnitPopup,
   type RangedShotEvaluation,
   resolvePlayerDefenseReaction,
@@ -61,6 +62,11 @@ import {
 import { maskMonsterForRole } from '../../store/filterState';
 import { runAiDmTurns } from '../../services/aiDm';
 import { applyElementalTerrainCombo, getUnitTerrainCombatModifiers, type UnitTerrainCombatModifiers } from '../../services/terrainEffects';
+import {
+  getCharacterAbilityMasteryMultiplier,
+  isTrackedJobAbility,
+  recordCombatJobProgress,
+} from '../../services/jobEngine';
 import {
   type ActionRequestContext,
   type ActionResult,
@@ -621,6 +627,17 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
     (typeof payload.beatId === 'string' && payload.beatId ? payload.beatId : undefined) ||
     (ctx.state.storyBeats || []).find((b) => b.presented)?.id;
   const isSpellAttack = Boolean(payload.isSpell);
+  const usedSkill =
+    !isSpellAttack && attackerChar && payload.skillId
+      ? (attackerChar.skills || []).find((s) => s.id === String(payload.skillId)) || null
+      : null;
+  const skillMpCost = usedSkill ? Math.max(0, Number(usedSkill.mpCost || 0)) : 0;
+  if (usedSkill && attackerChar && skillMpCost > 0 && Number(attackerChar.mp || 0) < skillMpCost) {
+    return {
+      status: 400,
+      error: `Not enough MP for ${usedSkill.name} (requires ${skillMpCost} MP, you have ${attackerChar.mp} MP).`,
+    };
+  }
 
   if (payload.beatId) {
     const beatForFx = (ctx.state.storyBeats || []).find((b) => b.id === payload.beatId);
@@ -687,12 +704,15 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
     }
     if (atkTok && monTok && beat) {
       const dist = Math.max(Math.abs(monTok.x - atkTok.x), Math.abs(monTok.y - atkTok.y));
-      const { isRanged, maxRange } = getWeaponAttackInfo(attackerChar);
-      const effectiveMaxRange = maxRange + (atkTerrainMods?.rangedRangeBonus || 0);
+      const { isRanged: weaponIsRanged, maxRange: weaponMaxRange } = getWeaponAttackInfo(attackerChar);
+      const skillRange = usedSkill?.rangeSpaces && usedSkill.rangeSpaces > 0 ? usedSkill.rangeSpaces : null;
+      const isRanged = skillRange !== null ? skillRange > 1 : weaponIsRanged;
+      const baseMaxRange = skillRange !== null ? skillRange : weaponMaxRange;
+      const effectiveMaxRange = baseMaxRange + (isRanged ? atkTerrainMods?.rangedRangeBonus || 0 : 0);
       if (!isSpellAttack && dist > effectiveMaxRange) {
         return {
           status: 400,
-          error: `Out of attack range! (${isRanged ? 'Ranged' : 'Melee'} max ${effectiveMaxRange} Space${effectiveMaxRange > 1 ? 's' : ''}, target is ${dist} away).`,
+          error: `Out of attack range! (${usedSkill ? usedSkill.name : isRanged ? 'Ranged' : 'Melee'} max ${effectiveMaxRange} Space${effectiveMaxRange > 1 ? 's' : ''}, target is ${dist} away).`,
         };
       }
       if (!isSpellAttack && isRanged) {
@@ -734,7 +754,8 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
   }
   const monEffMods = computeActiveEffectModifiers(monster.activeEffects);
   const auraMods = attackerChar ? getAllyAuraBonuses(ctx.state, attackerChar) : { hitBonus: 0, dmgBonus: 0, acBonus: 0, drBonus: 0 };
-  const { isRanged } = attackerChar ? getWeaponAttackInfo(attackerChar) : { isRanged: false };
+  const { isRanged: weaponIsRangedForHit } = attackerChar ? getWeaponAttackInfo(attackerChar) : { isRanged: false };
+  const isRanged = usedSkill?.rangeSpaces ? usedSkill.rangeSpaces > 1 : weaponIsRangedForHit;
 
   let attackRoll: {
     natural: number;
@@ -762,11 +783,13 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
     const mechanicsStats = ctx.state.mechanics.stats;
     const hitStatKey = isSpellAttack && attackerChar.stats?.INT !== undefined
       ? 'INT'
-      : isRanged && attackerChar.stats?.PER !== undefined
-        ? 'PER'
-        : attackerChar.stats?.STR !== undefined
-          ? 'STR'
-          : mechanicsStats[0]?.key || 'STR';
+      : usedSkill?.stat && attackerChar.stats?.[usedSkill.stat] !== undefined
+        ? usedSkill.stat
+        : isRanged && attackerChar.stats?.PER !== undefined
+          ? 'PER'
+          : attackerChar.stats?.STR !== undefined
+            ? 'STR'
+            : mechanicsStats[0]?.key || 'STR';
     const hitStatMod = computeStatModifier(Number(attackerChar.stats?.[hitStatKey] ?? 10), ctx.state.mechanics, attackerChar);
     const passiveHitBonus =
       attackerMods.bonusAttackHit
@@ -953,16 +976,47 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
     }
   }
 
+  // Deduct Combat Skill MP once turn/range/MP checks pass
+  if (usedSkill && attackerChar && skillMpCost > 0) {
+    attackerChar.mp = Math.max(0, Number(attackerChar.mp || 0) - skillMpCost);
+    syncCharacterDerived(ctx, attackerChar.id);
+  }
+
   let rawDamage = Number(payload.rawDamage ?? 0);
   let rollDetails = null;
-  if (payload.diceFormula) {
+  const effectiveFormula = payload.diceFormula
+    ? String(payload.diceFormula)
+    : !payload.rawDamage && usedSkill?.diceFormula
+      ? usedSkill.diceFormula
+      : null;
+  if (effectiveFormula) {
     rollDetails = rollDiceServer({
-      formula: String(payload.diceFormula),
+      formula: effectiveFormula,
       mode: String(payload.mode || 'normal'),
     });
     rawDamage = rollDetails.total;
   }
+  const trackedAbilityId = usedSkill?.id || (payload.spellId ? String(payload.spellId) : undefined);
+  const isTrackedJob = Boolean(attackerChar && trackedAbilityId && isTrackedJobAbility(attackerChar, trackedAbilityId));
+  if (attackerChar && isTrackedJob && rawDamage > 0) {
+    const mult = getCharacterAbilityMasteryMultiplier(attackerChar, trackedAbilityId);
+    rawDamage = Math.max(1, Math.round(rawDamage * mult));
+  }
   rawDamage = Math.max(0, Math.round(rawDamage));
+  if (attackerChar) {
+    const progFloor = Math.max(1, Number(spellBeatRef?.floor || attackerChar.currentFloor || ctx.state.map?.currentFloor || 1));
+    recordCombatJobProgress(
+      attackerChar,
+      {
+        abilityId: trackedAbilityId,
+        isJobAbility: isTrackedJob,
+        floor: progFloor,
+        inCombat: isPartyInCombat(ctx.state),
+      },
+      ctx.state.customJobs,
+      ctx,
+    );
+  }
 
   let passiveFlatBonus = 0;
   let passiveDiceBonus = 0;

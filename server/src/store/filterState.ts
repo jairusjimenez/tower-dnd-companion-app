@@ -333,7 +333,12 @@ export function filterStateForRole(
           eventVisitors: (s.eventVisitors || []).filter((v) => v.id !== stagedVisitorId),
         };
       }),
-    unlockedJobs: srcState.unlockedJobs || [],
+    unlockedJobs: (srcState.unlockedJobs || []).filter(
+      (j) => isDm || (j.unlocked !== false && (!j.exclusiveToCharacterId || j.exclusiveToCharacterId === characterId)),
+    ),
+    customJobs: (srcState.customJobs || []).filter(
+      (j) => isDm || (j.unlocked !== false && (!j.exclusiveToCharacterId || j.exclusiveToCharacterId === characterId)),
+    ),
     mainQuests: srcState.mainQuests || [],
     activeMainQuestId: srcState.activeMainQuestId ?? null,
   };
