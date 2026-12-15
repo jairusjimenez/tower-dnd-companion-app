@@ -203,6 +203,13 @@ A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** vi
 - **Level-Scaled Caps, Direct AC/DR & Seamless HUD Control**: Hybrid board caps allow `1` active Pet + `1` active Familiar below Level/Floor `10` and `2` Pets + `2` Familiars at Level/Floor `10+`. Attacks *against* Pets/Familiars and attacks *by* Enemy Familiars resolve **directly against AC/DR** (zero reaction modal spam). `PlayerCombatHud` automatically switches to the active Pet or Ally Familiar on its turn without adding a 6th dock button, while **DM Sanctum → Companions** and the **AI Familiars** toggle in `DmCombatHud` let DMs forge, grant, or automate Familiar turns (including AI spell casting from `fam.spells`).
 - **Live-Table Hardening & Production Bundle Splitting**: Enforces `MonsterSkill.rangeSpaces` across floor scaling and combat targeting; adds Pet/Familiar hover tooltips (`TokenTooltip`), Enemy Familiar turn badges, and Grimoire `SUMMON` badges; hardens live-table SSE with `X-Accel-Buffering: no`, `trustProxy: true`, NAT-safe `1200/min` rate limits, and mobile `visibilitychange`/`online` auto-resync; and lazy-loads `DmView`, `PlayerView`, `BeatDetailView`, and `OnboardingView` (trimming main JS from `1,480 kB` to `411 kB` so Player mobile devices never download the DM Sanctum bundle).
 
+### 21. 5-Tier Job Advancement, Archer Class, Skill Mastery, Job Passives & DM Job Forge (`Version 1.5`)
+- **4 Starter Jobs + 5-Tier Branching & Hybrid Graph (`shared/jobs.ts`, `jobEngine.ts`)**: Adds **Archer** as a first-class Starter Job alongside **Warrior**, **Healer**, and **Mage** (with legacy `ranger` resolving cleanly to `archer`). Each Starter climbs 5 tiers (`Starter Cap Lv 10 → Advanced Lv 20 → Expert Lv 30 → Master Lv 40 → Sovereign Lv 50`) across **8 pure branches** and **6 built-in Hybrid paths** (*Spellblade*, *War Cleric*, *Blade Dancer*, *Arcane Archer*, *Field Warden*, *Mystic Sage*).
+- **Combat-Only Use-Based Skill Mastery & Job XP (`damageAndReactions.ts`, `itemActions.ts`, `combatVictory.ts`)**: Job skills and spells start at **Rank 1 (`0.80×` power)** and climb to **Rank 10 (`1.50×` power)** strictly through active combat uses (out-of-combat casts award `0` Mastery and `0` Job XP). Combat Skills enforce `mpCost` and `rangeSpaces` (respecting ranged `PER` vs melee `STR` classification), while monster defeats (`+20%` XP) and beat clears (`+25` Job XP) accelerate progression.
+- **Per-Job-Level Stat Growth & Mechanical Job Passives (`shared/jobs.ts`, `PlayerJobSubTab`)**: Every Job Level applies deterministic `perLevelStatGrowth` (including `VIT → +2 Max HP` and `INT → +1 Max MP`), and each tier unlocks **2 Job Passive Skills** (mid-tier at `50%` cap and capstone at `100%` cap) tagged `source: 'job'` inside `ch.passives` so `computePassiveModifiers` applies them automatically in combat.
+- **Triple Breakthrough Gate, Keep-on-Reset & DM Job Change (`jobActions.ts`, `JobPickerModal`)**: Advancing out of Tier `N` requires reaching the Job Level cap (`10/20/30/40`), mastering a **current-tier** Job ability (`Rank 3/5/7/9`), and paying Tribute (`Gold + Mana Stones`) or spending a DM-granted **Advancement Seal**. Resetting to `Lv 1` of Tier `N+1` preserves all prior stats, abilities, Job Passives, and Mastery Ranks. Players stay committed to their active Job line unless the DM sends a **Job Change Offer** (`offer_job_change`), which cleanly swaps active bonuses/passives while preserving saved line history.
+- **DM Job Forge & AI Dream-Job Crafter (`DmJobsTab`, `jobCrafter.ts`)**: Housed inside **DM Sanctum → Party → Job Forge**, letting DMs unlock Starters in 1 click, grant Seals/Job XP, offer Job Changes, force-advance players, or craft custom Starters, Hybrids, and exclusive player dream classes (`exclusiveToCharacterId`) via Gemini AI (with crash-safe timeouts) or an instant deterministic **Fast Local Draft** that automatically generates active abilities and 2 mechanical Job Passive Skills.
+
 ---
 
 ## Tech Stack & Project Structure
@@ -224,7 +231,7 @@ dnd-vtt/
 │   ├── tokenIcons.ts           # Monster & NPC vector icon registry & archetype matching
 │   ├── settlements.ts          # Building blueprints, 2D clearing/city plots & crafting recipes
 │   ├── settlementCutscenes.ts  # Cutscene presets, blood-drip/trail metadata & notes quest extractor
-│   ├── jobs.ts                 # Campaign Job registry, starter skills/spells & default merchant stock
+│   ├── jobs.ts                 # 5-tier Job Graph (4 Starters + 8 pure + 6 hybrids), Mastery/XP math, Job Passives & merchant stock
 │   ├── companions.ts           # Pet, Familiar & Treat catalogs, level caps, evolution, taming & BFS tile placement
 │   └── index.ts
 ├── server/src/                 # Fastify backend
@@ -248,7 +255,8 @@ dnd-vtt/
 │       ├── components/         # auth/, onboarding/, player/, dm/, arena/ (PlayerCombatHud, DmCombatHud), modals/, common/
 │       └── styles/             # base.css, login.css, layout.css, game.css, modules/ (dm-mobile.css, combat-modals.css, ...)
 ├── tests/
-│   └── integration.test.ts     # 55 unit, persistence, RBAC, Biome Cities, Forges, Chests, Settlement Build, Exploration Hub, Region Arc, Main Quests, Cutscenes, Pets & Familiars suites
+│   ├── integration.test.ts     # 55 full-stack production suites (RBAC, combat, cities, quests, cutscenes, pets & familiars)
+│   └── jobs.*.test.ts          # 16 unit, migration, JobEngine, RBAC, anti-cheese & review-fix tests for v1.5 Jobs
 ├── package.json / tsconfig.base.json / tsconfig.server.json
 ├── Dockerfile                  # Multi-stage Node 20 Alpine production build
 ├── render.yaml                 # Render Web Service blueprint
