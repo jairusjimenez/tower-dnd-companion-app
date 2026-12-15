@@ -6600,6 +6600,19 @@ CREATE A RELIGION SPOT - DEITY OF CHOICE`;
     });
     assert.strictEqual(returnHubRes.status, 200, 'Player must be able to return_to_hub after linked beat resolves');
 
+    // v1.5 Committed Path: switching jobs without a DM Job Change offer is blocked (403)
+    const blockedSwitchRes = await heroPlayer.action('awaken_job', {
+      jobId: 'healer',
+      characterId: heroChar.id,
+    });
+    assert.strictEqual(blockedSwitchRes.status, 403, 'Hot-swapping active Job without DM offer must return 403');
+    const offerSwitchRes = await dm.action('job_action', {
+      subAction: 'offer_job_change',
+      characterId: heroChar.id,
+      targetJobId: 'healer',
+    });
+    assert.strictEqual(offerSwitchRes.status, 200);
+
     const awakenHealerRes = await heroPlayer.action('awaken_job', {
       jobId: 'healer',
       characterId: heroChar.id,
