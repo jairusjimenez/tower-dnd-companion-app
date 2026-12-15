@@ -754,7 +754,8 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
   }
   const monEffMods = computeActiveEffectModifiers(monster.activeEffects);
   const auraMods = attackerChar ? getAllyAuraBonuses(ctx.state, attackerChar) : { hitBonus: 0, dmgBonus: 0, acBonus: 0, drBonus: 0 };
-  const { isRanged } = attackerChar ? getWeaponAttackInfo(attackerChar) : { isRanged: false };
+  const { isRanged: weaponIsRangedForHit } = attackerChar ? getWeaponAttackInfo(attackerChar) : { isRanged: false };
+  const isRanged = usedSkill?.rangeSpaces ? usedSkill.rangeSpaces > 1 : weaponIsRangedForHit;
 
   let attackRoll: {
     natural: number;
@@ -782,11 +783,13 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
     const mechanicsStats = ctx.state.mechanics.stats;
     const hitStatKey = isSpellAttack && attackerChar.stats?.INT !== undefined
       ? 'INT'
-      : isRanged && attackerChar.stats?.PER !== undefined
-        ? 'PER'
-        : attackerChar.stats?.STR !== undefined
-          ? 'STR'
-          : mechanicsStats[0]?.key || 'STR';
+      : usedSkill?.stat && attackerChar.stats?.[usedSkill.stat] !== undefined
+        ? usedSkill.stat
+        : isRanged && attackerChar.stats?.PER !== undefined
+          ? 'PER'
+          : attackerChar.stats?.STR !== undefined
+            ? 'STR'
+            : mechanicsStats[0]?.key || 'STR';
     const hitStatMod = computeStatModifier(Number(attackerChar.stats?.[hitStatKey] ?? 10), ctx.state.mechanics, attackerChar);
     const passiveHitBonus =
       attackerMods.bonusAttackHit

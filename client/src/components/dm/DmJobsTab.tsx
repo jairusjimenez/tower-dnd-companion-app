@@ -373,6 +373,41 @@ export function DmJobsTab() {
             >
               Fast Local Draft
             </button>
+            <button
+              type="button"
+              id="btn-dm-new-manual-job"
+              className="btn btn-sm btn-outline"
+              disabled={craftingAi}
+              onClick={() =>
+                setDraftJob({
+                  id: `custom-job-${Date.now().toString(36)}`,
+                  name: 'New Custom Job',
+                  icon: '🌟',
+                  description: 'Custom Tower discipline authored by the DM.',
+                  tier: craftTier,
+                  archetype: 'custom',
+                  parentJobIds: craftTier > 1 && craftParentId ? [craftParentId] : [],
+                  maxJobLevel: JOB_TIER_META[craftTier].maxJobLevel,
+                  statBonuses: { STR: craftTier, INT: craftTier },
+                  perLevelStatGrowth: { STR: 0.5, INT: 0.5 },
+                  isCustom: true,
+                  unlocked: true,
+                  exclusiveToCharacterId: craftExclusiveId || null,
+                  starterSkill: {
+                    id: `job-custom-${Date.now().toString(36)}-sig`,
+                    name: 'Signature Technique',
+                    description: 'Signature combat technique.',
+                    mpCost: 3,
+                    diceFormula: '1d8+3',
+                    rangeSpaces: 1,
+                    stat: 'STR',
+                  },
+                  milestones: [],
+                })
+              }
+            >
+              + Manual Custom Job
+            </button>
           </div>
         </div>
 
@@ -467,6 +502,20 @@ export function DmJobsTab() {
                     )}
                   </div>
                   <div className="btn-row" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-outline"
+                      disabled={busyKey !== null}
+                      onClick={() =>
+                        void runJobAction(
+                          `toggle-${cj.id}`,
+                          { subAction: 'update_custom_job', job: { ...cj, unlocked: cj.unlocked === false } },
+                          `${cj.unlocked === false ? 'Unlocked' : 'Locked'} custom Job "${cj.name}".`,
+                        )
+                      }
+                    >
+                      {cj.unlocked === false ? 'Unlock' : 'Lock'}
+                    </button>
                     <button type="button" className="btn btn-xs btn-outline" onClick={() => setDraftJob(cj)}>
                       Edit
                     </button>

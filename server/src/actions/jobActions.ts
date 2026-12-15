@@ -122,11 +122,20 @@ export async function jobAction(ctx: ActionRequestContext, payload: Record<strin
 
     const jobState = ensureCharacterJobState(ch, ctx.state.customJobs);
     const alreadyActive = Boolean(jobState.activeRootJobId || ch.awakenedJobId);
-    if (alreadyActive && ctx.role !== 'dm' && !jobState.pendingJobChangeOffer) {
-      return {
-        status: 403,
-        error: 'You are committed to your active Job line. Ask the DM for a Job Change Offer to switch.',
-      };
+    const pendingOffer = jobState.pendingJobChangeOffer;
+    if (alreadyActive && ctx.role !== 'dm') {
+      if (!pendingOffer) {
+        return {
+          status: 403,
+          error: 'You are committed to your active Job line. Ask the DM for a Job Change Offer to switch.',
+        };
+      }
+      if (pendingOffer.targetJobId && pendingOffer.targetJobId.toLowerCase() !== rawId) {
+        return {
+          status: 403,
+          error: `Your DM Job Change offer is restricted to ${pendingOffer.targetJobId}.`,
+        };
+      }
     }
 
     const fromUnlocked = ctx.state.unlockedJobs.find(
@@ -263,6 +272,16 @@ export async function jobAction(ctx: ActionRequestContext, payload: Record<strin
     if (!chosenId) return { status: 400, error: 'targetJobId is required to accept an open Job Change offer.' };
     const targetJob = findJobById(chosenId, ctx.state.customJobs);
     if (!targetJob) return { status: 404, error: `Unknown target Job: ${chosenId}` };
+    if (!offer.targetJobId && ctx.role !== 'dm') {
+      const isUnlockedStarter =
+        (targetJob.tier || 1) === 1 &&
+        targetJob.unlocked !== false &&
+        (ctx.state.unlockedJobs.some((j) => j.id.toLowerCase() === targetJob.id.toLowerCase() && j.unlocked !== false) ||
+          ctx.state.customJobs.some((j) => j.id.toLowerCase() === targetJob.id.toLowerCase() && j.unlocked !== false));
+      if (!isUnlockedStarter) {
+        return { status: 403, error: 'Open Job Change offers can only select an unlocked Tier 1 Starter Job.' };
+      }
+    }
     if (targetJob.exclusiveToCharacterId && targetJob.exclusiveToCharacterId !== ch.id && ctx.role !== 'dm') {
       return { status: 403, error: 'That custom Job is exclusive to another Adventurer.' };
     }
@@ -352,11 +371,13 @@ export async function jobAction(ctx: ActionRequestContext, payload: Record<strin
     } else {
       ctx.state.customJobs.push(normalized);
     }
-    // If Tier 1 starter and unlocked, mirror into unlockedJobs so starter pickers see it immediately
+    // Mirror Tier 1 unlocked custom jobs into unlockedJobs; remove if locked
     if ((normalized.tier || 1) === 1 && normalized.unlocked !== false) {
       const uIdx = ctx.state.unlockedJobs.findIndex((j) => j.id.toLowerCase() === normalized.id.toLowerCase());
       if (uIdx >= 0) ctx.state.unlockedJobs[uIdx] = normalized;
       else ctx.state.unlockedJobs.push(normalized);
+    } else {
+      ctx.state.unlockedJobs = ctx.state.unlockedJobs.filter((j) => j.id.toLowerCase() !== normalized.id.toLowerCase());
     }
     commitState(ctx);
     return { ok: true, job: normalized, customJobs: ctx.state.customJobs };

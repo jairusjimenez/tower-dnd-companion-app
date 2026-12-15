@@ -334,7 +334,7 @@ export function filterStateForRole(
         };
       }),
     unlockedJobs: (srcState.unlockedJobs || []).filter(
-      (j) => isDm || !j.exclusiveToCharacterId || j.exclusiveToCharacterId === characterId,
+      (j) => isDm || (j.unlocked !== false && (!j.exclusiveToCharacterId || j.exclusiveToCharacterId === characterId)),
     ),
     customJobs: (srcState.customJobs || []).filter(
       (j) => isDm || (j.unlocked !== false && (!j.exclusiveToCharacterId || j.exclusiveToCharacterId === characterId)),

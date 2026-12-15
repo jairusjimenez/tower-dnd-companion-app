@@ -926,6 +926,7 @@ export function PlayerStatsTab({
                       <span className="rpg-spell-tile-el" style={{ color: theme.color }}>
                         {p.tier}
                       </span>
+                      {p.source === 'job' && <span className="tag tag-gold" style={{ fontSize: 9, padding: '1px 4px' }}>JOB</span>}
                       {stacks > 1 && <span className="rpg-passive-stack-badge">&times;{stacks}</span>}
                     </div>
                     <div className="rpg-spell-tile-icon">

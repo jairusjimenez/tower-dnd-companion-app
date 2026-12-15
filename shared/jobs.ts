@@ -142,6 +142,7 @@ export function buildDefaultJobPassives(
   tier: JobTier,
   archetype: JobArchetype = 'warrior',
   secondary?: 'warrior' | 'healer' | 'mage' | 'archer',
+  primaryHybridArchetype?: 'warrior' | 'healer' | 'mage' | 'archer',
 ): [NonNullable<JobMilestoneUnlock['passive']>, NonNullable<JobMilestoneUnlock['passive']>] {
   const meta = JOB_TIER_META[tier];
   const scale = tier;
@@ -201,20 +202,26 @@ export function buildDefaultJobPassives(
 
   const combine = (mult: number) => {
     if (archetype === 'hybrid' && secondary) {
-      const p1 = profileFor('warrior', Math.max(1, Math.ceil(mult * 0.6)));
+      const p1 = profileFor(primaryHybridArchetype || 'warrior', Math.max(1, Math.ceil(mult * 0.6)));
       const p2 = profileFor(secondary, Math.max(1, Math.ceil(mult * 0.6)));
+      const sumOpt = (a?: number, b?: number) => ((a || 0) + (b || 0) > 0 ? (a || 0) + (b || 0) : undefined);
       return {
-        bonusHp: (p1.bonusHp || 0) + (p2.bonusHp || 0) || undefined,
-        bonusMp: (p1.bonusMp || 0) + (p2.bonusMp || 0) || undefined,
+        bonusHp: sumOpt(p1.bonusHp, p2.bonusHp),
+        bonusMp: sumOpt(p1.bonusMp, p2.bonusMp),
         bonusAc: mult >= 3 ? 1 : undefined,
-        bonusDr: (p1.bonusDr || 0) + (p2.bonusDr || 0) || undefined,
-        bonusSpeedSpaces: (p1.bonusSpeedSpaces || 0) + (p2.bonusSpeedSpaces || 0) || undefined,
+        bonusDr: sumOpt(p1.bonusDr, p2.bonusDr),
+        bonusSpeedSpaces: sumOpt(p1.bonusSpeedSpaces, p2.bonusSpeedSpaces),
         effects: {
           ...p1.effects,
           ...p2.effects,
-          bonusMeleeDamage: (p1.effects.bonusMeleeDamage || 0) + (p2.effects.bonusMeleeDamage || 0) || undefined,
-          bonusWeaponDamage: (p1.effects.bonusWeaponDamage || 0) + (p2.effects.bonusWeaponDamage || 0) || undefined,
-          bonusSpellPower: (p1.effects.bonusSpellPower || 0) + (p2.effects.bonusSpellPower || 0) || undefined,
+          bonusMeleeDamage: sumOpt(p1.effects.bonusMeleeDamage, p2.effects.bonusMeleeDamage),
+          bonusMeleeHit: sumOpt(p1.effects.bonusMeleeHit, p2.effects.bonusMeleeHit),
+          bonusRangedHit: sumOpt(p1.effects.bonusRangedHit, p2.effects.bonusRangedHit),
+          bonusRangedRangeSpaces: sumOpt(p1.effects.bonusRangedRangeSpaces, p2.effects.bonusRangedRangeSpaces),
+          bonusWeaponDamage: sumOpt(p1.effects.bonusWeaponDamage, p2.effects.bonusWeaponDamage),
+          bonusSpellPower: sumOpt(p1.effects.bonusSpellPower, p2.effects.bonusSpellPower),
+          bonusSpellHit: sumOpt(p1.effects.bonusSpellHit, p2.effects.bonusSpellHit),
+          bonusCritDamage: sumOpt(p1.effects.bonusCritDamage, p2.effects.bonusCritDamage),
         },
         summary: `Hybrid synergy: ${p1.summary}; ${p2.summary}`,
       };
@@ -276,6 +283,21 @@ interface TierNodeSeed {
   spellKind?: 'attack' | 'heal' | 'buff';
 }
 
+function inferPrimaryHybridArchetype(seed: TierNodeSeed): 'warrior' | 'healer' | 'mage' | 'archer' | undefined {
+  if (seed.archetype !== 'hybrid') return undefined;
+  const p0 = (seed.parentJobIds[0] || '').toLowerCase();
+  if (['archer', 'ranger', 'arcane-archer', 'starbow', 'astral-marksman', 'field-warden', 'grove-sentinel', 'spirit-hunter'].includes(p0)) {
+    return 'archer';
+  }
+  if (['mage', 'mystic-sage', 'aether-bishop', 'soul-weaver'].includes(p0)) {
+    return 'mage';
+  }
+  if (['healer'].includes(p0)) {
+    return 'healer';
+  }
+  return 'warrior';
+}
+
 function buildAdvancedJob(seed: TierNodeSeed): JobDefinition {
   const meta = JOB_TIER_META[seed.tier];
   const midLv = Math.floor(meta.maxJobLevel / 2);
@@ -286,6 +308,7 @@ function buildAdvancedJob(seed: TierNodeSeed): JobDefinition {
     seed.tier,
     seed.archetype,
     seed.hybridSecondaryArchetype,
+    inferPrimaryHybridArchetype(seed),
   );
   const lv1Milestone: JobMilestoneUnlock =
     seed.abilityKind === 'skill'
@@ -867,7 +890,8 @@ export function findRootJobId(jobId: string, customJobs?: JobDefinition[]): stri
 
 export function resolveJobDefinition(rawNameOrId: string, customJobs?: JobDefinition[]): JobDefinition {
   const cleaned = String(rawNameOrId || '').trim();
-  const normalized = cleaned.toLowerCase().replace(/\s+job$/i, '').trim();
+  let normalized = cleaned.toLowerCase().replace(/\s+job$/i, '').trim();
+  if (normalized === 'ranger') normalized = 'archer';
   const catalog = getFullJobCatalog(customJobs);
   const found = catalog.find(
     (j) => j.id.toLowerCase() === normalized || j.name.toLowerCase() === normalized,

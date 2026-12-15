@@ -312,7 +312,7 @@ export function PlayerCombatHud({
   const usedConsumableThisTurn = Boolean(myTok?.hasUsedConsumableThisTurn && beatHasMonsters);
   const hasCastSpellThisTurn = Boolean(myTok?.hasCastSpellThisTurn && beatHasMonsters);
   const hasAttackedThisTurn = usedAttacks > 0 && beatHasMonsters;
-  const spellsLockedThisTurn = hasAttackedThisTurn || hasCastSpellThisTurn;
+  const spellsLockedThisTurn = (hasAttackedThisTurn && attacksExhausted) || hasCastSpellThisTurn;
   const nonBasicSkills = (me.skills || []).filter((sk) => sk.name.trim().toLowerCase() !== 'basic combat');
   const spellsAndSkillsCount = (me.spells || []).length + nonBasicSkills.length;
   const activeFocusUnitId = hasTurnOrder && activeCombatant?.id ? activeCombatant.id : characterId;

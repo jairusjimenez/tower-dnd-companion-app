@@ -483,8 +483,6 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
       const targetMon = ctx.state.monsters.find((m) => m.id === payload.targetMonsterId);
       if (!targetMon) return { status: 404, error: 'Target monster not found.' };
       if (Number(targetMon.hp ?? 0) <= 0) return { status: 400, error: `${targetMon.name} is already defeated.` };
-      authChar.mp = Math.max(0, authChar.mp - cost);
-      applyCastSideEffects();
       const castHealFormula = typeof payload.healFormula === 'string' && payload.healFormula.trim()
         ? payload.healFormula.trim()
         : sp.healFormula;
@@ -493,12 +491,25 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
         (!sp.damageDice || sp.damageDice.trim() === '0') &&
         Boolean(castEffectSpec && (castEffectSpec as UnitEffectSpec).kind && UNIT_EFFECT_META[(castEffectSpec as UnitEffectSpec).kind]);
       if (isPureDebuffUtility) {
+        authChar.mp = Math.max(0, authChar.mp - cost);
+        applyCastSideEffects();
         const eff = castEffectSpec as UnitEffectSpec;
         const applied = applyUnitEffect(targetMon, eff, sp.name, authChar.id);
         syncMonsterDerived(ctx, targetMon.id);
         if (castTok && !isReactionCast) {
           castTok.hasCastSpellThisTurn = true;
         }
+        recordCombatJobProgress(
+          authChar,
+          {
+            abilityId: sp.id,
+            isJobAbility: isTrackedJobAbility(authChar, sp.id),
+            floor: Math.max(1, Number(castBeat?.floor || authChar.currentFloor || ctx.state.map?.currentFloor || 1)),
+            inCombat: isPartyInCombat(ctx.state),
+          },
+          ctx.state.customJobs,
+          ctx,
+        );
         const comboBeat = castBeat || (payload.beatId ? (ctx.state.storyBeats || []).find((b) => b.id === payload.beatId) : undefined);
         const monTok = (comboBeat?.arena?.tokens || []).find((t) => t.id === targetMon.id);
         if (comboBeat?.arena && monTok) {
@@ -565,10 +576,13 @@ export async function spellAction(ctx: ActionRequestContext, payload: Record<str
         ...(castEffectSpec ? { effectSpec: castEffectSpec } : {}),
       });
       if (dmgRes.error) return dmgRes;
+      authChar.mp = Math.max(0, authChar.mp - cost);
+      applyCastSideEffects();
       if (castTok && !isReactionCast) {
         castTok.hasCastSpellThisTurn = true;
-        commitState(ctx);
       }
+      syncCharacterDerived(ctx, authChar.id);
+      commitState(ctx);
       const summary =
         typeof (dmgRes.logEntry as { summary?: unknown } | undefined)?.summary === 'string'
           ? String((dmgRes.logEntry as { summary: string }).summary)

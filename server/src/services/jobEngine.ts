@@ -41,6 +41,13 @@ function addStatsToCharacter(ch: Character, bonuses: Record<string, number>, tar
     if (!val || !(STAT_KEYS as readonly string[]).includes(k)) continue;
     const key = k as JobStatKey;
     ch.stats[key] = Math.max(1, Number(ch.stats[key] || 10) + val);
+    if (key === 'VIT') {
+      ch.maxHp = Math.max(1, Number(ch.maxHp || 10) + val * 2);
+      ch.hp = Math.min(ch.maxHp, Number(ch.hp || 0) + val * 2);
+    } else if (key === 'INT') {
+      ch.maxMp = Math.max(0, Number(ch.maxMp || 0) + val);
+      ch.mp = Math.min(ch.maxMp, Number(ch.mp || 0) + val);
+    }
     if (targetEarned) {
       targetEarned[key] = Number(targetEarned[key] || 0) + val;
     }
@@ -53,6 +60,26 @@ function subtractStatsFromCharacter(ch: Character, bonuses: Record<string, numbe
     if (!val || !(STAT_KEYS as readonly string[]).includes(k)) continue;
     const key = k as JobStatKey;
     ch.stats[key] = Math.max(1, Number(ch.stats[key] || 10) - val);
+    if (key === 'VIT') {
+      ch.maxHp = Math.max(1, Number(ch.maxHp || 10) - val * 2);
+      ch.hp = Math.min(ch.maxHp, Number(ch.hp || 0));
+    } else if (key === 'INT') {
+      ch.maxMp = Math.max(0, Number(ch.maxMp || 0) - val);
+      ch.mp = Math.min(ch.maxMp, Number(ch.mp || 0));
+    }
+  }
+}
+
+function adjustVitalsForPassive(ch: Character, p: Pick<PassiveSkill, 'bonusHp' | 'bonusMp'>, sign: 1 | -1): void {
+  const hpDelta = Number(p.bonusHp || 0) * sign;
+  const mpDelta = Number(p.bonusMp || 0) * sign;
+  if (hpDelta !== 0) {
+    ch.maxHp = Math.max(1, Number(ch.maxHp || 10) + hpDelta);
+    ch.hp = hpDelta > 0 ? Math.min(ch.maxHp, Number(ch.hp || 0) + hpDelta) : Math.min(ch.maxHp, Number(ch.hp || 0));
+  }
+  if (mpDelta !== 0) {
+    ch.maxMp = Math.max(0, Number(ch.maxMp || 0) + mpDelta);
+    ch.mp = mpDelta > 0 ? Math.min(ch.maxMp, Number(ch.mp || 0) + mpDelta) : Math.min(ch.maxMp, Number(ch.mp || 0));
   }
 }
 
@@ -212,6 +239,7 @@ function grantMilestonesUpToLevel(
           levelAcquired: ch.level || 1,
         };
         ch.passives.push(entry);
+        adjustVitalsForPassive(ch, entry, 1);
         unlockedPassives.push(ps.name);
       }
       if (!line.unlockedPassiveIds.includes(ps.id)) {
@@ -508,6 +536,9 @@ export function advanceCharacterJob(
   const { line, job: currentJob } = active;
   const jobState = ensureCharacterJobState(ch, customJobs);
 
+  if (targetJob.unlocked === false && !opts.dmOverride) {
+    return { ok: false, status: 403, error: 'This custom Job is currently locked.' };
+  }
   if (targetJob.exclusiveToCharacterId && targetJob.exclusiveToCharacterId !== ch.id && !opts.dmOverride) {
     return { ok: false, status: 403, error: 'This custom Job is exclusive to another Adventurer.' };
   }
@@ -574,17 +605,22 @@ export function swapCharacterJobLine(
   ctx?: ActionRequestContext,
 ): { swappedFrom: string | null; swappedTo: string; restored: boolean } {
   const jobState = ensureCharacterJobState(ch, customJobs);
-  const prevActive = getActiveJobLine(ch, customJobs);
-  const swappedFrom = prevActive?.job.name || null;
+  const oldRootId = jobState.activeRootJobId;
+  const oldLine = oldRootId ? jobState.lines[oldRootId] : null;
+  const oldJobDef = oldLine ? findJobById(oldLine.currentJobId, customJobs) : null;
+  const swappedFrom = oldJobDef?.name || oldLine?.currentJobId || null;
 
-  // Strip old active line's earned stats, abilities, and job passives (keep record saved in jobState.lines)
-  if (prevActive) {
-    const { line: oldLine } = prevActive;
+  // Strip old active line's earned stats, abilities, and job passives (even if its custom JobDefinition was deleted)
+  if (oldLine) {
     subtractStatsFromCharacter(ch, oldLine.earnedStatBonuses || {});
     const oldAbilitySet = new Set(oldLine.unlockedAbilityIds || []);
     const oldPassiveSet = new Set(oldLine.unlockedPassiveIds || []);
     ch.skills = (ch.skills || []).filter((s) => !s.id || !oldAbilitySet.has(s.id));
     ch.spells = (ch.spells || []).filter((s) => !oldAbilitySet.has(s.id));
+    const removedPassives = (ch.passives || []).filter((p) => p.source === 'job' && oldPassiveSet.has(p.id));
+    for (const rp of removedPassives) {
+      adjustVitalsForPassive(ch, rp, -1);
+    }
     ch.passives = (ch.passives || []).filter((p) => !(p.source === 'job' && oldPassiveSet.has(p.id)));
   }
 
@@ -592,12 +628,11 @@ export function swapCharacterJobLine(
   const existingLine = jobState.lines[targetRootId];
   let restored = false;
 
-  if (existingLine) {
+  if (existingLine && existingLine.currentJobId.toLowerCase() === targetJob.id.toLowerCase()) {
     restored = true;
     jobState.activeRootJobId = targetRootId;
     addStatsToCharacter(ch, existingLine.earnedStatBonuses || {});
     const restoredJob = findJobById(existingLine.currentJobId, customJobs) || targetJob;
-    // Re-grant all milestones for completed tiers + current tier up to saved level
     for (const cid of existingLine.completedJobIds || []) {
       const cJob = findJobById(cid, customJobs);
       if (cJob) {
@@ -609,8 +644,12 @@ export function swapCharacterJobLine(
     syncLegacyCharacterJobFields(ch, restoredJob, existingLine);
   } else {
     const tier = clampTier(targetJob.tier);
+    const lineKey =
+      existingLine && existingLine.currentJobId.toLowerCase() !== targetJob.id.toLowerCase()
+        ? targetJob.id
+        : targetRootId;
     const newLine: JobLineRecord = {
-      rootJobId: targetRootId,
+      rootJobId: lineKey,
       currentJobId: targetJob.id,
       tier,
       jobLevel: 1,
@@ -621,8 +660,8 @@ export function swapCharacterJobLine(
       unlockedAbilityIds: [],
       unlockedPassiveIds: [],
     };
-    jobState.activeRootJobId = targetRootId;
-    jobState.lines[targetRootId] = newLine;
+    jobState.activeRootJobId = lineKey;
+    jobState.lines[lineKey] = newLine;
     addStatsToCharacter(ch, targetJob.statBonuses || {}, newLine.earnedStatBonuses);
     grantMilestonesUpToLevel(ch, jobState, newLine, targetJob, 1);
     syncLegacyCharacterJobFields(ch, targetJob, newLine);
