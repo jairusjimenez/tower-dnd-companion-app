@@ -1,22 +1,79 @@
-# The Tower — DnD Companion App (`v1.5`)
+<div align="center">
 
-A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** virtual tabletop and companion app built with **Full-Stack TypeScript, React 18 (Vite), and Fastify**, synchronized live across Dungeon Masters and Adventurers via **Server-Sent Events (SSE)**.
+# 🗼 The Tower — DnD Companion App
 
-> **New in `v1.5` — 5-Tier Job Advancement, Archer Class, Skill Mastery & DM Job Forge:** Adds **Archer** as a 4th Starter Job alongside Warrior, Healer, and Mage; a full **5-Tier Job Graph** (`Starter Cap Lv 10 → Advanced Lv 20 → Expert Lv 30 → Master Lv 40 → Sovereign Lv 50`) with 8 pure branches + **6 built-in Hybrid paths** (*Spellblade*, *War Cleric*, *Blade Dancer*, *Arcane Archer*, *Field Warden*, *Mystic Sage*); combat-only **Use-Based Skill Mastery** (`Rank 1 = 80% → Rank 10 = 150%`); **2 mechanical Job Passive Skills per tier** wired directly into `computePassiveModifiers`; **Triple Breakthrough Gate** (Job Lv cap + current-tier Mastery Rank + Tribute or DM **Advancement Seal**) with **Keep-on-Reset**; DM-offered **Job Changes**; and a **DM Job Forge** (manual + AI Dream-Job Crafter with instant deterministic local draft).
+**Current Version: `v1.5.1`**
 
-> **In `v1.4` — Pets & Summoned Familiars:** Permanent auto-growing, treat-fed, 3-stage evolvable **Pets** (*Base → Awakened at Lv 10 + Intimacy 3 → Sovereign at Lv 35 + Intimacy 6*) with **In-Combat Taming** (`≤30% HP` + Treats), plus spell- and monster-summoned temporary **Familiars** with own Initiative turns, level-scaled caps (`1` below Lv 10 / `2` at Lv 10+), direct AC/DR combat resolution, automatic Player HUD companion takeover, and DM **Companions Forge** + **AI Familiars** toggle.
+[![Version](https://img.shields.io/badge/version-v1.5.1-d4af37?style=for-the-badge)](https://github.com/jairusjimenez/tower-dnd-companion-app)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![React](https://img.shields.io/badge/React-18-61dafb?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
+[![Fastify](https://img.shields.io/badge/Fastify-5-000000?style=for-the-badge&logo=fastify&logoColor=white)](https://fastify.dev/)
+[![Realtime](https://img.shields.io/badge/Realtime-SSE-22c55e?style=for-the-badge)](#)
+[![Mobile Ready](https://img.shields.io/badge/Mobile-375px%2B-8b5cf6?style=for-the-badge)](#)
+
+A mobile-first, real-time **D&D 5e × Korean Manhwa Tower RPG** virtual tabletop and live-table companion app.  
+Built for **1 Dungeon Master + a full party of Adventurers** climbing `1F → 100F` together on phones, tablets, or desktops—synchronized instantaneously via **Server-Sent Events (SSE)** with zero-cost self-hosting over **Cloudflare Tunnels** or cloud deployment via **Docker / Render**.
 
 ![The Tower Login Screen](docs/images/login.png)
 
+</div>
+
 ---
 
-## Screenshots
+## ✨ Outstanding Features (`v1.5.1`)
+
+### 1. ⚔️ 5-Tier Job Advancement, Hybrids, Skill Mastery & DM Job Forge
+- **4 Starter Jobs & 5-Tier Branching Graph:** Choose **Warrior**, **Healer**, **Mage**, or **Archer** and advance across 5 tiers (`Starter Lv 10 → Advanced Lv 20 → Expert Lv 30 → Master Lv 40 → Sovereign Lv 50`) spanning **8 pure branches** and **6 built-in Hybrid paths** (*Spellblade, War Cleric, Blade Dancer, Arcane Archer, Field Warden, Mystic Sage*).
+- **Combat-Only Use-Based Skill Mastery:** Every Job skill and spell starts at **Rank 1 (`0.80×` power)** and scales to **Rank 10 (`1.50×` power)** strictly through live combat use (zero out-of-combat cheesing), with strict MP & range validation.
+- **Per-Level Stat Growth & Mechanical Job Passives:** Every Job Level grants deterministic stat growth (`VIT → +2 Max HP`, `INT → +1 Max MP`), and each tier unlocks **2 mechanical Job Passives** (`source: 'job'`) wired directly into combat calculations.
+- **Triple Breakthrough Gate & Keep-on-Reset:** Advancing tiers requires hitting the Job Level cap, mastering a current-tier skill (`Rank 3/5/7/9`), and paying Tribute or spending a DM-granted **Advancement Seal**—preserving all prior stats, passives, and Mastery Ranks on reset.
+- **DM Job Forge & AI Dream-Job Crafter:** Unlock starters in 1 click, offer **Job Changes**, grant Seals/Job XP, or forge custom & player-exclusive dream classes (`exclusiveToCharacterId`) via **Gemini AI** or an instant deterministic **Fast Local Draft**.
+
+### 2. 🐾 Bonded Pets, 3-Stage Evolution, In-Combat Taming & Summoned Familiars
+- **Permanent Bonded Pets:** Acquire Pets via DM grants, Story Beat unlocks, Merchant Eggs, or **In-Combat Taming**—throw a Treat at any weakened tamable monster (`≤30% HP`, within `3` spaces) to roll a taming check and convert it into a permanent ally.
+- **Treats, Intimacy & 3-Stage Evolution:** Feed 5-tier Merchant Treats (*Tower Jerky → Celestial Nectar Drop*) to raise Intimacy (`1–10`) and evolve Pets from **Base → Awakened** (`Lv 10 + Intimacy 3`, `1.25×` stats) **→ Sovereign** (`Lv 35 + Intimacy 6`, `1.55×` stats + signature 3rd spell).
+- **Spell- & Monster-Summoned Familiars:** 6 elemental Grimoire Summon Spells and Monster Summon Skills conjure temporary Familiars with their own Initiative turns, level-scaled active caps (`1` below Lv 10 / `2` at Lv 10+), direct AC/DR combat resolution (zero reaction modal spam), automatic Player HUD takeover on companion turns, and **AI Familiars** DM automation.
+
+### 3. 🗺️ Real-Time Tactical Arena, Painted Biomes & Procedural FX
+- **Interactive HTML5 Canvas Arenas (`20×20` to `50×50`):** Default `150%` zoomable, draggable, pinch-to-zoom mobile combat map (`100dvh` viewport-locked `PlayerCombatHud`) with painted biome backdrops (*Forest, Volcanic, Frost, Desert, Dungeon, Shinsu*), multi-tile obstacles, BFS pathfinding, and **AI Auto-Act** monster turns.
+- **Tactical Ranged Combat & Elemental Terrain Combos:** `PER`-scaled bows/crossbows, impassable terrain LoS blocking, unit cover penalties (`-2` per unit, `-2` point-blank), **Natural 1 Friendly Fire**, elevation/cover tiles (*Bridge, Cliff, Brush*), and live elemental terrain reactions.
+- **Procedural Animations with Zero Idle CPU:** Smooth BFS walking hops, melee slashes, ranged arrows, element-themed spell projectiles/AoE bursts, and floating damage/crit numbers synced via a 6-event `recentArenaFx` ring buffer that stops rendering when idle.
+
+### 4. 🎲 Opposed Dice Clash, Status Effects & Per-Player Observe Fog-of-Info
+- **Streamlined 3-Choice Reactive Clash:** When attacked in Reactive mode, Adventurers choose **React** (*Parry* with Stun proc or *Counter-Attack* with stacking `% HP` Bleed), **Use Reaction Spell**, or **Dodge / Block** (VIT-scaled up to `95%` mitigation)—complete with live expected damage previews and 3-column animated dice rolls (`Accuracy / Damage / Final`).
+- **10+ Buffs & Debuffs + Round Limits:** Full tactical status suite (`shield, empower, haste, regen, burn, poison, bleed, armor_break, weaken, slow, stun`) with start-of-turn ticking, hover/touch-hold `TokenTooltip` stack badges, Dota 2-style equal-width `SegmentedBar` vitals, and configurable combat round limits.
+- **Per-Player Observe Fog-of-Info:** Unobserved monster HP, AC, DR, damage formulas, and skills are server-masked per player (`filterState.ts`) until that Adventurer uses **Observe** (enforcing terrain/unit Line-of-Sight).
+
+### 5. 🏰 Settlement Building, Walkable 2D Biome Cities, Cutscenes & Main Quests
+- **Collaborative Settlement Founding (`settlement_build`):** Parties vote on Core Structures (*Circular Wall, Resting Station, Religion Spot*), gather/build/defend each turn, escalate ambushes into tactical skirmishes, and name their home via a **2-stage City Naming Poll**.
+- **Walkable 2D Biome Cities & Politics:** Multi-city floors with painted 2D districts (*Royal Court, Artisan Quarter, Market Plaza, Guild Ward*), recruitable NPC workshops (*Blacksmith, Alchemist, Enchanter, Inn, Shrine*), allied **Builder Pacts** (up to `50%` Gold & `-2` Beat discounts), Noble Factions, Royal Commissions, and Spawn City seeding.
+- **Campaign Main Quests & Settlement Cutscenes:** Multi-floor Main Quest arcs (`1F → 100F`) with a slim pinned **Active Quest Bar** below the Player hero card, deferred Royal Turn-Ins with pulsing gold `★` beacons, and DM **Stage Hidden** cutscenes featuring asymmetric limping animations, blood-drip trails, and party consensus voting.
+- **Exploration Hubs & Multi-Beat Session Generator:** Paste raw DM session notes to manifest complete multi-beat sessions (`combat`, `scene`, `exploration_hub`, `settlement_build`) with automatic region city linking, boss seeding, and idempotent beat completion unlocks.
+
+### 6. 💎 200-Skill Passive Gacha, 6-Element Magic & 6 Special Dungeon Chests
+- **Progression & Milestones:** `20 / 40 / 60 / 80 / 100` Stat Milestone Awakenings, 6-slot Diablo-style equipment grid, player-to-player item trading, Camp Merchant shop, and free-flow **6-Element Spell Crafting** (*Fire, Earth, Wind, Water, Light, Dark*).
+- **200-Skill 7-Tier Passive Gacha:** `Normal` (55%) → `Mythic` (0.5%) pool with floor-shifted odds, duplicate stack multipliers (`+50%, +60%, +70%...`), decline rewards, and full pending-draw crash recovery.
+- **6 Special Dungeon Chests with Web Audio Fanfare:** **Locked** (3-try stat check + trap), **Bloody** (HP/MP sacrifice for +1 Tier), **Mimic** (disguised as Standard until opened!), **Fate** (`LUCK` gamble), **Trapped** (disarm or pry), and **Twin-Seal Co-op** (2+ Adventurers share loot).
+
+### 7. 👑 DM Sanctum, Tower Laws, Constellations & LitRPG Session Chronicle
+- **Mobile & Desktop DM Sanctum:** 12-tab desktop workspace + fixed 4-tab mobile bottom dock with slide-up tool sheet, dirty-state protection against live SSE overwrites, and 1-tap AI/deterministic Forges (**Beats, Monsters, NPCs, Treasures, Chests, Cities, Companions, Jobs**).
+- **Tower Laws & Constellation Sponsors:** 1-tap ruleset presets (*Tower System, Classic 5e, Gritty Hardcore*), **6 live server-enforced Tower Laws** (*Blood Moon, Mana Surge, Mana Drought, Glass Cannon, Iron Bastion, Blessed Spire*), and Patron Deities with automatic Favor Tiers (*Acolyte → Avatar*), Whispers, Gifts, Edicts, and Divine Wrath.
+- **Lossless Session Chronicle & LitRPG AI Narrator:** Records up to 2,000 DM-only session events, supports **1-Tap Session MVP Awards**, generates unhinged *Dungeon Crawler Carl*-style LitRPG recaps via Gemini AI, and exports 1-click to Google Docs via Apps Script webhook.
+
+### 8. 🔒 Signed Cookie RBAC, Full Campaign Backup & Free Cloudflare Tunnel Self-Hosting
+- **Production Security & Performance:** `scrypt` password hashing, HMAC-SHA256 `HttpOnly` cookies, `@fastify/helmet` CSP, NAT-safe rate limiting, gzip compression, lazy-loaded DM/Player bundles (`411 kB` main JS), and mobile `visibilitychange`/`online` SSE auto-resync.
+- **Atomic Persistence & 1-Click Migration:** Crash-safe atomic `JsonStateRepository` with rotating backups + **DM-only Full Campaign Backup Export & Import** (`GET/POST /api/admin/*-backup`) that bundles `state.json` (including player password hashes) and all `uploads/` portraits into a single portable file.
+- **Zero-Cost Self-Hosting (`host-cloudflare.ps1`):** Run `.\host-cloudflare.ps1` on Windows to build, launch the production server, and open an instant HTTPS `https://*.trycloudflare.com` tunnel for your players with zero monthly server cost.
+
+---
+
+## 📸 Screenshots
 
 | Mobile-First Player Dashboard | DM Sanctum — Story Beats Orchestrator |
 | :---: | :---: |
 | ![Player Dashboard](docs/images/player-dashboard.png) | ![DM Story Beats](docs/images/dm-story-beats.png) |
 
-### Version 1.0 Showcase — Biome Cities, Mobile DM Forges, Special Chests & Tower Laws
+### Biome Cities, Mobile DM Forges, Special Chests & Tower Laws
 | 2D Walkable Biome City District | Mobile Treasure Forge & Catalog |
 | :---: | :---: |
 | ![Biome City District](docs/images/v10-city-district.jpg) | ![Treasure Forge & Catalog](docs/images/v10-treasure-forge.jpg) |
@@ -25,280 +82,54 @@ A mobile-friendly, real-time **Dungeons & Dragons & Korean Manhwa Tower RPG** vi
 | :---: | :---: |
 | ![Chest Reveal Modal](docs/images/v10-chest-reveal.jpg) | ![Rules & Tower Laws](docs/images/v10-rules-tower-laws.jpg) |
 
-### Painted Biome Arenas & City Districts (`client/public/assets/`)
-| Forest Biome Arena | Volcanic Biome Arena | Royal Court District | Market Plaza District |
+### Painted Biome Arenas & City Districts
+| Forest Arena | Volcanic Arena | Royal Court | Market Plaza |
 | :---: | :---: | :---: | :---: |
 | ![Forest Arena](client/public/assets/arenas/arena-forest.jpg) | ![Volcanic Arena](client/public/assets/arenas/arena-volcanic.jpg) | ![Royal Court](client/public/assets/district-royal-court.jpg) | ![Market Plaza](client/public/assets/district-market-plaza.jpg) |
 
-### Story Beat Tactical Arena Map (`20×20` Default, Biomes, Terrain, NPCs & Chests)
+### Tactical Arena Map & Mobile Combat HUD
 ![Story Beat Tactical Arena Map](docs/images/beat-map.png)
 
-### Version 0.7 Showcase — Mobile Combat HUD, 3-Column Attack Roll & Streamlined Opposed Clash
-| Mobile Combat HUD & Observe Line-of-Sight | 3-Column Attack & Damage Roll Modal |
+| Mobile Combat HUD & Observe LoS | 3-Column Attack & Damage Roll Modal |
 | :---: | :---: |
 | ![Mobile Combat HUD & Observe LoS](docs/images/v07-mobile-hud-observe.jpg) | ![3-Column Attack Roll Modal](docs/images/v07-attack-roll.jpg) |
 
-| Streamlined Opposed Clash (3 Choices) | Clash Resolved (Player & Masked Monster HP Bars) |
+| Streamlined Opposed Clash (3 Choices) | Clash Resolved (Player & Masked Monster HP) |
 | :---: | :---: |
 | ![Opposed Clash Choices](docs/images/v07-opposed-clash-choices.jpg) | ![Opposed Clash Resolved](docs/images/v07-opposed-clash-resolved.jpg) |
 
 ---
 
-## What's Implemented (`Version 1.5`)
-
-### 1. Security, Signed Cookie Sessions & RBAC Onboarding
-- **Two-Step Authentication (`The Tower — DnD Companion App`)**: Clean glassmorphic **Username or Email -> Password** login flow with **no mock accounts or demo quick-login shortcuts**.
-- **Signed `HttpOnly` Session Cookies & Server-Side RBAC**: Authenticated sessions use HMAC-SHA256 signed `HttpOnly` cookies (`tower_vtt_session`, `SameSite=Lax`) alongside `@fastify/helmet` CSP headers and `@fastify/rate-limit`. All `/api/state`, `/api/events`, `/api/action`, and `/api/auth/update-credentials` routes strictly derive identity from the verified session cookie and ignore spoofed `role`, `characterId`, or `email` parameters.
-- **DM Access & First-Time Setup**:
-  - DM login via `admin` + `DM_PASSCODE` (defaults to `dm123` unless overridden in env).
-  - First-time DM email setup flow (`/api/auth/dm-setup`) with reserved username enforcement (`admin`, `dm`, `dungeonmaster`, `dm@tower.gg` cannot be claimed by players).
-- **Email-Whitelisted Invites & 4-Step Onboarding Wizard**:
-  - DMs invite player emails in **Invites** (binding or auto-creating a character and seeding their token onto active story beat arenas).
-  - Players set their password on first login using `crypto.scryptSync` + timing-safe verification, then complete the **4-Step Awakening Wizard** (Profile, Starter Kit or Custom Wooden Weapon even while a live story beat is active, Custom Portrait Upload or AI Portrait Art, and Mechanics Overview).
-
-### 2. Player Dashboard, View-Only Session Bar & Account Modals
-- **5-Tab Navigation, Pinned Active Quest Bar & Live Session Status Indicator**: Quick mobile & desktop tabs across **Stats**, **Gear**, **Spells**, **Town**, and **Tower**, paired with a slim pinned **Active Main Quest** bar below the hero card (`#p-active-quest-bar` -> `QuestJournalModal`) and a tab-bar status indicator (**`SESSION STARTED`** vs **`SESSION STOPPED (VIEW ONLY)`**). When the session is stopped, Adventurers can freely inspect all 5 tabs and use read-only inventory category filters (`All`, `Weapons`, `Armor`, `Potions`, `Relics`) while interactive gameplay actions stay locked.
-- **85%-Viewport Modals (`85vw × 85vh`)**:
-  - **Account Settings Modal**: Update username/password, upload a custom character portrait (`image/*` compressed client-side), switch cleanly between **`Use Uploaded Image`** and **`Use AI-Generated Art`**, or pick from a deduplicated portrait history gallery (`GEMINI_API_KEY` Imagen 3 when configured, or built-in SVG synth).
-  - **DM Character Profile Modal**: Inspect any player's portrait gallery, stats, passives, Diablo-style equipped gear, inventory, and chronological activity history (newest first).
-
-### 3. Progression, Passive Gacha, Magic & Tactical Combat (`1F–100F`)
-- **XP, Level-Up & Stat Milestone Awakenings (`20 / 40 / 60 / 80 / 100`)**: Characters start at **Level 1** (`0 / 100 XP`) with **10 unspent stat points** and gain `+2 Stat Points + 1 Passive Ticket` per level-up. Crossing `20`, `40`, `60`, `80`, and `100` unlocks Awakened Abilities (and prevents refunding stats below unlocked milestone thresholds).
-- **200-Skill Passive Gacha**: 7-tier pool (`Normal` 55%, `Advanced` 22%, `Rare` 12%, `Super Rare` 6%, `Super Super Rare` 3%, `Legendary` 1.5%, `Mythic` 0.5%) with duplicate stack multipliers (`+50%, +60%, +70%...`), floor-scaled Gold + XP decline rewards, full **Resume Pending Draw** modal recovery, and persistent AC/DR recalculation across equip/unequip.
-- **Free-Flow 6-Element Magic**: Learn or craft spells (`Fire`, `Earth`, `Wind`, `Water`, `Light`, `Dark`) gated by `getSpellCraftLimits(floor)` and `getMaxSpellsForLevel(level)`, with MP validation and `Reaction` spell resolution during incoming attacks.
-- **Equipment, Inventory & Player Trading**: 6-slot Diablo-style gear grid (`Main Hand`, `Off-Hand`, `Head`, `Body`, `Boots`, `Relic`), filterable backpack, consumable restoration items, and player-to-player item quantity trades.
-- **Real-Time Tactical Arena (`20×20` to `50×50`), Reactive Combat & Turn Rules**:
-  - Fire Emblem Manhattan movement (`|dx| + |dy| <= speedSpaces`), impassable seeded terrain (`Tree`, `Rock`, `Water`), PER-based **Observe** weak-spot discovery (with explicit modifier preservation and HP masking/health tiers when `showExactMonsterHpToPlayers` is disabled), ranged line-of-sight with friendly-fire resolution, chests (`0` gold/stones preserved), NPCs (dialogue & skill book / item / XP gifts), and **Reactive** **Counter / Parry / Spell / Take Hit** banners inside both `PlayerView` and `BeatDetailView`.
-  - Authoritative turn order checks on `End Turn` and zoomed canvas tooltip scaling (`cellPx`).
-
-### 4. DM Sanctum, Mechanics Builder & Atomic Persistence
-- **DM Workspace Tabs**: **Story Beats**, **Tower Map**, **Rules & Deities**, **Party & Dice**, and **Invites** (with dirty-state tracking so live player SSE rolls never overwrite unsaved DM notes or mechanics edits).
-- **Deterministic Terrain Preview**: Shared seeded `generateArenaTerrainFromPrompt` ensures the DM draft preview matches the saved arena map 1:1.
-- **Validated Game Mechanics & Deities**: Live formula syntax validation (`Stat Modifier`, `Hit Check`, `Damage Inflicted`), custom stats & milestones, `Reactive` vs `Turn-Based` combat modes, monster HP masking (`showExactMonsterHpToPlayers`), graphical SVG polyhedral dice (`d4`–`d100`), and Patron Deity Google Docs importer.
-- **Atomic Persistence (`JsonStateRepository`)**: Atomic temp-file + rename writes to `data/state.json`, rotating backups in `data/backups/`, automatic backup recovery if `state.json` is corrupted, and `schemaVersion: 2` backward-compatible state migrations.
-
-### 5. Tactical Combat, Status Effects, Round Limits, Multi-Tile Terrain & Unit Icons (`v0.6`)
-- **Attack Area & Size Modifiers**: Configurable attack shapes and `-2` to `+4` Space size modifiers across player weapons, spells, and skills as well as monster basic attacks and skills, with live directional aiming previews on the arena grid.
-- **Strict Turn Enforcement & BFS Pathfinding**: Enforces active-turn ownership for both players and monsters, single-move-per-turn rules, a DM **End Turn** action in monster controls, and realistic BFS movement pathfinding that routes around impassable obstacles.
-- **Multi-Tile Theme-Aware Terrain & Auto-Generate Map**: Generates floor-themed `2×2` trees, `3×2` boulders, organic rivers/lakes, pillars, crystals, and lava/ice clusters via one-click **Auto-Generate Map**.
-- **Heal HP, Buffs & Debuffs**: Full tactical suite (`shield`, `empower`, `haste`, `regen`, `burn`, `poison`, `armor_break`, `weaken`, `slow`, `stun`) with automatic start-of-turn DoT/regen ticking & turn expiry, Beat Arena quick actions, and configuration in Bestiary Monsters/Skills, Custom Spells, and Main Hand Weapons.
-- **Combat Round Limits & Timeout Penalties**: Default `20`-round limit (DM-editable per combat beat) with live `ROUND X / Y` HUD pills, urgent warnings in the final 3 rounds, Standard Tower timeout defeat penalties (`-25%` HP min 1, `-25%` MP, `-20%` Gold, `-15%` XP), Defeat Summary banner, and DM **Retry Battle** reset.
-- **Vector Monster & NPC Icons**: Crisp auto-matched vector silhouettes (13 monster archetypes + 8 NPC archetypes) rendered on the arena canvas, Spawned Monster cards, Initiative Order, and Bestiary/NPC editors, complete with golden Boss crowns/auras, `#1`/`#2` numbered corner pips, and DM icon overrides.
-
-### 6. Mobile Combat HUD, Opposed Clash, Observe LoS, NPC Dialogue & Progression Balance (`v0.7`)
-- **Mobile-First Combat HUD (`PlayerCombatHud`)**: Viewport-locked (`100dvh`) combat layout with stacked HP/MP/EXP bars at the top, a `150%` default zoomable & draggable arena map (with two-finger pinch-to-zoom, zoom controls, hidden axis numbers, and automatic recentering on beat open & turn changes), a 5-button bottom action dock (**Move / Attack / Spells / Observe / Items**), modern dark-obsidian scrollbars, slide-up sheets, and an auto-fading full-message status banner.
-- **3-Column Attack & Spell Roll Modal (`AttackRollModal`)**: Displays **Accuracy Roll `[1d20]`**, **Damage Roll `[{formula}]`** (showing individual rolled dice + modifier), and **Final Damage** side by side with animated dice cubes, plus a client-side weapon range pre-check that warns players instead of opening the modal when out of range.
-- **Interactive Spell Aiming & Turn Mutual Exclusion**: Selecting a spell enters `spell` aiming mode with a purple range overlay (`terrain`-filtered) and confirmation dialog before rolling spell accuracy; attacking locks non-reaction spells and casting a non-reaction spell locks Attack for that turn (`hasCastSpellThisTurn`).
-- **Streamlined Opposed Dice Clash (`CombatClashModal`)**: Removes Close/Minimize buttons while unresolved and presents **3 clear options**:
-  1. **React** (combined stat-driven response: high `STR/PER` → **Parry**, high `VIT` → **Block**, high `AGI` → **Counter-Attack**).
-  2. **Use Spell** (strictly Reaction spells via an inline picker; rolls `INT` accuracy vs monster AC and only rolls/animates spell damage if it hits).
-  3. **Dodge** (opposed `AGI` roll: `0` damage on win, full incoming damage on fail).
-  Resolved clashes display both the player's HP bar and the monster's HP bar (hiding monster HP numbers if the viewing player has not observed that monster).
-- **Per-Player Observe Fog-of-Info & Line-of-Sight (`ObserveModal`)**:
-  - Hides unit HP bars on the arena & Tower maps for players (keeping them visible to the DM) and masks unobserved monster HP, AC, DR, attack/damage formulas, and skills per player (`observedMonsterIds`), showing only name and icon until that player uses **Observe** (once per turn).
-  - Enforces Observe Line-of-Sight (`hasObserveLineOfSight`) so impassable terrain and monster units obstruct sightlines behind them, and opens a structured **Observe Details Modal** (`ObserveModal`) with weak-spot results, stats, and skills.
-- **NPC 1-Space Proximity & RPG Dialogue Modal (`NpcDialogueModal`)**: Enforces 1-space proximity for `talk_beat_npc`; tapping an NPC within movement reach in Move mode prompts a **Move & Interact** confirmation (`findClosestNpcInteractCell`) to move to the closest adjacent space and open the RPG dialogue box with gift/reward claiming.
-- **Redesigned Consumable Confirmation Modal (`ConsumableConfirmModal`)**: Compact `52×52px` themed icon medallion and dynamic dual-layer **HP / MP / EXP** preview bars (`resolveConsumableEffects` supporting structured fields and item notes).
-- **AGI & Floor-Scaled Movement + Floor-Scaled Loot & Boss Chests**:
-  - Lowered Level 1 / 1F base movement to `3 Spaces`, scaling with **AGI** (`+1` per `+4 AGI` above `10`) and **Floor Level** (`+1` at `5F`, `+2` at `15F`, etc.) via `computeCharacterMoveSpaces`.
-  - Added floor-scaled monster loot (`getFloorLootProfile`, `scaleLootDropForFloor`), restricted automatic chest drops exclusively to Boss/Mini-Boss monsters (`shouldMonsterDropChest`), added glowing halos on unopened chests, added AI DM turn execution (`aiDm.ts`), and attributed DoT (`burn`/`poison`) defeat rewards & modals (`MonsterDefeatedModal`) accurately.
-
-### 7. Mobile Player Status Redesign, Dynamic Segmented Bars, Clash Mechanics & Unit Tooltips (`v0.7.1`)
-- **Mobile-First Player Status Redesign (`PlayerStatsTab` & `PlayerView`)**: Rebuilt the player screen with a compact hero card, stacked HP/MP/EXP vitals with an inline **Level Up** button on the EXP bar, a 3-column **AC / DR / Move** bento with enlarged `24×24` icons, segmented **Attributes / Passives / History** sub-tabs, and a persistent 4-tab bottom navigation bar.
-- **Dota 2-Style Equal-Width Segmented HP/MP/EXP & Monster Bars (`SegmentedBar`)**: Replaced static CSS gradients with `computeSegmentedBarTicks` (and server-masked `hpBarTicks` for unobserved monsters) so divider density scales proportionally with max HP, MP, EXP, or Monster HP using equal-width segments and bold major ticks every 5th bar — unified across Status, Combat HUD, Beat Detail, Observe, Attack Roll, Clash, Consumable Preview modals, and both HTML5 Canvas maps (`drawBeatArena.ts` & `drawTowerMap.ts`).
-- **Opposed Dice Clash Overhaul (`CombatClashModal`, `combatActions.ts`, `gameHelpers.ts`)**:
-  - Moved **Block** to the 3rd reaction slot (`VIT > AGI` → **Block** with VIT-scaled mitigation up to **95%**; `AGI >= VIT` → **Dodge**).
-  - Added a **Stun** proc chance (`25%–75%`, `100%` on nat 20) on successful **Parry** (`STR/PER`).
-  - Added a stacking, `% max HP`, start-of-round **Bleed** debuff (`3%` max HP per stack for `3` rounds, ticked via `tickBleedEffectsOnRoundStart`) triggered by **Counter-Attack** (`20%–60%` AGI-scaled proc, `100%` on nat 20).
-  - Upgraded the Monster Attack stage to display separate **Accuracy `[1d20]`** and **Damage** dice alongside an explicit **Hit & Damage calculation breakdown**, added a **Counter-Attack Damage** die, and added live **Expected Damage / Heal** numbers with inline segmented HP preview bars on **Counter**, **Cast Spell**, **Dodge**, and **Block**.
-- **Unit Hover Tooltips with Buff/Debuff Stack Counts (`TokenTooltip`)**: Hovering (or touch-holding) over any player, monster, or NPC token on the map displays grouped **`BUFFS (N)`** and **`DEBUFFS (N)`** pills with **`×N`** stack badges and remaining durations.
-
-### 8. Tactical Ranged Combat (`Version 0.8.3`)
-- **`PER`-Scaled Ranged Weapons & Monsters**: Bows, crossbows, slingshots, and ranged weapons scale both **Hit Roll** and **Weapon Damage** from **PER** (`Perception`), while monsters distinguish explicit melee (`1 Sp` default) from ranged attackers (`2–5 Sp`, including Bestiary presets like `Goblin Archer` and `Skeleton Marksman`).
-- **Impassable Terrain Hard-Block & Cover Penalties**: Both player and monster ranged attacks are blocked by impassable terrain (omitted from canvas range overlays and rejected server-side). Units standing in the line of fire (`player`, `monster`, or `npc`) apply **`-2` Hit per unit (capped at `-4`)** and amber-tint the arena overlay; adjacent ranged shots (`1 Sp`) incur a **`-2` Point-Blank** penalty.
-- **Natural 1 Friendly Fire**: Fumbling (`Nat 1`) a ranged shot with a friendly unit in front redirects the stray shot onto the frontmost ally (or fellow monster).
-
-### 9. Live Procedural Arena Animations (`Version 0.8.4`)
-- **Walking, Attack & Spell FX (`arenaFx.ts`)**: Tokens smoothly glide/hop along their BFS movement path with dust puffs, lunge & slash on melee strikes, fire glowing arrows/bolts on ranged shots, and unleash element-themed projectiles & AoE bursts for spells (`Fire`, `Water`, `Wind`, `Earth`, `Light`, `Dark`) and heals/buffs with floating damage/crit/miss numbers.
-- **Zero Idle Phone CPU & Zero Extra Railway Cost**: Synchronized live across DM and Adventurers via a 6-event `recentArenaFx` ring buffer inside existing SSE broadcasts (RBAC-filtered for hidden monsters), driven by an on-demand `requestAnimationFrame` loop that stops immediately when idle and respects `prefers-reduced-motion`.
-- **Interactive Stat & Breakthrough Hints**: Tapping any attribute (`STR`–`LUCK`), combat bento (`AC`, `DR`, `MOVE`), or the `i` formula toggle expands an inline hint card with plain-English stat effects and all `20 / 40 / 60 / 80 / 100` breakthrough tiers, remaining accessible even while the session is paused.
-- **Mobile-First DM Sanctum (`Version 0.8.6`)**: Replaces the 9-tab top bar on phones (`<= 768px`) with a fixed 4-tab bottom thumb dock (**Beats / Party / Monsters / More**), a slide-up **More** tool sheet (`Tower Map`, `NPCs`, `Treasures`, `Chests`, `Rules`, `Invites`, `Reset`, `Exit`), a 1-tap **Open Beat** quick-jump bar, `16px` no-zoom inputs, `38–42px` touch targets, and single-column readable cards.
-
-### 10. Session Chronicle, LitRPG Narrator & Google Doc Export (`Version 0.8.7`)
-- **Lossless Session Chronicle (`recordChronicleEvent`)**: Captures up to 2,000 chronological session events (session start/stop, story beats, DM questions & player answers, combat hits/crits/misses/Nat 1 friendly fire/reactions, spells, NPC dialogues, chests, level-ups, passives, and DM table-talk notes), strictly DM-only via RBAC filtering.
-- **Unhinged Dungeon Crawler Carl AI Narrator & Hybrid Export (`DmChroniclePanel`)**: Generates a 1,200–2,400 word LitRPG chapter with `[NEW ACHIEVEMENT!]` / `[SYSTEM]` callouts via Gemini (`@google/genai`, `gemini-4-hydrogen`), lets you download raw `.json`/`.md` logs for Antigravity, or exports 1-click to your Google Doc via [chronicle-webhook.gs](docs/google-apps-script/chronicle-webhook.gs).
-- **2-Minute Google Doc Setup**: Open your Google Doc → **Extensions → Apps Script** → paste `docs/google-apps-script/chronicle-webhook.gs` → set Script Property `CHRONICLE_WEBHOOK_SECRET` → **Deploy as Web App** (`Anyone`) → set `GEMINI_API_KEY`, `GOOGLE_DOC_WEBHOOK_URL`, and `GOOGLE_DOC_WEBHOOK_SECRET` in Railway Variables.
-
-### 11. Tower Settlement Building, NPC Recruitment & Workshops (`Version 0.9`)
-- **0-Building Start & Beat-Gated Construction (`Town` Tab)**: Parties start with **0 buildings** at `Camp Zero — First Clearing`. Adventurers co-fund workshops with Gold & Mana Stones, then complete **1 / 2 / 3 Story or Combat Beats** (`Lv 1 = 1 Beat`, `Lv 2 = 2 Beats`, `Lv 3 = 3 Beats`) for construction to finish automatically.
-- **In-Beat NPC Recruitment & Crafting**: Flag beat NPCs as **Recruitable** (`Blacksmith`, `Alchemist`, `Enchanter`, `Innkeeper`, `Oracle`); Adventurers invite them during beats via `NpcDialogueModal`, then craft Lv 1–3 weapons/armor using monster material drops at the **Blacksmith Forge**, brew potions at the **Alchemist Lab**, enchant gear at the **Arcane Study**, or rest at the **Sanctuary Inn**.
-- **Multi-Party Visiting & Locked Deity Shrine**: Registered players from other hosted parties can visit settlements with **Visitors Allowed**, while the **Shrine of the Spire** stays locked (`shrineUnlocked: false`) until the DM unlocks it in **DM Sanctum → Towns**.
-
-### 12. Biome Cities, Walkable 2D Districts, Politics & Royal Commissions (`Version 1.0`)
-- **Multi-City Floors & 2D Walkable Districts (`SettlementMapCanvas`)**: Supports multiple Biome Cities per floor with painted 2D districts (**Royal Court**, **Artisan Quarter**, **Market Plaza**, **Guild Ward**), responsive mobile camera scaling, locked district guards, and dynamic city economy pricing.
-- **Royalty, Noble Factions, Petitions & Cross-City Ripples**: Create cities from natural-language prompts (`cityCrafter.ts`), manage Noble Factions & Royal Commissions linked to Story Beats, craft biome-specific recipes, and propagate reputation/political ripples across cities.
-
-### 13. Painted Tactical Terrain, Elemental Combos & Beat-Scoped Combat (`Version 1.0`)
-- **Painted Arena Backdrops & Sprites**: High-res painted biome arenas (`Forest`, `Volcanic`, `Frost`, `Desert`, `Dungeon`, `Shinsu`) with transparent painted props (`Tree`, `Boulder`, `Bridge`, `Brush`, `Cliff`) and smooth medallion walk motion (`walkMotion.ts`).
-- **Tactical Terrain Rules & Elemental Combos (`terrainEffects.ts`)**: `Bridge`, `Cliff`, and `Brush` elevation/cover mechanics plus live elemental terrain combos (e.g., Fire + Brush ignition, Water + Lightning conductivity).
-- **Beat-Scoped Combat Turns & DM Combat HUD (`DmCombatHud`, `beatCombatSync.ts`)**: Per-beat initiative snapshots, 1-tap AI Auto-Turn toggle, single-monster auto-act, and multi-group Beat Composer (`beatCrafter.ts`) with automatic roster synthesis.
-
-### 14. Mobile-First DM Forges & 6 Special Dungeon Chests (`Version 1.0`)
-- **Unified Mobile Forge Pattern**: Redesigned **Monsters**, **NPCs**, **Treasures**, and **Chests** tabs into mobile-first 3-tab shells with pill-badge stat cards, 1-tap prompt/random manifestation (`monsterCrafter.ts`, `npcCrafter.ts`, `treasureCrafter.ts`), and instant Beat/City quick-deploy.
-- **6 Special Dungeon Chest Types (`ChestChallengeModal` & `DmChestsTab`)**:
-  - **🔒 Locked Chest:** Stat check (`AGI`/`STR`/`INT`/`PER`/`LUCK`) within 3 tries — 3rd failed attempt triggers a trap (HP damage + Poison) and jams shut until DM re-seals.
-  - **🩸 Bloody Chest:** Sacrifice HP (clamped `>= 1 HP`) or MP for **+1 Tier upgraded loot**.
-  - **👾 Mimic Chest:** Disguised as a Standard chest to Adventurers (`filterState.ts`); transforms into a live floor-scaled **Tower Mimic** monster token when opened.
-  - **🎲 Fate / Gamble Chest:** `LUCK` roll — win for **+1 Tier & 1.5× Gold**, lose for half Gold and no items.
-  - **☠️ Trapped Chest:** Disarm (`PER`/`AGI`) for **+25% Gold**, or pry open and take trap damage + debuff (`poison` / `burn` / `slow`).
-  - **🤝 Twin-Seal Co-op Chest:** Requires 2+ Adventurers to channel; shares loot across all signers.
-- **Dramatic Chest Reveal & Audio (`ChestRevealModal`, `chestAudio.ts`)**: Tier-scaled suspense shake, particle bursts, and Web Audio chime/fanfare synthesis.
-
-### 15. Tower Laws, Constellation Sponsor System, Recap Studio & Session Gateway (`Version 1.0`)
-- **Rules & Deities — Constellation Sponsor System (`DmRulesTab`)**:
-  - **1-Tap Ruleset Presets** (*Tower System*, *Classic 5e*, *Gritty Hardcore*) and **6 Live Server-Enforced Tower Laws** (`Blood Moon`, `Mana Surge`, `Mana Drought`, `Glass Cannon`, `Iron Bastion`, `Blessed Spire`) displayed as glowing pills on both DM and Adventurer HUDs.
-  - **Automatic Favor Tiers** (*Acolyte 1.0×* → *Devotee 1.25×* → *Champion 1.5×* → *Avatar 2.0×*) scaling Miracle power, **Constellation Whispers & Gifts** (`+Favor` / `+Gold`), **Active Divine Edicts**, **Divine Wrath** curses, **Deity Forge + Auto-Generator**, and a Floor 1 Patron Deity unlock toggle.
-- **Invites & Log — Live DM Command & Recap Studio (`DmSessionTab`, `DmChroniclePanel`)**:
-  - 3-tab mobile hub (`Chronicle`, `Invites`, `Broadcast & Log`) with tagged Table-Talk notes, **1-Tap Session MVP Awards** (`+XP / +Gold / +Favor` synced into Narrator Director's Notes), **Copy Invite Link**, inline **Character Reassignment**, **1-Tap Broadcast Presets**, and a **Unified Searchable Log** (`Activity`, `Chronicle`, `Dice Rolls`).
-- **Session Gateway Control Deck (`DmSessionModal`)**: Glowing Live/Paused readiness card, **Copy Join Link**, **1-Tap Pause Banner Presets**, sleek session-increment toggle switch, and **Save Title & Banner** without disrupting live/paused state.
-
-### 16. Settlement Build Beat, Exploration Hub, Job Awakening & Camp Merchant (`Version 1.1`)
-- **Planned Sessions & Multi-Beat Session Generator (`DmSessionsTab`, `sessionPlanActions.ts`)**: Paste raw DM session notes to manifest ordered multi-beat sessions (`combat`, `scene`, `exploration`, `settlement_build`, `exploration_hub`) with deterministic fallbacks and 1-click live presentation.
-- **Settlement Build Beat (`settlement_build`, `SettlementBuildView`)**:
-  - Collaborative camp-founding mini-game with party voting on **Core Structures** (**Circular Wall**, **Resting Station**, **Religion Spot / Deity of Choice**) and per-turn **Gather Materials**, **Build**, or **Defend** choices.
-  - Floor 1 mob ambushes can be resolved via **Quick Clash** or escalated into a **Full Tactical Skirmish** beat that auto-navigates both DM and Adventurers, awards participation XP & materials on return, and syncs all completed structures + chosen Deity directly into the unified **Floor 1 Settlement** (with camp-tier Inn rest, Shrine offerings, and Wall defense active immediately).
-- **Exploration Hub & Linked Beat Round-Trips (`exploration_hub`, `ExplorationHubView`, `explorationHubCrafter.ts`)**:
-  - Parses numbered exploration notes (`1st exploration:` … `4th exploration:` + `UNLOCKED` lines) into an interactive multi-zone hub where Adventurers vote on areas in any order.
-  - Launching a zone auto-navigates both DM and Adventurers into a linked Combat or Scene child beat (`returnToBeatId` + `hubZoneId`), automatically marks the zone cleared with **idempotent** unlocks, returns the party cleanly to the Hub, and unlocks the **Next Chapter Gate** once all zones are cleared.
-- **Campaign Job Registry & Awakening (`shared/jobs.ts`, `JobPickerModal`)**:
-  - Clearing zones unlocks Jobs party-wide (e.g., *Warrior*, *Healer*), accessible from both the Hub banner and the Player header (`⚔️ Class (N)`).
-  - Switching Jobs cleanly reverts previous stat bonuses, starter skills, and starter spells with zero stacking, and job-granted starter spells (`job-*`) do not consume Arcane Grimoire starter slot caps.
-- **Camp Merchant & Unified Floor 1 Settlement Sync (`MerchantShopPanel`)**:
-  - Rescuing the Caravan recruits the **Merchant NPC** and unlocks the **Camp Shop** (`buy_from_merchant` / `sell_to_merchant` with normalized consumable stacking and exact sell-payout buttons); clearing the Abandoned Mine recruits the **Blacksmith** and activates **Anvil / Forge Lv 1** in the exact same Floor 1 Settlement.
-
-### 17. Region Arcs, Beat Completion Unlocks, Builder Pacts & Founding Spawn City (`Version 1.2`)
-- **Region City Auto-Linking & Boss Seeding (`beatUnlocks.ts`, `cityCrafter.ts`, `beatCrafter.ts`)**: Pasting story notes referencing a new region (e.g., *Radiakins — Region of Animals* ruled by *King Whiskers*) automatically creates or links a Biome City with case-insensitive ruler extraction, seeds named bosses (e.g., *Pig King Boardarius*), and adds a **🏰 Visit [City]** shortcut right on the beat HUD.
-- **Idempotent Beat Completion Unlocks**: Completing a combat boss, prompt conclusion, exploration, or settlement build beat automatically grants structured `completionUnlocks` — party-wide **Jobs** (such as **Mage**, channeling the 6 Tower elements via *Spirits of Nature* lore), **Settlement Builder Pacts**, **Recruitable NPCs**, and **City Quest completions**. Unlocked rewards appear in `StoryBeatFinishedModal` with 1-tap **Open Job Picker** and **Visit Settlement** buttons, and are DM-editable in `BeatEditDrawer` and `DmStoryTab`.
-- **Allied Builder Pacts & Stacked Construction Discounts (`shared/settlements.ts`)**: Allied factions (such as *King Whiskers' Beaver Builders*) delegate workers to the party's Floor 1 Home Settlement (`-30%` Gold, `-1` Beat, recruited Builder NPC), with multiple stacked pacts capped at `50%` Gold discount, `2` Beats reduction, and a `>= 1` Beat minimum.
-- **Founding City Progression & Spawn City Seeding (`PlayerSettlementTab`, `DmSettlementTab`)**: Settlements progress through **`Camp` → `Outpost` → `Village` → `Founding City`** while recording party `founderNames`. DMs can promote a settlement to the active **Spawn City** (`isSpawnCity`, exclusive to one settlement) so newly created Adventurers automatically spawn there with founding origin notes.
-
-### 18. Chapter 1 Playtest Polish & Table-Ready Hardening (`Version 1.2.1`)
-- **Combat & Spellcasting Integrity**: Ally-targeted healing spells (e.g., *Mend Light*) work cleanly in combat; beat completion XP is strictly idempotent (`xpAwarded`) with accurate `StoryBeatFinishedModal` totals; lingering combat buffs/debuffs auto-clear on victory, retreat, or hub return; client-side tile movement guards prevent blocked/out-of-range `400` requests; and `Recent Combat Feed` is scoped by `beatId`.
-- **Sub-Chapter 3 & Boss Flow**: Full-chapter notes reliably parse Sub-Chapter 3 into separate Region Arrival and Boss Combat beats; presenting combat beats auto-spawns attached monsters (without resurrecting defeated bosses); *Spirits of Nature* boss encounters apply an idempotent in-combat `+2 Empower` & `10 Temp HP` blessing with a live HUD banner; and Exploration Hub `Continue to Next Chapter` hands off directly to the next planned beat.
-- **DM & Player UX Polish**: Per-item Session Generator draft maps (`Review Draft`), in-beat `✓ Resolve Beat` on narration scenes, non-blocking DM reaction override banner (`#dm-pending-reaction-banner`), water-avoiding AI Auto-Act, player-initiated Lv 1 expansion plots (`Alchemist Lab`, `Arcane Study`), free Shrine `Pray` blessing alongside Mana Stone offerings, double-tap group poll submission, accurate Spells tab empty slot labels, clear DM Hub vote-tie badges, and automatic Round 1 ambush alert expiry in Round 2.
-
-### 19. Campaign Main Quests, Settlement Cutscenes & Rebalanced Progression (`Version 1.3`)
-- **Campaign Main Quest Arc System (`questActions.ts`, `QuestJournalModal`, `DmQuestPanel`)**: Supports multi-floor Campaign Main Quests (`1F → 100F`) with antagonist faction tags (such as **The Corruption**), inline editable objective checklists, floor-stamped investigation clues, milestone XP/Gold/Favor payouts, automatic active-quest advancement when a pinned quest completes, a slim pinned Active Quest bar (`#p-active-quest-bar`) below the Player hero card, and full DM CRUD controls.
-- **Rebalanced Beat Progression & Monster Victory Totals**: Flat XP/Gold/Favor payouts from Beat/Prompt Conclusions are removed (`xpReward: 0` defaults) while preserving monster-kill XP & loot (including DM-resolved `hp = 0` defeats accurately totaled in `StoryBeatFinishedModal`), chest drops, Exploration Zone/Road payouts, City Quests, and Settlement Build skirmish/worker XP.
-- **Settlement Creation Main Quest #1 & 2-Stage City Naming Poll**: Presenting a `settlement_build` beat auto-creates Main Quest #1 (*Establish Your First Settlement*) and empowers Adventurers with a 2-stage **Nominate -> Vote** poll (with explicit `Vote as {Adventurer}` DM proxy controls) that renames the Floor 1 settlement and awards Main Quest #1 on completion.
-- **Deferred Radiakins Royal Turn-In & Party Transport**: Defeating **Pig King Boardarius** queues deferred rewards (*Mage* Job awakening + *King Whiskers' Beaver Builder Pact*, automatically parsed from natural session-note phrasing) on **King Whiskers** in **Radiakins** (`pendingTurnIns`), complete with ambient pulsing gold `★` royal map beacons, live royal modal updates upon **Receive Royal Blessing**, and unified 1-tap `Return to [City]` / `Transport Party to [City]` CTAs.
-- **Settlement Cutscene Engine & Bloodied Mercenary (`shared/settlementCutscenes.ts`, `SettlementMapCanvas`)**: DMs can **Stage Hidden** (`🎭 Stage Hidden`, spoiler-masked from Adventurers via `filterStateForClient` until revealed) or **Present Cutscene to Party** for gate-to-campfire cutscenes featuring asymmetric limping motion (`evaluateLimpStepMotion`), progressive crimson blood-drip trails, ambient pulsing wounded auras & crimson `!` visitor beacons (`prefers-reduced-motion` aware), Session Generator hook extraction (`AFTER SETTLEMENT CREATION` / `THE DARK JOURNEY` / `BLOODIED MERCENARY`), and interactive dialogue with party consensus voting to unlock Main Quest #2 (*The Dark Journey*).
-- **Modern RPG UI/UX Polish (`Icons.tsx`, `base.css`)**: Added `Rajdhani` (`--font-display`) headings and `tabular-nums` stat/gold/vote readouts, unified `:root` color tokens across modals and canvas overlays, upgraded `JobPickerModal` and `QuestJournalModal` to mobile bottom sheets with pinned headers, replaced UI emojis in headers/pills/buttons with uniform `currentColor` stroke SVGs, added tactile press & callout-pulse micro-interactions (`prefers-reduced-motion` aware), styled dark scrollbars + `--cyan`/`--gold` input focus glows, and fixed bottom-nav scroll clearance and `375px` mobile hero header spacing.
-
-### 20. Pets, Treats, Evolution, In-Combat Taming & Summoned Familiars (`Version 1.4`)
-- **Permanent Bonded Pets (`shared/companions.ts`, `companionActions.ts`, `PlayerPetsSubTab`)**: Adventurers can bond with permanent **Pets** via DM grants, single-recipient Story Beat unlocks (`recipientCharacterId`), Merchant Pet Eggs, or In-Combat Taming. Pets auto-deploy onto combat arenas on open tiles, roll their own Initiative turns, auto-grow with `100%` shared combat/quest/`grant_xp` XP (clamped at `owner.level`), faint at `0 HP` (recovering via Short/Long Rest or out-of-combat healing potions with no permadeath), and **auto-retreat** if their owner drops to `0 HP`.
-- **Treats, Intimacy & 3-Stage Evolution**: Stackable **Treats** (`Common` *Tower Jerky* through `Legendary` *Celestial Nectar Drop*, stocked at Settlement Merchants and grantable by the DM) raise Pet **Intimacy (`1–10`)** and heal awake Pets out of combat. Meeting **Pet Lv 10 + Intimacy 3** unlocks **Stage 1 (*Awakened*, `1.25×` stats + 2nd spell)** and **Pet Lv 35 + Intimacy 6** unlocks **Stage 2 (*Sovereign*, `1.55×` stats + signature 3rd spell)**.
-- **In-Combat Taming (`PlayerCombatHud` Items Drawer)**: On their turn, Adventurers can throw a Treat at any weakened tamable monster (`≤30% HP`, within `3` spaces; Bosses default `tamable: false`) to roll `1d20 + max(PER, LUCK) mod + treatTameBonus` vs `DC 10 + floor/2`, converting the monster into a permanent `PlayerPet` with an auto-generated 3-stage evolution chain.
-- **Spell- & Monster-Summoned Familiars**: 6 elemental **Summon Spells** in the Tower Grimoire and **Monster Summon Skills** conjure temporary **Familiars** (`Ember Sprite`, `Stone Golem`, `Gale Hawk`, `Frost Owl`, `Radiant Wisp`, `Shadow Hound`, `Bone Imp`, `Corrupted Shade`, `Venom Spiderling`, `Iron Sentinel`, plus DM custom templates) onto open arena tiles for `3–5` rounds with their own Initiative turns, ethereal canvas rings + `Nr` round pips, and automatic despawn on expiry, `0 HP`, summoner defeat, or beat end (Enemy Familiars award `0` XP/Gold/Chests and are HP-masked from players until observed).
-- **Level-Scaled Caps, Direct AC/DR & Seamless HUD Control**: Hybrid board caps allow `1` active Pet + `1` active Familiar below Level/Floor `10` and `2` Pets + `2` Familiars at Level/Floor `10+`. Attacks *against* Pets/Familiars and attacks *by* Enemy Familiars resolve **directly against AC/DR** (zero reaction modal spam). `PlayerCombatHud` automatically switches to the active Pet or Ally Familiar on its turn without adding a 6th dock button, while **DM Sanctum → Companions** and the **AI Familiars** toggle in `DmCombatHud` let DMs forge, grant, or automate Familiar turns (including AI spell casting from `fam.spells`).
-- **Live-Table Hardening & Production Bundle Splitting**: Enforces `MonsterSkill.rangeSpaces` across floor scaling and combat targeting; adds Pet/Familiar hover tooltips (`TokenTooltip`), Enemy Familiar turn badges, and Grimoire `SUMMON` badges; hardens live-table SSE with `X-Accel-Buffering: no`, `trustProxy: true`, NAT-safe `1200/min` rate limits, and mobile `visibilitychange`/`online` auto-resync; and lazy-loads `DmView`, `PlayerView`, `BeatDetailView`, and `OnboardingView` (trimming main JS from `1,480 kB` to `411 kB` so Player mobile devices never download the DM Sanctum bundle).
-
-### 21. 5-Tier Job Advancement, Archer Class, Skill Mastery, Job Passives & DM Job Forge (`Version 1.5`)
-- **4 Starter Jobs + 5-Tier Branching & Hybrid Graph (`shared/jobs.ts`, `jobEngine.ts`)**: Adds **Archer** as a first-class Starter Job alongside **Warrior**, **Healer**, and **Mage** (with legacy `ranger` resolving cleanly to `archer`). Each Starter climbs 5 tiers (`Starter Cap Lv 10 → Advanced Lv 20 → Expert Lv 30 → Master Lv 40 → Sovereign Lv 50`) across **8 pure branches** and **6 built-in Hybrid paths** (*Spellblade*, *War Cleric*, *Blade Dancer*, *Arcane Archer*, *Field Warden*, *Mystic Sage*).
-- **Combat-Only Use-Based Skill Mastery & Job XP (`damageAndReactions.ts`, `itemActions.ts`, `combatVictory.ts`)**: Job skills and spells start at **Rank 1 (`0.80×` power)** and climb to **Rank 10 (`1.50×` power)** strictly through active combat uses (out-of-combat casts award `0` Mastery and `0` Job XP). Combat Skills enforce `mpCost` and `rangeSpaces` (respecting ranged `PER` vs melee `STR` classification), while monster defeats (`+20%` XP) and beat clears (`+25` Job XP) accelerate progression.
-- **Per-Job-Level Stat Growth & Mechanical Job Passives (`shared/jobs.ts`, `PlayerJobSubTab`)**: Every Job Level applies deterministic `perLevelStatGrowth` (including `VIT → +2 Max HP` and `INT → +1 Max MP`), and each tier unlocks **2 Job Passive Skills** (mid-tier at `50%` cap and capstone at `100%` cap) tagged `source: 'job'` inside `ch.passives` so `computePassiveModifiers` applies them automatically in combat.
-- **Triple Breakthrough Gate, Keep-on-Reset & DM Job Change (`jobActions.ts`, `JobPickerModal`)**: Advancing out of Tier `N` requires reaching the Job Level cap (`10/20/30/40`), mastering a **current-tier** Job ability (`Rank 3/5/7/9`), and paying Tribute (`Gold + Mana Stones`) or spending a DM-granted **Advancement Seal**. Resetting to `Lv 1` of Tier `N+1` preserves all prior stats, abilities, Job Passives, and Mastery Ranks. Players stay committed to their active Job line unless the DM sends a **Job Change Offer** (`offer_job_change`), which cleanly swaps active bonuses/passives while preserving saved line history.
-- **DM Job Forge & AI Dream-Job Crafter (`DmJobsTab`, `jobCrafter.ts`)**: Housed inside **DM Sanctum → Party → Job Forge**, letting DMs unlock Starters in 1 click, grant Seals/Job XP, offer Job Changes, force-advance players, or craft custom Starters, Hybrids, and exclusive player dream classes (`exclusiveToCharacterId`) via Gemini AI (with crash-safe timeouts) or an instant deterministic **Fast Local Draft** that automatically generates active abilities and 2 mechanical Job Passive Skills.
-
----
-
-## Tech Stack & Project Structure
-
-- **Backend**: TypeScript + Fastify 5 (`@fastify/cookie`, `@fastify/helmet`, `@fastify/rate-limit`, `@fastify/static`, `zod`) with SSE (`/api/events`) and `JsonStateRepository`.
-- **Frontend**: React 18 + TypeScript + Vite 6 + HTML5 Canvas (`client/src/`).
-- **Shared Domain Layer**: Single source of truth for types, safe recursive-descent math evaluation, gacha pools, starter kits, floor scaling rules, and deterministic terrain (`shared/`).
-
-```text
-dnd-vtt/
-├── shared/                     # Consolidated domain logic shared by server & client
-│   ├── types.ts                # Core interfaces (GameState, Character, Monster, StoryBeat, Session)
-│   ├── formulas.ts             # evaluateFormula parser, grid/line math, getArenaCellPx
-│   ├── rules.ts                # Floor scaling, spell clamping, locks, AC/DR & stat helpers
-│   ├── passiveSkills.ts        # 200-skill 7-tier gacha catalog & bonus summarizer
-│   ├── starterKits.ts          # Starter kits & custom wooden weapon loadouts
-│   ├── terrain.ts              # Deterministic seeded arena terrain generator
-│   ├── balance.ts              # Tower-Hard Ascent tuning, effect modifiers & round limits
-│   ├── tokenIcons.ts           # Monster & NPC vector icon registry & archetype matching
-│   ├── settlements.ts          # Building blueprints, 2D clearing/city plots & crafting recipes
-│   ├── settlementCutscenes.ts  # Cutscene presets, blood-drip/trail metadata & notes quest extractor
-│   ├── jobs.ts                 # 5-tier Job Graph (4 Starters + 8 pure + 6 hybrids), Mastery/XP math, Job Passives & merchant stock
-│   ├── companions.ts           # Pet, Familiar & Treat catalogs, level caps, evolution, taming & BFS tile placement
-│   └── index.ts
-├── server/src/                 # Fastify backend
-│   ├── index.ts / app.ts / config.ts
-│   ├── auth/                   # scrypt passwords & HMAC-SHA256 HttpOnly cookie sessions
-│   ├── routes/                 # /health, /api/auth/*, /api/state, /api/events, /api/action
-│   ├── actions/                # Zod-validated handlers (session, combat, character, item, map, story, quest, companion)
-│   ├── services/               # dice, art, deities, aiDm, narrator, beatUnlocks, crafters (beat/city/monster/npc/spell/treasure), terrainEffects
-│   ├── realtime/               # Role- & character-filtered SSE broadcaster
-│   └── store/                  # initialState, filterState/per-player masking, JsonStateRepository
-├── client/                     # React + Vite frontend
-│   ├── public/assets/          # Painted biome arenas, walkable city districts, portraits & terrain sprites
-│   ├── index.html
-│   ├── vite.config.ts / tsconfig.json
-│   └── src/
-│       ├── main.tsx / App.tsx
-│       ├── context/            # VttContext (cookie bootstrap, SSE sync, toasts, modals)
-│       ├── services/           # apiFetch & sendGameAction
-│       ├── utils/              # npcInteraction, chestAudio
-│       ├── canvas/             # Scaled canvas coordinates, walkMotion, arenaFx, Tower/Beat/Settlement renderers
-│       ├── components/         # auth/, onboarding/, player/, dm/, arena/ (PlayerCombatHud, DmCombatHud), modals/, common/
-│       └── styles/             # base.css, login.css, layout.css, game.css, modules/ (dm-mobile.css, combat-modals.css, ...)
-├── tests/
-│   ├── integration.test.ts     # 55 full-stack production suites (RBAC, combat, cities, quests, cutscenes, pets & familiars)
-│   └── jobs.*.test.ts          # 16 unit, migration, JobEngine, RBAC, anti-cheese & review-fix tests for v1.5 Jobs
-├── package.json / tsconfig.base.json / tsconfig.server.json
-├── Dockerfile                  # Multi-stage Node 20 Alpine production build
-├── render.yaml                 # Render Web Service blueprint
-└── docs/images/                # README screenshots
-```
-
----
-
-## Balance: "Tower-Hard Ascent" Curve
-
-Adventurers start fragile and every early fight is tense, then power compounds as they climb. All tuning numbers live in [`shared/balance.ts`](shared/balance.ts) (single source of truth for server enforcement and client previews). These defaults apply to **new campaigns** (use **Reset** in the DM Sanctum to start fresh); existing saves keep their stored formulas.
-
-| Lever | Early game (Lv 1) | Growth |
-| :--- | :--- | :--- |
-| **Starting stats** | `24 HP`, `15 MP`, `3 Spaces` Move, all attributes `10`, `6` free stat points, `60 Gold`, `1 Mana Stone`, 2 Healing Vials (`+8 HP`) | Each point in `VIT` = `+2 Max HP`, `INT` = `+1 Max MP`; Move scales with `AGI` (`+1` / 4 AGI > 10) & Floor (`+1` at 5F, `+2` at 15F...) |
-| **Stat modifier** | `floor((SCORE - 10) / 3) + floor(SCORE / 30)` (flat early: `16 -> +2`) | Bigger swings late (`20 -> +3`, `100 -> +33`) |
-| **Damage** | `max(1, RAW_DMG * CRIT_MULT + STAT_MOD + floor(LEVEL / 3) - TARGET_DR)` | `+1` damage every 3 character levels |
-| **Level-up** | XP to next level = `100 + (level - 1) * 60` | `+2` stat points (`+3` on every 3rd level), `+5 Max HP` (+VIT mod), `+2 Max MP` (+half INT mod), `+1` Passive Ticket |
-| **Monsters** | Bestiary presets are Floor 1 baselines | Floor scaling in the DM spawn form: `+22%` HP per floor, `+1 AC / 2 floors`, `+1 DR / 3 floors`, attack `+0.8/floor`, damage `+1.5/floor` |
-| **Rewards** | Defeated monsters drop XP by default (`10 + 5 * floor`) | Passive gacha odds shift `0.9%` per floor from `Normal` into higher tiers (up to 20 floors); decline payouts scale by floor |
-| **Combat & Accuracy** | Weapon attacks roll `d20 + STAT_MOD + WEAPON_BONUS + floor(LEVEL / 4)` vs Monster AC | Natural `1` auto-misses, crit threshold auto-hits, `+1` accuracy every 4 levels |
-| **Resources & Rest** | Spell MP cost = `ceil(avg damage / 2)` (no resting during combat) | DM can place or trigger post-combat **Rest Spots** (`+50%` Max HP & MP once monsters are cleared) |
-
-The party's "current floor" for gacha odds, decline payouts and spell crafting limits is the highest floor among live (presented, unresolved) story beats. A lone Level 1 hero cannot comfortably beat a 1F Goblin Gatekeeper, but a coordinated party using terrain, reactions and consumables can; by around Level 3-4 characters begin to out-scale same-floor monsters.
-
----
-
-## Getting Started
+## 🚀 Getting Started
 
 ### Prerequisites
-- Node.js `>= 18.0.0` (verified on Node `v20.16.0`)
+- **Node.js `>= 18.0.0`** (verified on Node `v20+`)
+- Optional for free self-hosting: **[`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)** (`winget install --id Cloudflare.cloudflared`)
 
-### Install, Build & Run Production Server
+### Option A: One-Click Self-Hosting with Cloudflare Tunnel (Free, Windows)
+1. Copy `.env.example` to `.env` and set your `DM_PASSCODE` (and optional `GEMINI_API_KEY`):
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+2. Install dependencies once and launch:
+   ```powershell
+   npm install
+   .\host-cloudflare.ps1
+   ```
+3. Share the generated `https://*.trycloudflare.com` URL with your players. Press `Ctrl+C` when your session ends (use `.\host-cloudflare.ps1 -Rebuild` after pulling updates).
+
+> **Migrating an existing campaign?** Open **DM Sanctum → Session → Campaign Backup & Migration** to export a full `.json` backup (including player accounts, passwords, and uploaded portraits) and import it on your new host in 1 click.
+
+### Option B: Local Production Run
 ```bash
 npm install
 npm run build
 npm start
 ```
-Open `http://localhost:3456` (or `http://<your-local-IP>:3456` on other devices on the same network).
+Open `http://localhost:3456` (or `http://<your-local-IP>:3456` on devices on your LAN).
 
-### Development Mode
-Run the backend watcher and Vite dev server (`http://localhost:5173`, proxied to `:3456`) in two terminals:
+### Option C: Development Mode
+Run the Fastify watcher and Vite dev server (`http://localhost:5173`, proxied to `:3456`) in two terminals:
 ```bash
 npm run dev:server
 npm run dev:client
@@ -309,15 +140,131 @@ npm run dev:client
 npm run typecheck
 npm test
 ```
-(`npm test` runs `tsx tests/integration.test.ts` across all 55 suites: shared rules/determinism, `JsonStateRepository` atomic persistence & backup recovery, HttpOnly cookie RBAC & security headers, per-player Observe masking, tactical terrain & elemental combos, Biome Cities & politics, DM Forges, 6 Special Dungeon Chests, Tower Laws & Constellations, Session Chronicle MVP Studio, Combat Integrity, Session Generator, Settlement Build Beat, Exploration Hub / Job Awakening / Camp Merchant, Region Arc / Beat Completion Unlocks / Builder Pacts / Founding Spawn City, Chapter 1 Playtest P0/P1/P2 regressions, Main Quests / Naming Poll / Royal Turn-Ins / Settlement Cutscenes, and Pets / Treats / Evolution / In-Combat Taming / Summoned Familiars / AI Familiars.)
+Runs **55 full-stack integration suites** (`tests/integration.test.ts`) plus **5 dedicated `v1.5` Jobs & Backup test suites** (`tests/jobs.*.test.ts`) covering RBAC, cookie auth, atomic persistence, backup export/import, combat, terrain combos, cities, quests, cutscenes, pets/familiars, and 5-tier job advancement.
 
 ---
 
-## Hosting (Render / Docker)
+## ☁️ Cloud Hosting (Docker / Render)
+
 1. Push this repository to GitHub (`main`).
-2. On **Render**, create a **Blueprint** (`render.yaml`, runs `npm ci && npm run build` and `npm start`) or deploy with the multi-stage [Dockerfile](Dockerfile).
-3. Configure environment variables:
+2. Deploy via **Render Blueprint** (`render.yaml`) or any container host using the multi-stage [Dockerfile](Dockerfile).
+3. Set environment variables:
    - `NODE_ENV=production`
-   - `DM_PASSCODE` (your Dungeon Master passcode)
-   - `SESSION_SECRET` (auto-generated in `render.yaml` or any random 32+ char secret)
-   - `GEMINI_API_KEY` (optional — enables AI Imagen portrait generation)
+   - `DM_PASSCODE` — your Dungeon Master login passcode
+   - `SESSION_SECRET` — random 32+ character secret for signing `HttpOnly` cookies
+   - `GEMINI_API_KEY` *(optional)* — enables AI portrait art, AI Dream-Job Crafter, and LitRPG Session Narrator
+   - `GOOGLE_DOC_WEBHOOK_URL` & `GOOGLE_DOC_WEBHOOK_SECRET` *(optional)* — enables 1-click Google Doc chronicle export via [chronicle-webhook.gs](docs/google-apps-script/chronicle-webhook.gs)
+
+---
+
+## ⚖️ Balance: "Tower-Hard Ascent" Curve
+
+All tuning constants live in [`shared/balance.ts`](shared/balance.ts) as a single source of truth for both server enforcement and client previews.
+
+| Lever | Early Game (Lv 1) | Growth |
+| :--- | :--- | :--- |
+| **Starting Stats** | `24 HP`, `15 MP`, `3 Spaces` Move, all attributes `10`, `6` free stat pts, `60G`, `1` Mana Stone, 2 Healing Vials | `VIT` = `+2 Max HP`, `INT` = `+1 Max MP`; Move scales with `AGI` (`+1` / 4 AGI > 10) & Floor (`+1` at 5F, `+2` at 15F…) |
+| **Stat Modifier** | `floor((SCORE - 10) / 3) + floor(SCORE / 30)` (`16 → +2`) | Scales sharply late (`20 → +3`, `100 → +33`) |
+| **Damage** | `max(1, RAW_DMG * CRIT_MULT + STAT_MOD + floor(LEVEL / 3) - TARGET_DR)` | `+1` damage every 3 character levels |
+| **Level-Up** | XP to next level = `100 + (level - 1) * 60` | `+2` stat pts (`+3` every 3rd level), `+5 Max HP` (+VIT mod), `+2 Max MP`, `+1` Passive Ticket |
+| **Monsters** | Bestiary presets are Floor 1 baselines | `+22%` HP/floor, `+1 AC / 2 floors`, `+1 DR / 3 floors`, `+0.8` atk/floor, `+1.5` dmg/floor |
+| **Combat & Accuracy** | `d20 + STAT_MOD + WEAPON_BONUS + floor(LEVEL / 4)` vs AC | Nat `1` auto-misses (ranged friendly-fire risk), crit auto-hits, `+1` accuracy every 4 levels |
+| **Resources & Rest** | Spell MP cost = `ceil(avg damage / 2)` (no resting mid-combat) | Post-combat **Rest Spots** restore `+50%` Max HP & MP once monsters are cleared |
+
+---
+
+## 🏗️ Tech Stack & Project Structure
+
+- **Backend:** TypeScript 5 + Fastify 5 (`@fastify/cookie`, `@fastify/helmet`, `@fastify/rate-limit`, `@fastify/compress`, `@fastify/static`, `zod`) + SSE (`/api/events`) + atomic `JsonStateRepository`.
+- **Frontend:** React 18 + TypeScript + Vite 6 + HTML5 Canvas (`client/src/`) + Plain Global CSS (`:root` design tokens).
+- **Shared Domain Layer:** Single source of truth (`shared/`) for types, safe recursive-descent formula evaluation, gacha pools, 5-tier job graphs, companion catalogs, floor scaling, and seeded terrain.
+
+```text
+dnd-vtt/
+├── shared/                     # Consolidated domain logic shared by server & client
+│   ├── types.ts                # Core interfaces (GameState, Character, Monster, StoryBeat, Session)
+│   ├── formulas.ts             # Safe formula parser, grid/line math, getArenaCellPx
+│   ├── rules.ts                # Floor scaling, spell clamping, locks, AC/DR & stat helpers
+│   ├── balance.ts              # Tower-Hard Ascent tuning, effect modifiers & round limits
+│   ├── jobs.ts                 # 5-tier Job Graph (4 Starters + 8 pure + 6 hybrids), Mastery/XP & Passives
+│   ├── companions.ts           # Pet, Familiar & Treat catalogs, evolution, taming & BFS placement
+│   ├── passiveSkills.ts        # 200-skill 7-tier gacha catalog & bonus summarizer
+│   ├── settlements.ts          # Building blueprints, 2D clearing/city plots & crafting recipes
+│   ├── settlementCutscenes.ts  # Cutscene presets, limping/blood-drip metadata & quest extractor
+│   ├── terrain.ts              # Deterministic seeded arena terrain generator
+│   └── tokenIcons.ts           # Monster & NPC vector icon registry & archetype matching
+├── server/src/                 # Fastify backend
+│   ├── auth/                   # scrypt passwords & HMAC-SHA256 HttpOnly cookie sessions
+│   ├── routes/                 # /health, /api/auth/*, /api/state, /api/events, /api/action, /api/admin/*-backup
+│   ├── actions/                # Zod-validated handlers (session, combat, character, item, map, story, quest, companion, job)
+│   ├── services/               # dice, art, deities, aiDm, narrator, beatUnlocks, crafters, jobEngine, terrainEffects
+│   ├── realtime/               # Role- & character-filtered SSE broadcaster
+│   └── store/                  # initialState, filterState/per-player masking, JsonStateRepository
+├── client/                     # React + Vite frontend
+│   ├── public/assets/          # Painted biome arenas, walkable city districts, portraits & terrain sprites
+│   └── src/
+│       ├── context/            # VttContext (cookie bootstrap, SSE sync, toasts, modals)
+│       ├── canvas/             # Scaled canvas coords, walkMotion, arenaFx, Tower/Beat/Settlement renderers
+│       ├── components/         # auth/, onboarding/, player/, dm/, arena/, modals/, common/
+│       └── styles/             # base.css (:root tokens), login.css, layout.css, game.css, modules/
+├── tests/
+│   ├── integration.test.ts     # 55 full-stack production suites
+│   └── jobs.*.test.ts          # Unit, migration, JobEngine, RBAC, anti-cheese & backup round-trip tests
+├── host-cloudflare.ps1         # One-click Windows Cloudflare Quick Tunnel hosting script
+├── Dockerfile / render.yaml    # Production container & Render Web Service blueprints
+└── docs/                       # Screenshots, design specs & Google Apps Script webhook
+```
+
+---
+
+## 📜 Release History
+
+<details>
+<summary><strong>v1.5.1 — Self-Hosting, Full Campaign Backup & Live-Table Polish</strong></summary>
+
+- Added **DM-only Full Campaign Backup Export & Import** (`GET /api/admin/export-backup`, `POST /api/admin/import-backup`, and **DM Sanctum → Session** UI) bundling `state.json` (with `passwordHash` intact) and all `uploads/` portraits with strict filename validation and automatic pre-import backups.
+- Added **`host-cloudflare.ps1`** & `.env.example` for zero-cost one-click Windows self-hosting over Cloudflare Quick Tunnels.
+- Fixed DM **Tower Map → Present / Hide** beat toggle action type (`story_action`) and completed full-app release-readiness & manga/RPG visual polish pass.
+
+</details>
+
+<details>
+<summary><strong>v1.5 — 5-Tier Job Advancement, Archer Class, Skill Mastery & DM Job Forge</strong></summary>
+
+- Added **Archer** as a 4th Starter Job alongside Warrior, Healer, and Mage, plus a full **5-Tier Job Graph** (`Lv 10 / 20 / 30 / 40 / 50`) with 8 pure branches and **6 built-in Hybrids** (*Spellblade, War Cleric, Blade Dancer, Arcane Archer, Field Warden, Mystic Sage*).
+- Added combat-only **Use-Based Skill Mastery** (`Rank 1 = 0.80× → Rank 10 = 1.50×`), per-job-level deterministic stat growth, **2 mechanical Job Passives per tier** wired into `computePassiveModifiers`, **Triple Breakthrough Gates** with Keep-on-Reset, DM **Job Change Offers**, and **DM Job Forge** (Gemini AI + Fast Local Draft + player-exclusive dream jobs).
+
+</details>
+
+<details>
+<summary><strong>v1.4 — Pets, Treats, 3-Stage Evolution, In-Combat Taming & Summoned Familiars</strong></summary>
+
+- Added permanent auto-growing **Pets** with 5-tier Merchant **Treats**, Intimacy (`1–10`), 3-stage evolution (**Base → Awakened → Sovereign**), **In-Combat Taming** (`≤30% HP`), and owner-down auto-retreat.
+- Added 6 elemental Grimoire **Summon Spells** & Monster-Summoned **Familiars** with own Initiative turns, level-scaled active caps, direct AC/DR combat resolution, automatic Player HUD companion takeover, **DM Companions Forge**, and **AI Familiars** toggle.
+- Hardened production SSE (`X-Accel-Buffering: no`, `trustProxy: true`, mobile auto-resync) and lazy-loaded DM/Player bundles (`1,480 kB → 411 kB`).
+
+</details>
+
+<details>
+<summary><strong>v1.3 — Campaign Main Quests, Settlement Cutscenes & Modern RPG UI Polish</strong></summary>
+
+- Added multi-floor **Campaign Main Quests** (`1F → 100F`) with pinned Active Quest Bar, **Settlement Creation Main Quest #1** + 2-stage **City Naming Poll**, deferred **Radiakins Royal Turn-Ins**, and **Settlement Cutscenes** with DM spoiler-masked staging, limping motion, and blood-drip trails.
+- Upgraded visual polish with `Rajdhani` display typography, `tabular-nums`, uniform stroke SVGs, mobile bottom-sheet modals, and rebalanced monster-kill victory totals.
+
+</details>
+
+<details>
+<summary><strong>v1.1–v1.2.1 — Settlement Build Beat, Exploration Hubs, Region Arcs & Builder Pacts</strong></summary>
+
+- Added **Planned Multi-Beat Session Generator**, **Settlement Build Beat** founding mini-game, **Exploration Hubs** with linked child-beat round-trips, **Camp Merchant**, **Region City Auto-Linking**, **Idempotent Beat Completion Unlocks**, **Allied Builder Pacts**, and **Founding Spawn City** progression.
+
+</details>
+
+<details>
+<summary><strong>v0.6–v1.0 — Tactical Arena, Opposed Clash, Biome Cities, Special Chests, Tower Laws & Chronicle</strong></summary>
+
+- **v1.0:** Walkable 2D Biome Cities & politics, painted biome arenas & terrain combos, mobile DM Forges, **6 Special Dungeon Chests** with Web Audio reveal fanfare, **6 Live Tower Laws**, Constellation Sponsor System, and DM Session Gateway.
+- **v0.8–v0.9:** `PER`-scaled ranged combat with LoS/cover/Nat 1 friendly fire, live procedural arena FX, mobile-first DM Sanctum dock, Lossless Session Chronicle + LitRPG AI Narrator + Google Doc export, and 0-building Settlement workshops.
+- **v0.6–v0.7.1:** Mobile-first `100dvh` Combat HUD, 3-column Attack Roll modal, streamlined 3-choice Opposed Clash (Parry Stun + Counter Bleed + VIT Block), per-player Observe LoS fog-of-info, Dota 2-style `SegmentedBar` vitals, BFS pathfinding, 10+ buffs/debuffs, and vector unit icons.
+
+</details>
