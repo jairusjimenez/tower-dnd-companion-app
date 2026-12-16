@@ -1,7 +1,9 @@
 node_modules/
 dist/
+.env
 data/state.json
 data/backups/
+data/uploads/
 data/.session-secret
 .DS_Store
 *.log
