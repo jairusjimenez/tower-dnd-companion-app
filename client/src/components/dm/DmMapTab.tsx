@@ -1072,7 +1072,7 @@ export function DmMapTab({
                                     type="button"
                                     className={`btn btn-xs ${b.presented ? 'btn-outline' : 'btn-cyan'}`}
                                     onClick={() =>
-                                      sendAction('story_beat', {
+                                      sendAction('story_action', {
                                         subAction: b.presented ? 'hide_beat' : 'present_beat',
                                         beatId: b.id,
                                       })
