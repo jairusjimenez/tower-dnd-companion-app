@@ -16,6 +16,7 @@ import {
   SwordsIcon,
   UserIcon,
 } from '../Icons';
+import { isChestAudioMuted, setChestAudioMuted } from '../../utils/chestAudio';
 
 type PlayerTab = 'stats' | 'inventory' | 'magic' | 'settlement' | 'map';
 
@@ -41,6 +42,7 @@ export function PlayerView() {
   const [visitedTabs, setVisitedTabs] = useState<Set<PlayerTab>>(() => new Set(['stats']));
   const [jobModalOpen, setJobModalOpen] = useState(false);
   const [questModalOpen, setQuestModalOpen] = useState(false);
+  const [sfxMuted, setSfxMuted] = useState<boolean>(() => isChestAudioMuted());
 
   useEffect(() => {
     if (requestedNavTab === 'settlement') {
@@ -77,17 +79,18 @@ export function PlayerView() {
   }, [isLive, showOnboarding, activeBeat?.id, lastAutoOpenedBeatId, setLastAutoOpenedBeatId, setActiveBeatDetailId]);
 
   const mainQuests = state?.mainQuests || [];
+  const completedMainQuestsCount = mainQuests.filter((q) => q.status === 'completed').length;
   const pinnedQuest = useMemo(
     () =>
-      mainQuests.find((q) => q.id === state?.activeMainQuestId) ||
+      mainQuests.find((q) => q.id === state?.activeMainQuestId && q.status === 'active') ||
       mainQuests.find((q) => q.status === 'active') ||
-      mainQuests[0] ||
       null,
     [mainQuests, state?.activeMainQuestId],
   );
   const nextObjective =
     pinnedQuest?.objectives.find((o) => !o.completed)?.text ||
-    (pinnedQuest?.status === 'completed' ? 'Completed — check Quest Journal' : pinnedQuest?.objectives[0]?.text || 'Open Quest Journal');
+    pinnedQuest?.objectives[0]?.text ||
+    'Open Quest Journal';
   const questDoneCount = pinnedQuest ? pinnedQuest.objectives.filter((o) => o.completed).length : 0;
   const questTotalCount = pinnedQuest ? pinnedQuest.objectives.length : 0;
   const isCorruptionQuest = Boolean(pinnedQuest?.factionTag && /corruption/i.test(pinnedQuest.factionTag));
@@ -130,6 +133,9 @@ export function PlayerView() {
                 <span id="p-top-rank" className="tag tag-cyan">
                   {ch.rank} &bull; Lv {ch.level}
                 </span>
+                <span className="tag tag-outline">
+                  {ch.race || 'Human'} &bull; {ch.className || 'Adventurer'}
+                </span>
                 <span id="p-session-pill" className={`phero-live-pill ${isLive ? 'is-live' : 'is-paused'}`}>
                   <span className="phero-live-dot" aria-hidden="true" />
                   {isLive ? 'Live' : 'Paused'}
@@ -147,6 +153,20 @@ export function PlayerView() {
               </div>
             </div>
             <div className="phero-actions">
+              <button
+                type="button"
+                id="btn-p-sfx-toggle"
+                className="btn btn-xs btn-outline phero-action-btn"
+                aria-label={sfxMuted ? 'Unmute Sound Effects' : 'Mute Sound Effects'}
+                title={sfxMuted ? 'SFX Muted — Click to Unmute' : 'SFX On — Click to Mute'}
+                onClick={() => {
+                  const next = !sfxMuted;
+                  setChestAudioMuted(next);
+                  setSfxMuted(next);
+                }}
+              >
+                <span className="phero-action-label">{sfxMuted ? 'SFX Off' : 'SFX On'}</span>
+              </button>
               <button
                 type="button"
                 id="btn-open-account-modal"
@@ -188,7 +208,7 @@ export function PlayerView() {
           )}
         </div>
 
-        {pinnedQuest && (
+        {pinnedQuest ? (
           <button
             type="button"
             id="p-active-quest-bar"
@@ -215,9 +235,9 @@ export function PlayerView() {
               {pinnedQuest.xpReward > 0 && (
                 <span className="tag tag-gold">+{pinnedQuest.xpReward} XP</span>
               )}
-              {pinnedQuest.status === 'completed' || (questTotalCount > 0 && questDoneCount >= questTotalCount) ? (
+              {questTotalCount > 0 && questDoneCount >= questTotalCount ? (
                 <span className="tag tag-green rpg-callout-pulse-green">
-                  ✓ {questTotalCount > 0 ? `${questDoneCount}/${questTotalCount}` : 'Complete'}
+                  ✓ {questDoneCount}/{questTotalCount}
                 </span>
               ) : questTotalCount > 0 ? (
                 <span className="tag tag-outline">
@@ -229,7 +249,29 @@ export function PlayerView() {
               </span>
             </div>
           </button>
-        )}
+        ) : mainQuests.length > 0 ? (
+          <button
+            type="button"
+            id="p-active-quest-bar"
+            className="pquest-bar readonly-allow"
+            onClick={() => setQuestModalOpen(true)}
+          >
+            <div className="pquest-main">
+              <span className="tag tag-green" style={{ flexShrink: 0 }}>
+                <ScrollIcon size={14} />
+                <span>QUEST JOURNAL</span>
+              </span>
+              <span className="small pquest-obj">
+                All active main quests completed ({completedMainQuestsCount} completed)
+              </span>
+            </div>
+            <div className="pquest-meta">
+              <span className="small pquest-journal-link">
+                Journal ({mainQuests.length}) ▸
+              </span>
+            </div>
+          </button>
+        ) : null}
       </header>
 
       {((state.mechanics?.activeLaws || []).length > 0 || state.mechanics?.activeDivineEdict) && (
@@ -240,7 +282,8 @@ export function PlayerView() {
             if (!meta) return null;
             return (
               <span key={lawId} className={`tag ${meta.badgeClass}`} title={meta.summary}>
-                {meta.icon} {meta.label}
+                <FlameIcon size={12} />
+                <span>{meta.label}</span>
               </span>
             );
           })}

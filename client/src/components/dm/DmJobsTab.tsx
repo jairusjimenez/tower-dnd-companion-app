@@ -133,7 +133,11 @@ export function DmJobsTab() {
                 }
               >
                 <UiSymbolIcon symbol={st.icon} hint={st.id} size={13} />{' '}
-                {isUnlocked ? `${st.name} Unlocked ✓` : `Unlock ${st.name}`}
+                {busyKey === `unlock-${st.id}`
+                  ? `Unlocking ${st.name}...`
+                  : isUnlocked
+                    ? `${st.name} Unlocked ✓`
+                    : `Unlock ${st.name}`}
               </button>
             );
           })}

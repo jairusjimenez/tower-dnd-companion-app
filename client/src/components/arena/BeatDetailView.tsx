@@ -169,7 +169,7 @@ export function BeatDetailView() {
       npcName: npcTok.name,
       npcRole: npcTok.npcRole || 'NPC',
       iconId: npcTok.iconId,
-      dialogue: npcTok.dialogue || 'Greetings, Climber.',
+      dialogue: npcTok.dialogue || 'Greetings, Adventurer.',
       rewardType: npcTok.rewardType,
       rewardXp: npcTok.rewardXp,
       rewardGold: npcTok.rewardGold,

@@ -316,10 +316,11 @@ export function VttProvider({ children }: { children: React.ReactNode }) {
     if (activeBeatIdRef.current && !toast.isDmBroadcast) {
       return;
     }
-    setToasts((prev) => [entry, ...prev].slice(0, 3));
+    setToasts((prev) => [entry, ...prev].slice(0, 2));
+    const ttlMs = toast.isDmBroadcast || entry.category === 'combat' || entry.category === 'loot' ? 5000 : 3800;
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 5000);
+    }, ttlMs);
   }, []);
 
   const disconnectSse = useCallback(() => {

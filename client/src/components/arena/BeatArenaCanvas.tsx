@@ -148,7 +148,7 @@ export function useBeatPlayerCellAction() {
           setActiveObserveResult({
             kind: 'player',
             title: tok.name,
-            subtitle: unit ? `Lv ${unit.level} ${unit.className || 'Climber'}` : 'Allied Unit',
+            subtitle: unit ? `Lv ${unit.level} ${unit.className || 'Adventurer'}` : 'Allied Unit',
             x,
             y,
             iconId: tok.iconId,
@@ -212,7 +212,7 @@ export function useBeatPlayerCellAction() {
         const me = state.characters?.[session.characterId];
         const perMod = computeStatModifier(Number(me?.stats?.PER ?? 10), state.mechanics, me);
         const rollRes = await sendAction<{ roll?: { total: number; formula: string } }>('roll_dice', {
-          rollerName: me?.name || 'Climber',
+          rollerName: me?.name || 'Adventurer',
           formula: '1d20',
           modifier: perMod,
           label: 'Observe (PER)',

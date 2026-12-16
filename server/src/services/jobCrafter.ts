@@ -181,7 +181,9 @@ export function buildLocalCustomJobDraft(input: CustomJobCraftInput): JobDefinit
   const description =
     cleanConcept.toLowerCase() === name.toLowerCase()
       ? `A Tier ${tier} ${archLabel} discipline forged in the Tower, blending ${element} arts with signature combat mastery.`
-      : `${name}: ${cleanConcept}`;
+      : cleanConcept.toLowerCase().startsWith(name.toLowerCase())
+        ? cleanConcept
+        : `${name}: ${cleanConcept}`;
 
   return {
     id,

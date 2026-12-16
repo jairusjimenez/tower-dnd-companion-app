@@ -418,7 +418,7 @@ export function StoryPromptModal() {
                 </div>
               ) : (
                 <div className="muted small">
-                  No player answers submitted yet. Waiting for climbers to respond...
+                  No player answers submitted yet. Waiting for Adventurers to respond...
                 </div>
               )}
 

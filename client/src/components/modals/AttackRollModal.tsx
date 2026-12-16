@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { scaleSpellForLevel, type MonsterDefeatSummary } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 import { SegmentedBar } from '../common/SegmentedBar';
+import { playCombatHitSfx, playCombatMissSfx } from '../../utils/chestAudio';
 
 interface AttackRollInfo {
   natural: number;
@@ -25,6 +26,7 @@ interface DamageRollInfo {
   weakSpotBonus: number;
   targetDr: number | null;
   critMult: number;
+  masteryMult?: number;
 }
 
 interface DamageRes {
@@ -33,6 +35,7 @@ interface DamageRes {
   hit?: boolean;
   summary?: string;
   finalDamage?: number;
+  mpSpent?: number;
   friendlyFire?: boolean;
   targetsHit?: string[];
   attackRoll?: AttackRollInfo | null;
@@ -57,9 +60,16 @@ interface TrioBreakdown {
 function buildDamageSubText(dmg: DamageRollInfo | null | undefined): string {
   if (!dmg) return 'Weapon / Skill';
   const diceStr = dmg.rolls.length > 0 ? `[${dmg.rolls.join('+')}]` : String(dmg.diceTotal);
-  if (dmg.modifier > 0) return `Dice ${diceStr} + ${dmg.modifier}`;
-  if (dmg.modifier < 0) return `Dice ${diceStr} - ${Math.abs(dmg.modifier)}`;
-  return `Dice ${diceStr}`;
+  const base =
+    dmg.modifier > 0
+      ? `Dice ${diceStr} + ${dmg.modifier}`
+      : dmg.modifier < 0
+        ? `Dice ${diceStr} - ${Math.abs(dmg.modifier)}`
+        : `Dice ${diceStr}`;
+  if (typeof dmg.masteryMult === 'number' && Math.abs(dmg.masteryMult - 1) > 0.001) {
+    return `${base} × ${dmg.masteryMult.toFixed(2)} Mastery`;
+  }
+  return base;
 }
 
 function buildFinalSubText(dmg: DamageRollInfo | null | undefined): string {
@@ -204,6 +214,7 @@ export function AttackRollModal() {
           : 'Auto-hit';
 
         if (res?.miss) {
+          playCombatMissSfx();
           setLanded(false);
           setMissed(true);
           setAccCubeText(String(atk?.natural ?? 'MISS'));
@@ -224,6 +235,9 @@ export function AttackRollModal() {
             if (atk.breakdown.includes('Point-Blank -')) {
               pills.push({ label: 'Point-Blank -2', tone: 'gold' });
             }
+          }
+          if (res?.mpSpent && res.mpSpent > 0) {
+            pills.push({ label: `-${res.mpSpent} MP`, tone: 'purple' });
           }
           if (res?.friendlyFire && res.ally) {
             pills.push({ label: `${res.finalDamage ?? 0} Friendly Fire`, tone: 'crimson' });
@@ -247,6 +261,7 @@ export function AttackRollModal() {
         setLanded(true);
         setMissed(false);
         setIsCritHit(Boolean(atk?.crit));
+        playCombatHitSfx(Boolean(atk?.crit));
         setAccCubeText(String(atk?.natural ?? '✓'));
         setDmgCubeText(String(res?.damageRoll?.rawTotal ?? res?.finalDamage ?? 0));
         setFinalCubeText(String(res?.finalDamage ?? 0));
@@ -264,7 +279,9 @@ export function AttackRollModal() {
             note: `Struck ally ${res.ally.name} (HP: ${res.ally.hp}/${res.ally.maxHp}).`,
           });
         } else {
-          const dmgType = attackRollRequest.damageTypeOverride || attackRollRequest.wep?.damageType || 'Physical';
+          const dmgType = sp
+            ? (sp.element || sp.damageType || 'Arcane')
+            : (attackRollRequest.damageTypeOverride || attackRollRequest.wep?.damageType || 'Physical');
           const showExact = session?.role === 'dm' || Boolean(res?.monster?.observedByViewer);
           const pills: ResultPill[] = [];
           if (atk) {
@@ -324,6 +341,11 @@ export function AttackRollModal() {
         setAccCubeText('!');
         setDmgCubeText('!');
         setFinalCubeText('!');
+        setTrioSub({
+          accSub: 'Blocked',
+          dmgSub: 'No roll',
+          finalSub: 'Not executed',
+        });
         setResultInfo({
           title: 'Attack Failed',
           pills: [],
@@ -344,7 +366,9 @@ export function AttackRollModal() {
   const { monTok, me, wep, skillName, spell: rawSpell, isSelfSpell, onComplete } = attackRollRequest;
   const spell = rawSpell ? scaleSpellForLevel(rawSpell, me?.level || 1) : undefined;
   const formula = spell ? (spell.damageDice && spell.damageDice !== '0' ? spell.damageDice : 'Support') : (attackRollRequest.diceFormulaOverride || wep?.damageDice || '1d6');
-  const dmgType = attackRollRequest.damageTypeOverride || wep?.damageType || 'Physical';
+  const dmgType = spell
+    ? (spell.element || spell.damageType || 'Arcane')
+    : (attackRollRequest.damageTypeOverride || wep?.damageType || 'Physical');
   const wepName = spell
     ? `${spell.element || spell.damageType || 'Arcane'} • ${spell.mpCost} MP`
     : skillName

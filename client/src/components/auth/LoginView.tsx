@@ -90,7 +90,7 @@ export function LoginView() {
         if (res.firstTimeActivated) {
           pushLocalToast({
             title: 'ACCOUNT ACTIVATED',
-            message: 'Password saved! Customize your portrait and review your Tower objective before entering.',
+            message: 'Password saved! Review your identity, loadout, and portrait before entering the Tower.',
             category: 'info',
           });
         }
@@ -135,55 +135,60 @@ export function LoginView() {
     <>
       <main id="login-view" className={`view active ${denied ? 'login-denied' : ''}`}>
         <div className="login-stage">
+          <div className="login-spire-backdrop" aria-hidden="true" />
           <svg className="tower-bg-art" viewBox="0 0 800 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
             <defs>
               <radialGradient id="towerAura" cx="50%" cy="32%" r="55%">
                 <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.28" />
-                <stop offset="45%" stopColor="#6366f1" stopOpacity="0.12" />
+                <stop offset="45%" stopColor="#6366f1" stopOpacity="0.14" />
                 <stop offset="100%" stopColor="#070b14" stopOpacity="0" />
               </radialGradient>
-              <linearGradient id="spireBeam" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#7dd3fc" stopOpacity="0.7" />
-                <stop offset="50%" stopColor="#38bdf8" stopOpacity="0.18" />
-                <stop offset="100%" stopColor="#070b14" stopOpacity="0" />
-              </linearGradient>
             </defs>
             <rect width="800" height="900" fill="url(#towerAura)" />
-            <polygon points="400,45 480,860 320,860" fill="url(#spireBeam)" opacity="0.22" />
-            <polygon points="400,90 432,860 368,860" fill="#0b1426" stroke="#38bdf8" strokeOpacity="0.28" strokeWidth="1.2" />
-            <line x1="400" y1="30" x2="400" y2="880" stroke="#7dd3fc" strokeOpacity="0.35" strokeWidth="1.5" strokeDasharray="6 8" />
             <g className="rune-ring" transform="translate(400 280)">
-              <circle r="210" fill="none" stroke="#38bdf8" strokeOpacity="0.18" strokeWidth="1" strokeDasharray="12 8" />
-              <circle r="155" fill="none" stroke="#a855f7" strokeOpacity="0.2" strokeWidth="1" strokeDasharray="4 10" />
+              <circle r="215" fill="none" stroke="#38bdf8" strokeOpacity="0.22" strokeWidth="1.2" strokeDasharray="12 8" />
+              <circle r="158" fill="none" stroke="#fbbf24" strokeOpacity="0.2" strokeWidth="1" strokeDasharray="4 10" />
             </g>
-            <circle className="mote mote-1" cx="220" cy="240" r="2.5" fill="#7dd3fc" />
-            <circle className="mote mote-2" cx="585" cy="210" r="2" fill="#c084fc" />
-            <circle className="mote mote-3" cx="290" cy="540" r="2" fill="#38bdf8" />
-            <circle className="mote mote-4" cx="520" cy="590" r="2.5" fill="#fbbf24" />
+            <circle className="mote mote-1" cx="210" cy="240" r="2.5" fill="#7dd3fc" />
+            <circle className="mote mote-2" cx="590" cy="205" r="2.2" fill="#c084fc" />
+            <circle className="mote mote-3" cx="285" cy="545" r="2" fill="#38bdf8" />
+            <circle className="mote mote-4" cx="525" cy="595" r="2.5" fill="#fbbf24" />
+            <circle className="mote mote-5" cx="410" cy="145" r="2" fill="#fde68a" />
           </svg>
 
           <div className="login-shell">
             <header className="brand-banner">
+              <div className="login-system-kicker">
+                <span className="login-system-dot" aria-hidden="true" />
+                <span>[SYSTEM GATE &bull; FLOOR 1F]</span>
+              </div>
               <div className="tower-crest" aria-hidden="true">
-                <svg viewBox="0 0 64 64" width="46" height="46">
+                <svg viewBox="0 0 64 64" width="44" height="44">
                   <defs>
                     <linearGradient id="crestGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#e0f2fe" />
-                      <stop offset="50%" stopColor="#38bdf8" />
+                      <stop offset="0%" stopColor="#fef08a" />
+                      <stop offset="48%" stopColor="#38bdf8" />
                       <stop offset="100%" stopColor="#6366f1" />
                     </linearGradient>
                   </defs>
-                  <polygon points="32,4 44,54 20,54" fill="rgba(56,189,248,0.14)" stroke="url(#crestGrad)" strokeWidth="2" />
+                  <polygon points="32,4 44,54 20,54" fill="rgba(56,189,248,0.16)" stroke="url(#crestGrad)" strokeWidth="2" />
                   <line x1="32" y1="10" x2="32" y2="58" stroke="#7dd3fc" strokeWidth="1.6" />
-                  <polygon points="32,18 39,27 32,36 25,27" fill="#38bdf8" fillOpacity="0.4" stroke="#e0f2fe" strokeWidth="1.2" />
-                  <line x1="14" y1="54" x2="50" y2="54" stroke="#38bdf8" strokeWidth="2" strokeLinecap="round" />
+                  <polygon points="32,18 39,27 32,36 25,27" fill="#38bdf8" fillOpacity="0.45" stroke="#fef08a" strokeWidth="1.2" />
+                  <line x1="14" y1="54" x2="50" y2="54" stroke="#fbbf24" strokeWidth="2" strokeLinecap="round" />
                 </svg>
               </div>
               <h1>The Tower</h1>
-              <p className="brand-subtitle">DnD Companion App</p>
+              <p className="brand-subtitle">Crimson Sovereign Chronicles</p>
+              <p className="brand-lore">
+                The obsidian doors part. Step inside, awaken your Status Window, and ascend.
+              </p>
             </header>
 
             <section id="login-card" className="login-monolith">
+              <div className="login-window-tag">
+                <span>[ADVENTURER AUTHENTICATION]</span>
+                <strong>LIVE VTT</strong>
+              </div>
               <form id="player-login-form" className="stack-form" onSubmit={handleSubmit}>
                 <label htmlFor="login-identifier">
                   <span>Username or Email</span>
@@ -236,6 +241,9 @@ export function LoginView() {
                 <button type="submit" id="btn-login-submit" className="btn btn-cyan btn-lg btn-glow-cyan" disabled={submitting}>
                   {submitting ? 'Entering...' : 'Enter The Tower'}
                 </button>
+                <p className="small muted" style={{ textAlign: 'center', margin: '4px 0 0', fontSize: '0.78rem' }}>
+                  Dungeon Master? Enter your DM username or email to open the Sanctum.
+                </p>
               </form>
 
               {errorMsg && (

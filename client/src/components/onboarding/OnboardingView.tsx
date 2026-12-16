@@ -266,13 +266,13 @@ export function OnboardingView() {
               <div className="onb-identity-tiles">
                 <div className="onb-identity-tile is-active">
                   <span className="onb-tile-kicker">Race</span>
-                  <strong>Human</strong>
+                  <strong>{ch?.race || 'Human'}</strong>
                   <span className="onb-tile-meta">Tower Initiate</span>
                 </div>
                 <div className="onb-identity-tile is-active">
                   <span className="onb-tile-kicker">Role</span>
-                  <strong>Adventurer</strong>
-                  <span className="onb-tile-meta">Versatile Class</span>
+                  <strong>{ch?.className || 'Adventurer'}</strong>
+                  <span className="onb-tile-meta">Starting Path</span>
                 </div>
               </div>
 

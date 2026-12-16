@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { sampleWeightedPassive, type PassiveSkill, type PassiveTier } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
+import { playChestBurstFanfare, playGachaTickSfx } from '../../utils/chestAudio';
 
 interface GachaRollPayload {
   skill: PassiveSkill;
@@ -73,12 +74,19 @@ export function PassiveGachaModal() {
       track.style.transform = `translateX(-${targetX}px)`;
     });
 
+    const tickInterval = window.setInterval(() => {
+      playGachaTickSfx();
+    }, 240);
+
     const timer = window.setTimeout(() => {
+      window.clearInterval(tickInterval);
       setRevealed(true);
+      playChestBurstFanfare(data.tier || data.skill?.tier || 'Rare');
     }, 3550);
 
     return () => {
       window.cancelAnimationFrame(raf);
+      window.clearInterval(tickInterval);
       window.clearTimeout(timer);
     };
   }, [gachaModalOpen, data]);

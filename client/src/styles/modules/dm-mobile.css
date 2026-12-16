@@ -628,14 +628,15 @@
 .dmhud-turn-pills {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 5px;
   overflow-x: auto;
   scrollbar-width: none;
   flex: 1;
   min-width: 0;
-  padding: 0 10px 1px;
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%);
+  padding: 0 14px 1px 4px;
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 16px), transparent 100%);
 }
 
 .dmhud-turn-pills::-webkit-scrollbar {

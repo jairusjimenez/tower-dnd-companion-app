@@ -757,6 +757,12 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
   const { isRanged: weaponIsRangedForHit } = attackerChar ? getWeaponAttackInfo(attackerChar) : { isRanged: false };
   const isRanged = usedSkill?.rangeSpaces ? usedSkill.rangeSpaces > 1 : weaponIsRangedForHit;
 
+  // Deduct Combat Skill MP once turn/range/MP/stun checks pass (matches spell casting on miss or hit)
+  if (usedSkill && attackerChar && skillMpCost > 0) {
+    attackerChar.mp = Math.max(0, Number(attackerChar.mp || 0) - skillMpCost);
+    syncCharacterDerived(ctx, attackerChar.id);
+  }
+
   let attackRoll: {
     natural: number;
     total: number;
@@ -969,17 +975,12 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
         miss: true,
         hit: false,
         finalDamage: 0,
+        ...(skillMpCost > 0 ? { mpSpent: skillMpCost } : {}),
         attackRoll,
         monster: maskMonsterForRole(monster, ctx.state, ctx.role, ctx.characterId),
         logEntry: missEntry,
       };
     }
-  }
-
-  // Deduct Combat Skill MP once turn/range/MP checks pass
-  if (usedSkill && attackerChar && skillMpCost > 0) {
-    attackerChar.mp = Math.max(0, Number(attackerChar.mp || 0) - skillMpCost);
-    syncCharacterDerived(ctx, attackerChar.id);
   }
 
   let rawDamage = Number(payload.rawDamage ?? 0);
@@ -998,8 +999,10 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
   }
   const trackedAbilityId = usedSkill?.id || (payload.spellId ? String(payload.spellId) : undefined);
   const isTrackedJob = Boolean(attackerChar && trackedAbilityId && isTrackedJobAbility(attackerChar, trackedAbilityId));
+  let appliedMasteryMult = 1;
   if (attackerChar && isTrackedJob && rawDamage > 0) {
     const mult = getCharacterAbilityMasteryMultiplier(attackerChar, trackedAbilityId);
+    appliedMasteryMult = mult;
     rawDamage = Math.max(1, Math.round(rawDamage * mult));
   }
   rawDamage = Math.max(0, Math.round(rawDamage));
@@ -1531,6 +1534,7 @@ export function inflictDamageAction(ctx: ActionRequestContext, payload: Record<s
           weakSpotBonus: weakSpotBonusApplied,
           targetDr: isDm || attackerChar?.observedMonsterIds?.includes(monster.id) ? appliedTargetDr : null,
           critMult: isCrit ? appliedCritMult : 1,
+          masteryMult: appliedMasteryMult,
         }
       : null,
     monster: maskMonsterForRole(monster, ctx.state, ctx.role, ctx.characterId),

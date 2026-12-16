@@ -28,7 +28,7 @@ export function NpcDialogueModal() {
   const npcName = liveTok?.name || activeNpcDialogue.npcName;
   const npcRole = liveTok?.npcRole || activeNpcDialogue.npcRole || 'NPC';
   const iconId = liveTok?.iconId ?? activeNpcDialogue.iconId;
-  const dialogue = liveTok?.dialogue || activeNpcDialogue.dialogue || 'Greetings, Climber.';
+  const dialogue = liveTok?.dialogue || activeNpcDialogue.dialogue || 'Greetings, Adventurer.';
 
   const rewardType = liveTok?.rewardType ?? activeNpcDialogue.rewardType;
   const rewardXp = liveTok?.rewardXp ?? activeNpcDialogue.rewardXp ?? 0;

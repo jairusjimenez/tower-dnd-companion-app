@@ -31,6 +31,8 @@ import {
 } from '../Icons';
 import { StatInspectorModal, type InspectedStatTarget } from '../modals/StatInspectorModal';
 import { JobPickerModal } from '../modals/JobPickerModal';
+import { SystemAlertModal, type SystemAlertPayload } from '../modals/SystemAlertModal';
+import { playLevelUpSfx } from '../../utils/chestAudio';
 import { PlayerPetsSubTab } from './PlayerPetsSubTab';
 import { PlayerJobSubTab } from './PlayerJobSubTab';
 
@@ -109,6 +111,7 @@ export function PlayerStatsTab({
 
   const [subTab, setSubTab] = useState<StatsSubTab>('attributes');
   const [jobPickerMode, setJobPickerMode] = useState<'starter' | 'advance' | 'job_change' | null>(null);
+  const [levelUpAlert, setLevelUpAlert] = useState<SystemAlertPayload | null>(null);
   const [showFormula, setShowFormula] = useState(false);
   const [inspectKey, setInspectKey] = useState<InspectKey>(null);
   const [notesDraft, setNotesDraft] = useState(ch.notes || '');
@@ -442,12 +445,20 @@ export function PlayerStatsTab({
                   : `Need ${xpNext} XP to level up (${ch.xp || 0}/${xpNext})`
               }
               onClick={async () => {
+                const prevLv = ch.level;
                 const res = await sendAction<{ outcome?: { level: number } }>('level_up', { characterId: ch.id });
                 if (res?.outcome) {
-                  pushLocalToast({
-                    title: `LEVEL UP! LEVEL ${res.outcome.level}`,
-                    message: `${ch.name} reached Level ${res.outcome.level}! (+2 Stat Points & +1 Passive Skill Ticket)`,
-                    category: 'loot',
+                  playLevelUpSfx();
+                  setLevelUpAlert({
+                    kicker: '[SYSTEM • LEVEL UP!]',
+                    title: `Level ${res.outcome.level}`,
+                    subtitle: `${ch.name} ascended from Lv ${prevLv} → Lv ${res.outcome.level}.`,
+                    tone: 'gold',
+                    badges: [
+                      { label: '+2 Stat Points', tone: 'cyan' },
+                      { label: '+1 Passive Skill Ticket', tone: 'purple' },
+                    ],
+                    note: 'Allocate your new Stat Points in Attributes or draw a Passive Skill in the Passives tab.',
                   });
                 }
               }}
@@ -586,7 +597,7 @@ export function PlayerStatsTab({
       )}
 
       {/* UNIFIED SUB-TAB BAR (MATCHES ARCANE GRIMOIRE) */}
-      <div className="rpg-spell-tabs" role="tablist" aria-label="Character Sheet Sections">
+      <div className="rpg-spell-tabs pstats-subtabs" role="tablist" aria-label="Character Sheet Sections">
         <button
           type="button"
           role="tab"
@@ -1068,6 +1079,7 @@ export function PlayerStatsTab({
         defaultCharacterId={ch.id}
         onClose={() => setJobPickerMode(null)}
       />
+      <SystemAlertModal alert={levelUpAlert} onClose={() => setLevelUpAlert(null)} />
     </div>
   );
 }

@@ -90,7 +90,7 @@ export interface PlayerCombatHudProps {
 type ActiveSheet = 'none' | 'spells' | 'items' | 'info';
 type InfoTab = 'monsters' | 'turns' | 'feed' | 'scene';
 
-const DEFAULT_PLAYER_ZOOM = 1.5;
+const DEFAULT_PLAYER_ZOOM = 1;
 const MIN_ZOOM = 0.75;
 const MAX_ZOOM = 2.75;
 
@@ -748,6 +748,32 @@ export function PlayerCombatHud({
           </div>
         )}
 
+        {(() => {
+          const bossMon = (beat.arena?.tokens || [])
+            .filter((t) => t.type === 'monster')
+            .map((t) => (state.monsters || []).find((m) => m.id === t.id))
+            .find(
+              (m) =>
+                m &&
+                (m.hp === null || Number(m.hp) > 0) &&
+                (/boss|elite|dragon|monarch|lord|king|titan|guardian|sovereign/i.test(m.name) || Number(m.maxHp || 0) >= 100),
+            );
+          if (!bossMon || beat.status === 'resolved' || beat.status === 'failed') return null;
+          const showExact = bossMon.observedByViewer && bossMon.hp !== null && bossMon.maxHp;
+          const pct = showExact ? Math.max(0, Math.min(100, (Number(bossMon.hp) / Math.max(1, Number(bossMon.maxHp))) * 100)) : 100;
+          return (
+            <div id="beat-boss-hp-banner" className="boss-hp-banner">
+              <div className="boss-hp-head">
+                <span>BOSS &bull; {bossMon.name}</span>
+                <span>{showExact ? `${bossMon.hp} / ${bossMon.maxHp} HP` : bossMon.healthTier || 'Unobserved'}</span>
+              </div>
+              <div className="boss-hp-track">
+                <div className="boss-hp-fill" style={{ width: `${pct}%` }} />
+              </div>
+            </div>
+          );
+        })()}
+
         {hasSpiritsOfNatureBlessing(beat) && beat.status !== 'resolved' && beat.status !== 'failed' && (
           <div
             id="beat-spirits-blessing-banner"
@@ -774,9 +800,6 @@ export function PlayerCombatHud({
               </span>
             </div>
             <div className="reaction-actions">
-              <button type="button" className="btn btn-xs btn-crimson" onClick={() => resolveBeatReaction('counter')}>
-                Counter
-              </button>
               <button type="button" className="btn btn-xs btn-cyan" onClick={() => resolveBeatReaction('parry')}>
                 Parry
               </button>
@@ -786,10 +809,10 @@ export function PlayerCombatHud({
                 disabled={!affordableReactSpell}
                 onClick={() => resolveBeatReaction('spell')}
               >
-                Spell
+                Cast Spell
               </button>
               <button type="button" className="btn btn-xs btn-outline" onClick={() => resolveBeatReaction('accept')}>
-                Take Hit
+                Block
               </button>
             </div>
           </div>
@@ -915,50 +938,39 @@ export function PlayerCombatHud({
           </button>
         </div>
 
-        {/* Floating End Turn / AI Turn action */}
+        {/* Floating End Turn action */}
         {!isDead && (
           <div className="pcombat-endturn-wrap">
-            {beat.aiDmEnabled && activeCombatant?.type === 'monster' && !pendingReactionObj ? (
-              <button
-                type="button"
-                id="btn-beat-run-ai-dm"
-                className="btn btn-sm btn-purple pcombat-endturn-fab"
-                onClick={() => sendAction('initiative_action', { subAction: 'run_ai_dm', beatId: beat.id })}
-              >
-                Run AI Turn
-              </button>
-            ) : (
-              <button
-                type="button"
-                id="btn-beat-end-turn"
-                className={`btn btn-sm ${isMyCombatTurn || isCompanionTurn ? 'btn-gold' : 'btn-outline is-waiting'} pcombat-endturn-fab`}
-                disabled={!isMyCombatTurn && !isCompanionTurn}
-                onClick={async () => {
-                  setSheet('none');
-                  setSelectedSpell(null);
-                  setSelectedTameTreat(null);
-                  if (isCompanionTurn && activeCompanionId) {
-                    await sendAction('companion_combat_action', {
-                      subAction: 'end_turn',
-                      beatId: beat.id,
-                      companionId: activeCompanionId,
-                    });
-                    pushLocalToast({ title: 'COMPANION TURN ENDED', message: `${activeCompanionName} finished its turn.`, category: 'info' });
-                  } else {
-                    await sendAction('initiative_action', { subAction: 'end_turn', characterId, beatId: beat.id });
-                    pushLocalToast({ title: 'TURN ENDED', message: 'Passed turn to the next combatant.', category: 'info' });
-                  }
-                }}
-              >
-                <span className="pcombat-endturn-label">
-                  {isCompanionTurn
-                    ? `End ${activeCompanionName} Turn`
-                    : isMyCombatTurn
-                      ? 'End Turn'
-                      : `Wait (${activeCombatant?.name || 'Turn'})`}
-                </span>
-              </button>
-            )}
+            <button
+              type="button"
+              id="btn-beat-end-turn"
+              className={`btn btn-sm ${isMyCombatTurn || isCompanionTurn ? 'btn-gold' : 'btn-outline is-waiting'} pcombat-endturn-fab`}
+              disabled={!isMyCombatTurn && !isCompanionTurn}
+              onClick={async () => {
+                setSheet('none');
+                setSelectedSpell(null);
+                setSelectedTameTreat(null);
+                if (isCompanionTurn && activeCompanionId) {
+                  await sendAction('companion_combat_action', {
+                    subAction: 'end_turn',
+                    beatId: beat.id,
+                    companionId: activeCompanionId,
+                  });
+                  pushLocalToast({ title: 'COMPANION TURN ENDED', message: `${activeCompanionName} finished its turn.`, category: 'info' });
+                } else {
+                  await sendAction('initiative_action', { subAction: 'end_turn', characterId, beatId: beat.id });
+                  pushLocalToast({ title: 'TURN ENDED', message: 'Passed turn to the next combatant.', category: 'info' });
+                }
+              }}
+            >
+              <span className="pcombat-endturn-label">
+                {isCompanionTurn
+                  ? `End ${activeCompanionName} Turn`
+                  : isMyCombatTurn
+                    ? 'End Turn'
+                    : `Wait (${activeCombatant?.name || 'Turn'})`}
+              </span>
+            </button>
           </div>
         )}
 

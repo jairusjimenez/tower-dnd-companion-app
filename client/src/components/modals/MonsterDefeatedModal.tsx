@@ -1,5 +1,6 @@
 import { formatItemCategory, getItemCategoryTagClass, getItemTierTagClass } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
+import { SparklesIcon } from '../Icons';
 
 export function MonsterDefeatedModal() {
   const { defeatedMonster, setDefeatedMonster, arenaFxBusy, attackRollRequest, combatClashOpen } = useVtt();
@@ -87,8 +88,8 @@ export function MonsterDefeatedModal() {
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                <strong style={{ color: '#fbbf24' }}>
-                  📦 {defeatedMonster.chestDropped.name} Dropped!
+                <strong style={{ color: '#fbbf24', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <SparklesIcon size={15} /> {defeatedMonster.chestDropped.name} Dropped!
                 </strong>
                 <span className="tag tag-gold">{defeatedMonster.chestDropped.tier}</span>
               </div>

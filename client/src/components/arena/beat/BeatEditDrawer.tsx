@@ -480,7 +480,7 @@ export function BeatEditDrawer({ beat, onClose }: BeatEditDrawerProps) {
                     <label><span>Grid X (Col, 1-100)</span><input type="number" min={1} max={100} value={npcX} onChange={(e) => setNpcX(Number(e.target.value || 1))} /></label>
                     <label><span>Grid Y (Row, 1-100)</span><input type="number" min={1} max={100} value={npcY} onChange={(e) => setNpcY(Number(e.target.value || 1))} /></label>
                   </div>
-                  <label><span>Dialogue</span><input type="text" placeholder="Greetings, Climber..." value={npcDialogue} onChange={(e) => setNpcDialogue(e.target.value)} /></label>
+                  <label><span>Dialogue</span><input type="text" placeholder="Greetings, Adventurer..." value={npcDialogue} onChange={(e) => setNpcDialogue(e.target.value)} /></label>
                   <div className="grid-3">
                     <label>
                       <span>Talk Reward</span>

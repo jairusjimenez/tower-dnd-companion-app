@@ -887,7 +887,7 @@ export async function deityAction(ctx: ActionRequestContext, payload: Record<str
       alignment: String(d.alignment || 'Neutral').slice(0, 30),
       tenets: String(d.tenets || '').slice(0, 300),
       blessingName: String(d.blessingName || 'Patron Blessing').slice(0, 60),
-      blessingDescription: String(d.blessingDescription || 'Grants divine aid to faithful climbers.').slice(0, 300),
+      blessingDescription: String(d.blessingDescription || 'Grants divine aid to faithful Adventurers.').slice(0, 300),
       boonFormula: String(d.boonFormula || '+6 Divine Damage').slice(0, 60),
       miracleRangeSpaces: Math.max(1, Number(d.miracleRangeSpaces || 6)),
       favorCost: Math.max(1, Number(d.favorCost || 1)),

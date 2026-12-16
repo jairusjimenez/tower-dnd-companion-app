@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useVtt } from '../../context/VttContext';
 import { PolyhedralDieSvg } from '../common/DiceTrayStage';
+import { playCombatHitSfx, playCombatMissSfx, playDiceRollSfx } from '../../utils/chestAudio';
 
 export function DiceRollModal() {
   const { diceRollModal, setDiceRollModal } = useVtt();
@@ -18,6 +19,7 @@ export function DiceRollModal() {
     if (!diceRollModal) return;
     setRolling(true);
     setFlickerVal(Math.floor(Math.random() * Math.max(2, sides)) + 1);
+    playDiceRollSfx();
 
     const tick = window.setInterval(() => {
       setFlickerVal(Math.floor(Math.random() * Math.max(2, sides)) + 1);
@@ -26,6 +28,11 @@ export function DiceRollModal() {
     const timer = window.setTimeout(() => {
       window.clearInterval(tick);
       setRolling(false);
+      if (diceRollModal.isCrit || (sides >= 4 && Number(rawDie) === sides)) {
+        playCombatHitSfx(true);
+      } else if (diceRollModal.isFumble || (sides >= 4 && Number(rawDie) === 1)) {
+        playCombatMissSfx();
+      }
     }, 550);
 
     const autoClose = window.setTimeout(() => {

@@ -448,7 +448,13 @@ async function runTests(): Promise<void> {
     assert.strictEqual(updProfile.status, 200);
     assert.strictEqual(updProfile.data.character.name, 'Lyra Stormwind');
 
-    // First-time starter kit selection succeeds even while session + beat-1 are active, and second swap while locked is blocked
+    // Fresh campaign starts unlocked so newly onboarded Lv 1 players can allocate their 6 starting Stat Points
+    assert.strictEqual(isStatsAndEquipmentLocked(dmState0.data), false);
+
+    // Explicitly present beat-1 to verify combat-beat loadout locking: first-time starter kit selection succeeds while locked, second swap is blocked (403)
+    const presentBeat1 = await dm.action('story_action', { subAction: 'present_beat', beatId: 'beat-1' });
+    assert.strictEqual(presentBeat1.status, 200);
+
     const equipStarter = await heroPlayer.action('equipment_action', {
       characterId: heroCharId,
       subAction: 'choose_starter',

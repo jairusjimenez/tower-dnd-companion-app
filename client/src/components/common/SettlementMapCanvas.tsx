@@ -387,8 +387,10 @@ export function SettlementMapCanvas({
     await onWalkToTile?.(coords.x, coords.y);
   };
 
+  const isCutscenePlaying = Boolean(settlement.activeCutscene && settlement.activeCutscene.status === 'playing');
+
   return (
-    <div className="settlement-map-frame">
+    <div className={`settlement-map-frame${isCutscenePlaying ? ' settlement-cutscene-frame' : ''}`}>
       {cutsceneBannerVisible && settlement.activeCutscene && (
         <div role="status" className="settlement-cutscene-banner">
           <div className="settlement-cutscene-title ui-inline-head">

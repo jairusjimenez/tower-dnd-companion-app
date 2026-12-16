@@ -70,14 +70,17 @@ export function spawnMonsterAction(ctx: ActionRequestContext, payload: Record<st
   if (ctx.role !== 'dm') return { status: 403, error: 'Only the Dungeon Master can add monsters.' };
   const id = `mon-${Date.now().toString(36)}-${crypto.randomInt(10, 99)}`;
   const validFloors = (ctx.state.map.floors || []).map((f) => Number(f.number));
+  const hasExplicitFloor = payload.floor !== undefined && payload.floor !== null && Number.isFinite(Number(payload.floor));
   const requestedFloor = Math.trunc(Number(payload.floor || validFloors[validFloors.length - 1] || 1));
   const maxFloorNum = validFloors.length ? Math.max(...validFloors) : 1;
   const minFloorNum = validFloors.length ? Math.min(...validFloors) : 1;
-  const floor = validFloors.includes(requestedFloor)
+  const floor = hasExplicitFloor && requestedFloor >= 1
     ? requestedFloor
-    : requestedFloor > maxFloorNum
-      ? maxFloorNum
-      : minFloorNum;
+    : validFloors.includes(requestedFloor)
+      ? requestedFloor
+      : requestedFloor > maxFloorNum
+        ? maxFloorNum
+        : minFloorNum;
   const maxHp = Math.max(1, Number(payload.maxHp ?? payload.hp ?? 30));
   const ac = Number(payload.ac || 14);
   const dr = Number(payload.dr || 0);
@@ -634,7 +637,7 @@ export function monsterAttackAction(ctx: ActionRequestContext, payload: Record<s
 
   const strikeLabel = usedSkill ? `${mon.name} [${usedSkill.name}]` : mon.name;
   const isAoe = targetChars.length > 1;
-  const aoeSuffix = isAoe ? ` [AoE: ${areaLabel} • ${targetChars.length} climbers caught]` : '';
+  const aoeSuffix = isAoe ? ` [AoE: ${areaLabel} • ${targetChars.length} Adventurers caught]` : '';
 
   const rangedPenaltyParts: string[] = [];
   if (monRangedEval?.coverPenalty) rangedPenaltyParts.push(`Cover -${monRangedEval.coverPenalty}`);

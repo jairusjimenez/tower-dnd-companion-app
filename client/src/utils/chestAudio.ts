@@ -99,3 +99,84 @@ export function playChestBurstFanfare(tier = 'Common'): void {
     // ignore audio errors
   }
 }
+
+export function playDiceRollSfx(): void {
+  if (isChestAudioMuted()) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    [220, 295, 250, 340].forEach((freq, idx) => {
+      playTone(ctx, freq, idx * 0.055, 0.045, 'triangle', 0.06);
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export function playCombatHitSfx(isCrit = false): void {
+  if (isChestAudioMuted()) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    playTone(ctx, isCrit ? 110 : 145, 0, 0.14, 'sawtooth', isCrit ? 0.12 : 0.085);
+    playTone(ctx, isCrit ? 520 : 280, 0.02, 0.09, 'triangle', 0.08);
+    if (isCrit) {
+      playTone(ctx, 880, 0.06, 0.24, 'triangle', 0.09);
+      playTone(ctx, 1318.51, 0.11, 0.3, 'sine', 0.08);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function playCombatMissSfx(): void {
+  if (isChestAudioMuted()) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    playTone(ctx, 210, 0, 0.08, 'sine', 0.05);
+    playTone(ctx, 155, 0.05, 0.1, 'sine', 0.045);
+  } catch {
+    // ignore
+  }
+}
+
+export function playLevelUpSfx(): void {
+  if (isChestAudioMuted()) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+    notes.forEach((freq, idx) => {
+      playTone(ctx, freq, idx * 0.075, 0.34, idx % 2 === 0 ? 'triangle' : 'sine', 0.09);
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export function playJobAwakenSfx(): void {
+  if (isChestAudioMuted()) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    playTone(ctx, 146.83, 0, 0.45, 'sine', 0.11);
+    const notes = [440, 554.37, 659.25, 880, 1108.73];
+    notes.forEach((freq, idx) => {
+      playTone(ctx, freq, 0.04 + idx * 0.07, 0.42, 'triangle', 0.085);
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export function playGachaTickSfx(): void {
+  if (isChestAudioMuted()) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    playTone(ctx, 640, 0, 0.03, 'triangle', 0.045);
+  } catch {
+    // ignore
+  }
+}

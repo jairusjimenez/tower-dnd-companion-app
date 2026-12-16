@@ -261,3 +261,139 @@ test('QA Fix P2.3: Local custom job crafter avoids tautological description and 
     `Expected STR per-level growth for Warrior-parent Shadow Katana Ronin, got ${JSON.stringify(ronin.perLevelStatGrowth)}`,
   );
 });
+
+test('Release Audit P0.2 & P0.4: fresh campaign is not combat-locked and tracked job ability returns damageRoll.masteryMult', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tower-p0-audit-'));
+  const { app } = await buildApp({ dataDir: tempDir, dmPasscode: 'dm123' });
+  await app.ready();
+
+  try {
+    const loginDm = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { identifier: 'admin', password: 'dm123' },
+    });
+    const dmCookie = loginDm.cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+
+    // P0.2: Fresh initial state must NOT lock Lv 1 player stats/gear
+    const initialRes = await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: dmCookie } });
+    const initialState = initialRes.json() as GameState;
+    assert.equal(initialState.storyBeats[0]?.presented, false, 'beat-1 must start unpresented so Lv 1 players can build characters');
+
+    // Invite player and awaken Archer
+    const inv = await app.inject({
+      method: 'POST',
+      url: '/api/action',
+      headers: { cookie: dmCookie },
+      payload: {
+        type: 'dm_manage_invites',
+        payload: { subAction: 'add', email: 'p0@test.gg', characterId: '__new__', characterName: 'P0 Archer', race: 'Elf', className: 'Ranger' },
+      },
+    });
+    assert.equal(inv.statusCode, 200);
+    const pLogin = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { identifier: 'p0@test.gg', password: 'password123' },
+    });
+    const pCookie = pLogin.cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+    const pId = pLogin.json().session.characterId as string;
+
+    const unlockRes = await app.inject({
+      method: 'POST',
+      url: '/api/action',
+      headers: { cookie: dmCookie },
+      payload: { type: 'job_action', payload: { subAction: 'unlock_job', jobId: 'archer' } },
+    });
+    assert.equal(unlockRes.statusCode, 200);
+    const awakenRes = await app.inject({
+      method: 'POST',
+      url: '/api/action',
+      headers: { cookie: pCookie },
+      payload: { type: 'job_action', payload: { subAction: 'awaken_starter', characterId: pId, jobId: 'archer' } },
+    });
+    assert.equal(awakenRes.statusCode, 200);
+
+    // Present beat-2 (auto-spawns Goblin Gatekeeper) and fire Piercing Shot (attackRoll: false for deterministic hit)
+    await app.inject({
+      method: 'POST',
+      url: '/api/action',
+      headers: { cookie: dmCookie },
+      payload: { type: 'story_action', payload: { subAction: 'present_beat', beatId: 'beat-2' } },
+    });
+    const afterPresent = (await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: dmCookie } })).json() as GameState;
+    const monId = afterPresent.monsters.find((m) => m.name === 'Goblin Gatekeeper')?.id as string;
+    assert.ok(monId, 'Expected Goblin Gatekeeper to spawn when beat-2 is presented');
+
+    const dmgRes = await app.inject({
+      method: 'POST',
+      url: '/api/action',
+      headers: { cookie: dmCookie },
+      payload: {
+        type: 'inflict_damage',
+        payload: {
+          monsterId: monId,
+          attackerId: pId,
+          beatId: 'beat-2',
+          diceFormula: '1d8+2',
+          damageType: 'Piercing',
+          isSkill: true,
+          skillId: 'job-archer-shot',
+          attackRoll: false,
+        },
+      },
+    });
+    assert.equal(dmgRes.statusCode, 200);
+    const dmgBody = dmgRes.json();
+    assert.equal(
+      dmgBody.damageRoll?.masteryMult,
+      0.8,
+      `Expected Rank 1 Mastery multiplier 0.8 on damageRoll, got ${JSON.stringify(dmgBody.damageRoll)}`,
+    );
+
+    // Release Audit P1: explicit floor 2 spawn preserves floor=2, and missed combat skill still deducts MP
+    const choir = buildLocalCustomJobDraft({
+      concept: 'Starlight Choir Blade who heals allies with radiant slash waves',
+      tier: 1,
+    });
+    assert.ok(
+      !choir.description.startsWith(`${choir.name}: ${choir.name}`),
+      `Local draft must not duplicate job name prefix, got: ${choir.description}`,
+    );
+
+    const highAcMon = await app.inject({
+      method: 'POST',
+      url: '/api/action',
+      headers: { cookie: dmCookie },
+      payload: { type: 'spawn_monster', payload: { name: 'Aegis Golem', floor: 2, maxHp: 40, ac: 99, dr: 0 } },
+    });
+    assert.equal(highAcMon.statusCode, 200);
+    assert.equal(highAcMon.json().monster?.floor, 2, 'Explicit floor 2 spawn must keep floor=2');
+    const golemId = highAcMon.json().monster.id as string;
+    const mpBeforeMiss = ((await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: pCookie } })).json() as GameState).characters[pId].mp;
+    const missRes = await app.inject({
+      method: 'POST',
+      url: '/api/action',
+      headers: { cookie: dmCookie },
+      payload: {
+        type: 'inflict_damage',
+        payload: {
+          monsterId: golemId,
+          attackerId: pId,
+          beatId: 'beat-2',
+          diceFormula: '1d8+2',
+          damageType: 'Piercing',
+          isSkill: true,
+          skillId: 'job-archer-shot',
+          attackRoll: true,
+        },
+      },
+    });
+    assert.equal(missRes.statusCode, 200);
+    const mpAfterMiss = ((await app.inject({ method: 'GET', url: '/api/state', headers: { cookie: pCookie } })).json() as GameState).characters[pId].mp;
+    assert.ok(mpAfterMiss < mpBeforeMiss, `Combat skill cast must deduct MP even on miss (${mpBeforeMiss} -> ${mpAfterMiss})`);
+  } finally {
+    await app.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

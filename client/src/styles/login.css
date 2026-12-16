@@ -1,16 +1,31 @@
-﻿/* Login View â€” Single Glassmorphic "The Tower" Portal */
+﻿/* Login View — Dramatic Dark-Fantasy & Manhwa System Gate Portal */
 .login-stage {
   position: relative;
   min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px 16px 40px;
+  padding: 28px 16px 44px;
   overflow: hidden;
   background:
-    radial-gradient(circle at 50% 18%, rgba(56, 189, 248, 0.22) 0%, transparent 45%),
-    radial-gradient(circle at 50% 82%, rgba(99, 102, 241, 0.16) 0%, transparent 50%),
-    #050811;
+    radial-gradient(circle at 50% 20%, rgba(56, 189, 248, 0.24) 0%, transparent 48%),
+    radial-gradient(circle at 50% 86%, rgba(168, 85, 247, 0.18) 0%, transparent 52%),
+    #040710;
+}
+
+.login-spire-backdrop {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(180deg, rgba(4, 7, 16, 0.72) 0%, rgba(4, 7, 16, 0.54) 42%, rgba(4, 7, 16, 0.94) 100%),
+    radial-gradient(circle at 50% 35%, transparent 18%, rgba(4, 7, 16, 0.88) 78%),
+    url('/assets/tower-base-1f.jpg');
+  background-size: cover;
+  background-position: center 22%;
+  filter: saturate(1.1) contrast(1.06);
+  transform: scale(1.03);
+  pointer-events: none;
+  z-index: 0;
 }
 
 .tower-bg-art {
@@ -19,19 +34,21 @@
   width: 100%;
   height: 100%;
   pointer-events: none;
-  z-index: 0;
+  z-index: 1;
+  opacity: 0.78;
 }
 
 .rune-ring {
   transform-box: fill-box;
   transform-origin: center;
-  animation: slowSpin 48s linear infinite;
+  animation: slowSpin 52s linear infinite;
 }
 
-.mote { animation: floatMote 6s ease-in-out infinite alternate; }
+.mote { animation: floatMote 5.5s ease-in-out infinite alternate; }
 .mote-2 { animation-delay: -2s; }
 .mote-3 { animation-delay: -4s; }
 .mote-4 { animation-delay: -1s; }
+.mote-5 { animation-delay: -3.2s; }
 
 @keyframes slowSpin {
   from { transform: translate(400px, 280px) rotate(0deg); }
@@ -39,15 +56,15 @@
 }
 
 @keyframes floatMote {
-  from { opacity: 0.25; transform: translateY(6px); }
-  to { opacity: 0.95; transform: translateY(-10px); }
+  from { opacity: 0.25; transform: translateY(8px); }
+  to { opacity: 0.95; transform: translateY(-12px); }
 }
 
 .login-shell {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   width: 100%;
-  max-width: 430px;
+  max-width: 440px;
   margin: 0 auto;
 }
 
@@ -56,69 +73,133 @@
   margin-bottom: 20px;
 }
 
+.login-system-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  margin-bottom: 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(8, 15, 30, 0.78);
+  color: #bae6fd;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.22);
+}
+
+.login-system-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 8px #38bdf8;
+}
+
 .tower-crest {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   margin-bottom: 6px;
-  filter: drop-shadow(0 0 14px rgba(56, 189, 248, 0.55));
+  filter: drop-shadow(0 0 18px rgba(56, 189, 248, 0.6));
 }
 
 .brand-banner h1 {
   margin: 0;
-  font-size: clamp(2.35rem, 6vw, 3.15rem);
-  font-weight: 900;
-  letter-spacing: 0.08em;
+  font-family: var(--font-display);
+  font-size: clamp(2.7rem, 7vw, 3.6rem);
+  font-weight: 800;
+  line-height: 0.96;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  background: linear-gradient(180deg, #ffffff 10%, #bae6fd 58%, #38bdf8 100%);
+  background: linear-gradient(180deg, #ffffff 8%, #e0f2fe 48%, #38bdf8 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 0 24px rgba(56, 189, 248, 0.48));
+  filter: drop-shadow(0 0 28px rgba(56, 189, 248, 0.52));
 }
 
 .brand-subtitle {
-  margin: 6px 0 0;
-  font-size: 0.85rem;
+  margin: 8px 0 0;
+  font-family: var(--font-display);
+  font-size: 0.92rem;
   font-weight: 700;
   letter-spacing: 0.22em;
   text-transform: uppercase;
-  color: #7dd3fc;
+  color: #fbbf24;
+  text-shadow: 0 0 14px rgba(251, 191, 36, 0.35);
+}
+
+.brand-lore {
+  margin: 8px auto 0;
+  max-width: 340px;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: #cbd5e1;
 }
 
 .login-monolith {
   position: relative;
-  background: rgba(11, 18, 34, 0.78);
+  background: linear-gradient(165deg, rgba(10, 17, 34, 0.88), rgba(6, 11, 22, 0.94));
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(56, 189, 248, 0.38);
-  border-top-color: rgba(186, 230, 253, 0.55);
-  border-radius: 18px;
-  padding: 22px;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  border-top-color: rgba(186, 230, 253, 0.65);
+  border-radius: 14px;
+  padding: 24px 22px 20px;
   box-shadow:
-    0 24px 60px rgba(0, 0, 0, 0.65),
-    0 0 36px rgba(56, 189, 248, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    0 26px 64px rgba(0, 0, 0, 0.72),
+    0 0 40px rgba(56, 189, 248, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
   transition: border-color 0.25s ease, box-shadow 0.25s ease;
 }
 
-.login-monolith.dm-mode {
-  border-color: rgba(251, 191, 36, 0.5);
-  border-top-color: rgba(254, 240, 138, 0.65);
-  box-shadow:
-    0 24px 60px rgba(0, 0, 0, 0.65),
-    0 0 38px rgba(251, 191, 36, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+.login-monolith::before,
+.login-monolith::after {
+  content: '';
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  border-color: #38bdf8;
+  border-style: solid;
 }
 
-.segmented-3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.login-monolith::before {
+  top: -1px;
+  left: -1px;
+  border-width: 2px 0 0 2px;
+  border-top-left-radius: 14px;
 }
 
-.seg-btn.seg-dm.active {
-  color: var(--gold);
-  border-color: rgba(251, 191, 36, 0.5);
-  background: rgba(251, 191, 36, 0.12);
+.login-monolith::after {
+  bottom: -1px;
+  right: -1px;
+  border-width: 0 2px 2px 0;
+  border-bottom-right-radius: 14px;
+  border-color: #fbbf24;
+}
+
+.login-window-tag {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(56, 189, 248, 0.18);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #7dd3fc;
+}
+
+.login-window-tag strong {
+  color: #fbbf24;
+  font-weight: 700;
 }
 
 .btn-glow-cyan {
@@ -145,14 +226,14 @@
   }
 }
 
-
 #login-view.login-denied,
 #login-view.login-denied .login-stage {
   background: radial-gradient(circle at center, rgba(153, 27, 27, 0.85), rgba(32, 4, 8, 0.98)) !important;
   transition: background 0.35s ease;
 }
-#login-view.login-denied .tower-bg-art {
-  filter: hue-rotate(155deg) saturate(1.65) brightness(1.08);
+#login-view.login-denied .tower-bg-art,
+#login-view.login-denied .login-spire-backdrop {
+  filter: hue-rotate(155deg) saturate(1.65) brightness(0.95);
   transition: filter 0.35s ease;
 }
 #login-view.login-denied .login-monolith {

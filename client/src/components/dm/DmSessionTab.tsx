@@ -147,6 +147,8 @@ export function DmSessionTab() {
     if (res?.ok) {
       setEmail('');
       setCharacterName('');
+      setRace('Human');
+      setClassName('Adventurer');
       pushLocalToast({ title: 'ADVENTURER INVITED', message: `Bound ${cleanEmail} to Adventurer roster.`, category: 'info' });
     }
   };

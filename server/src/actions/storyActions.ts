@@ -274,7 +274,7 @@ function createNpcArenaToken(n: Record<string, unknown>, idx: number, gridCols: 
     name: npcName,
     ...(rawNpcIcon && TOKEN_ICON_META[rawNpcIcon] ? { iconId: rawNpcIcon } : {}),
     npcRole: String(n.npcRole || n.role || 'NPC').slice(0, 40),
-    dialogue: String(n.dialogue || `Greetings, Climber. Speak with ${npcName}.`).slice(0, 300),
+    dialogue: String(n.dialogue || `Greetings, Adventurer. Speak with ${npcName}.`).slice(0, 300),
     rewardType: ['none', 'item', 'skill_book', 'xp'].includes(String(n.rewardType)) ? String(n.rewardType) : 'none',
     rewardItemName: String(n.rewardItemName || '').slice(0, 60),
     rewardItemCategory: String(n.rewardItemCategory || 'relic'),
@@ -597,7 +597,7 @@ function executePromptBranchSideEffects(
       chestId,
       chestName: `${chestTier} Scenario Chest`,
       tier: chestTier,
-      openerName: targetIds.length > 1 ? 'All Climbers' : (ctx.state.characters?.[targetIds[0]]?.name || 'Party'),
+      openerName: targetIds.length > 1 ? 'All Adventurers' : (ctx.state.characters?.[targetIds[0]]?.name || 'Party'),
       baseGold: goldAmt,
       passiveBonusGold: 0,
       goldGained: goldAmt,
@@ -1618,7 +1618,7 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
     }
     pushSystemToast(ctx, {
       title: 'POST-COMBAT REST SPOT',
-      message: 'DM opened a Sanctuary Rest Spot! All climbers recovered 50% Max HP & MP.',
+      message: 'DM opened a Sanctuary Rest Spot! All Adventurers recovered 50% Max HP & MP.',
       category: 'loot',
     });
   } else if (sub === 'add_beat_npc') {
@@ -1702,7 +1702,7 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
       }
     }
 
-    const dialogue = tok.dialogue || `Greetings, Climber.`;
+    const dialogue = tok.dialogue || `Greetings, Adventurer.`;
     const rewardSummary = rewardNotes.join(', ');
     pushSystemToast(ctx, {
       title: `${tok.name.toUpperCase()} (${tok.npcRole || 'NPC'})`,
@@ -2799,7 +2799,7 @@ export async function storyAction(ctx: ActionRequestContext, payload: Record<str
     if (!isDm && promptObj.target !== 'all' && promptObj.target !== cid) {
       return { status: 403, error: `This question is directed to ${promptObj.targetName}.` };
     }
-    const characterName = ch ? ch.name : (isDm ? 'DM' : String(payload.characterName || 'Climber'));
+    const characterName = ch ? ch.name : (isDm ? 'DM' : String(payload.characterName || 'Adventurer'));
     promptObj.answers = promptObj.answers || [];
     const existingIdx = promptObj.answers.findIndex((a) => a.characterId === cid);
     const answerEntry = {

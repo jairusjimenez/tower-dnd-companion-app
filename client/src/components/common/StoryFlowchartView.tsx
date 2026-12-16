@@ -69,7 +69,7 @@ export function StoryFlowchartView({
             <strong className="small">{title || `${floor}F Story Beat`}</strong>
           </div>
           <div className="small" style={{ color: '#e2e8f0' }}>
-            {narration || 'Opening scene narration presented to the climbers...'}
+            {narration || 'Opening scene narration presented to the Adventurers...'}
           </div>
         </div>
 

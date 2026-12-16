@@ -10,6 +10,8 @@ import {
 } from '@shared/index';
 import { useVtt } from '../../context/VttContext';
 import { UiSymbolIcon } from '../Icons';
+import { SystemAlertModal, type SystemAlertPayload } from './SystemAlertModal';
+import { playJobAwakenSfx } from '../../utils/chestAudio';
 
 interface JobPickerModalProps {
   open: boolean;
@@ -33,6 +35,7 @@ function buildEvolutionLadder(startJob: JobDefinition, customJobs: JobDefinition
 export function JobPickerModal({ open, onClose, defaultCharacterId, mode = 'starter' }: JobPickerModalProps) {
   const { state, session, sendAction, pushLocalToast } = useVtt();
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
+  const [milestoneAlert, setMilestoneAlert] = useState<SystemAlertPayload | null>(null);
   const [selectedCharId, setSelectedCharId] = useState<string>('');
   const [useSeal, setUseSeal] = useState<boolean>(false);
 
@@ -130,7 +133,20 @@ export function JobPickerModal({ open, onClose, defaultCharacterId, mode = 'star
     return Array.from(byId.values());
   }, [unlockedJobs, customJobs, targetCharId, isDm]);
 
-  if (!open) return null;
+  if (!open && !milestoneAlert) return null;
+
+  if (milestoneAlert) {
+    return createPortal(
+      <SystemAlertModal
+        alert={milestoneAlert}
+        onClose={() => {
+          setMilestoneAlert(null);
+          onClose();
+        }}
+      />,
+      document.body,
+    );
+  }
 
   const handleSelectJob = async (job: JobDefinition) => {
     if (!targetCharId) {
@@ -147,7 +163,18 @@ export function JobPickerModal({ open, onClose, defaultCharacterId, mode = 'star
           useSeal,
           dmOverride: isDm ? false : undefined,
         });
-        if (res?.ok) onClose();
+        if (res?.ok) {
+          playJobAwakenSfx();
+          const bonuses = Object.entries(job.statBonuses || {}).map(([k, v]) => ({ label: `+${v} ${k}`, tone: 'cyan' as const }));
+          setMilestoneAlert({
+            kicker: `[SYSTEM • TIER ${job.tier || 2} BREAKTHROUGH]`,
+            title: job.name,
+            subtitle: 'A higher discipline has been carved into your soul.',
+            tone: 'purple',
+            badges: [{ label: `Tier ${job.tier || 2}`, tone: 'purple' }, ...bonuses],
+            note: job.description,
+          });
+        }
       } else if (mode === 'job_change') {
         const res = await sendAction<{ ok?: boolean }>('job_action', {
           subAction: 'respond_job_change',
@@ -155,14 +182,35 @@ export function JobPickerModal({ open, onClose, defaultCharacterId, mode = 'star
           accept: true,
           targetJobId: job.id,
         });
-        if (res?.ok) onClose();
+        if (res?.ok) {
+          playJobAwakenSfx();
+          setMilestoneAlert({
+            kicker: '[SYSTEM • PATH REFORGED]',
+            title: job.name,
+            subtitle: 'Your Job path has shifted cleanly.',
+            tone: 'cyan',
+            badges: [{ label: `Tier ${job.tier || 1}`, tone: 'cyan' }],
+            note: job.description,
+          });
+        }
       } else {
         const res = await sendAction<{ ok?: boolean }>('job_action', {
           subAction: 'awaken_starter',
           characterId: targetCharId,
           jobId: job.id,
         });
-        if (res?.ok) onClose();
+        if (res?.ok) {
+          playJobAwakenSfx();
+          const bonuses = Object.entries(job.statBonuses || {}).map(([k, v]) => ({ label: `+${v} ${k}`, tone: 'cyan' as const }));
+          setMilestoneAlert({
+            kicker: '[SYSTEM • JOB AWAKENED]',
+            title: job.name,
+            subtitle: 'Your Status Window now tracks Job Levels, Passives & Skill Mastery.',
+            tone: 'gold',
+            badges: [{ label: 'Tier 1 Starter', tone: 'gold' }, ...bonuses],
+            note: job.description,
+          });
+        }
       }
     } finally {
       setBusyJobId(null);
