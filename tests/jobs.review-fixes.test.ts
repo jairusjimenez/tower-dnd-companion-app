@@ -397,3 +397,106 @@ test('Release Audit P0.2 & P0.4: fresh campaign is not combat-locked and tracked
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('DM Full Campaign Backup Export & Import: preserves accounts, password hashes, stats, and uploaded portraits across servers', async () => {
+  const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tower-backup-src-'));
+  const dstDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tower-backup-dst-'));
+  const { app: srcApp } = await buildApp({ dataDir: srcDir, dmPasscode: 'dm123' });
+  const { app: dstApp } = await buildApp({ dataDir: dstDir, dmPasscode: 'dm123' });
+  await srcApp.ready();
+  await dstApp.ready();
+
+  try {
+    const srcDmLogin = await srcApp.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { identifier: 'admin', password: 'dm123' },
+    });
+    const srcDmCookie = srcDmLogin.cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+
+    // Create & activate player account on source server
+    const inv = await srcApp.inject({
+      method: 'POST',
+      url: '/api/action',
+      headers: { cookie: srcDmCookie },
+      payload: {
+        type: 'dm_manage_invites',
+        payload: { subAction: 'add', email: 'hero@tower.gg', characterId: '__new__', characterName: 'Kaelen', race: 'Human', className: 'Adventurer' },
+      },
+    });
+    assert.equal(inv.statusCode, 200);
+    const act = await srcApp.inject({
+      method: 'POST',
+      url: '/api/auth/activate',
+      payload: { email: 'hero@tower.gg', username: 'kaelen', password: 'secret-password-99' },
+    });
+    assert.equal(act.statusCode, 200);
+    const playerCookie = act.cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+
+    // Drop a synthetic portrait into source uploads/
+    const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02, 0x03]);
+    const uploadName = 'a1b2c3d4e5f6a7b8c9d0.png';
+    fs.mkdirSync(path.join(srcDir, 'uploads'), { recursive: true });
+    fs.writeFileSync(path.join(srcDir, 'uploads', uploadName), fakePng);
+
+    // RBAC: player cannot export or import backups
+    const pExport = await srcApp.inject({ method: 'GET', url: '/api/admin/export-backup', headers: { cookie: playerCookie } });
+    assert.equal(pExport.statusCode, 403, 'Player must be blocked from exporting backups');
+    const pImport = await srcApp.inject({ method: 'POST', url: '/api/admin/import-backup', headers: { cookie: playerCookie }, payload: {} });
+    assert.equal(pImport.statusCode, 403, 'Player must be blocked from importing backups');
+
+    // Export full backup from source server as DM
+    const exportRes = await srcApp.inject({ method: 'GET', url: '/api/admin/export-backup', headers: { cookie: srcDmCookie } });
+    assert.equal(exportRes.statusCode, 200);
+    const bundle = exportRes.json();
+    assert.equal(bundle.version, 1);
+    assert.ok(bundle.state?.playerAccounts?.['hero@tower.gg']?.passwordHash, 'Export must retain passwordHash');
+    assert.equal(bundle.uploads?.[uploadName], fakePng.toString('base64'), 'Export must bundle uploads/');
+
+    // Authenticate as DM on destination server
+    const dstDmLogin = await dstApp.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { identifier: 'admin', password: 'dm123' },
+    });
+    const dstDmCookie = dstDmLogin.cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+
+    // Reject path-traversal upload names
+    const badImport = await dstApp.inject({
+      method: 'POST',
+      url: '/api/admin/import-backup',
+      headers: { cookie: dstDmCookie },
+      payload: { version: 1, state: bundle.state, uploads: { '../evil.png': fakePng.toString('base64') } },
+    });
+    assert.equal(badImport.statusCode, 400, 'Import must reject invalid/traversal upload filenames');
+
+    // Import valid bundle onto destination server
+    const importRes = await dstApp.inject({
+      method: 'POST',
+      url: '/api/admin/import-backup',
+      headers: { cookie: dstDmCookie },
+      payload: bundle,
+    });
+    assert.equal(importRes.statusCode, 200);
+    assert.equal(importRes.json().restored.uploads, 1);
+    assert.equal(importRes.json().restored.accounts, 1);
+
+    // Player can log in on the destination server with their exact original password!
+    const dstPlayerLogin = await dstApp.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { identifier: 'hero@tower.gg', password: 'secret-password-99' },
+    });
+    assert.equal(dstPlayerLogin.statusCode, 200, 'Player must be able to log in with original password after import');
+
+    // Uploaded portrait is served cleanly on destination server
+    const imgRes = await dstApp.inject({ method: 'GET', url: `/api/uploads/${uploadName}` });
+    assert.equal(imgRes.statusCode, 200);
+    assert.deepEqual(imgRes.rawPayload, fakePng, 'Restored portrait bytes must match original upload');
+  } finally {
+    await srcApp.close();
+    await dstApp.close();
+    fs.rmSync(srcDir, { recursive: true, force: true });
+    fs.rmSync(dstDir, { recursive: true, force: true });
+  }
+});

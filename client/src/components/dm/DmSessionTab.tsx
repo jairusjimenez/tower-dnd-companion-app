@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useVtt } from '../../context/VttContext';
 import { DmChroniclePanel } from './DmChroniclePanel';
 
@@ -72,6 +72,11 @@ export function DmSessionTab() {
   const [logSearch, setLogSearch] = useState('');
   const [logCat, setLogCat] = useState<string>('All');
   const [logCharFilter, setLogCharFilter] = useState<string>('all');
+
+  // Full campaign backup / migration state
+  const [backupBusy, setBackupBusy] = useState<'export' | 'import' | null>(null);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const chars = Object.values(state?.characters || {});
   const invites = Object.values(state?.playerAccounts || {});
@@ -177,6 +182,90 @@ export function DmSessionTab() {
       message: `Copied invite message for ${accEmail} to clipboard.`,
       category: 'info',
     });
+  };
+
+  const handleExportBackup = async () => {
+    setBackupBusy('export');
+    setBackupNotice(null);
+    try {
+      const res = await fetch('/api/admin/export-backup', { credentials: 'include' });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error((err as { error?: string }).error || `Export failed (HTTP ${res.status})`);
+      }
+      const data = await res.json();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const stamp = new Date().toISOString().slice(0, 10);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `tower-vtt-backup-${stamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
+      const charCount = Object.keys(data?.state?.characters || {}).length;
+      const accCount = Object.keys(data?.state?.playerAccounts || {}).length;
+      const imgCount = Object.keys(data?.uploads || {}).length;
+      const msg = `Exported ${accCount} player account(s), ${charCount} adventurer(s), and ${imgCount} uploaded image(s).`;
+      setBackupNotice(msg);
+      pushLocalToast({ title: 'FULL BACKUP DOWNLOADED', message: msg, category: 'loot' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to export backup.';
+      setBackupNotice(msg);
+      pushLocalToast({ title: 'BACKUP EXPORT FAILED', message: msg, category: 'warning' });
+    } finally {
+      setBackupBusy(null);
+    }
+  };
+
+  const handleImportBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setBackupBusy('import');
+    setBackupNotice(null);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const rawState = parsed?.state && typeof parsed.state === 'object' ? parsed.state : parsed;
+      const charCount = Object.keys(rawState?.characters || {}).length;
+      const accCount = Object.keys(rawState?.playerAccounts || {}).length;
+      const imgCount = Object.keys(parsed?.uploads || {}).length;
+
+      const confirmed = window.confirm(
+        `Import "${file.name}"?\n\n` +
+        `This bundle contains ${accCount} player account(s), ${charCount} adventurer(s), and ${imgCount} uploaded image(s).\n\n` +
+        `Your current campaign state will be automatically backed up to data/backups/ before being replaced.`,
+      );
+      if (!confirmed) {
+        setBackupBusy(null);
+        return;
+      }
+
+      const res = await fetch('/api/admin/import-backup', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: text,
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || !result?.ok) {
+        throw new Error(result?.error || `Import failed (HTTP ${res.status})`);
+      }
+      const r = result.restored || {};
+      const msg = `Restored ${r.accounts ?? accCount} account(s), ${r.characters ?? charCount} adventurer(s), and ${r.uploads ?? imgCount} image(s) (Session #${r.sessionNumber ?? 1}).`;
+      setBackupNotice(msg);
+      pushLocalToast({ title: 'CAMPAIGN RESTORED', message: msg, category: 'loot' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to import backup file.';
+      setBackupNotice(msg);
+      pushLocalToast({ title: 'BACKUP IMPORT FAILED', message: msg, category: 'warning' });
+    } finally {
+      setBackupBusy(null);
+    }
   };
 
   return (
@@ -429,6 +518,51 @@ export function DmSessionTab() {
                 })
               )}
             </div>
+          </div>
+
+          <div className={`panel mt-sm card-glow-gold ${viewTab !== 'invites' ? 'is-mobile-hidden' : ''}`}>
+            <div className="panel-header">
+              <h3>Campaign Backup &amp; Migration</h3>
+              <span className="tag tag-gold">ACCOUNTS + IMAGES</span>
+            </div>
+            <p className="small muted" style={{ marginBottom: '10px' }}>
+              Download a single <code>.json</code> bundle containing all player accounts (with passwords),
+              allocated stats, skills, portraits, and campaign progress. Import it on another host
+              (such as your local PC + Cloudflare Tunnel) to migrate cleanly without losing anything.
+            </p>
+            <div className="btn-row" style={{ gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                id="dm-export-backup-btn"
+                className="btn btn-gold"
+                disabled={backupBusy !== null}
+                onClick={handleExportBackup}
+              >
+                {backupBusy === 'export' ? 'Exporting Backup...' : 'Download Full Backup (.json)'}
+              </button>
+              <button
+                type="button"
+                id="dm-import-backup-btn"
+                className="btn btn-outline"
+                disabled={backupBusy !== null}
+                onClick={() => importInputRef.current?.click()}
+              >
+                {backupBusy === 'import' ? 'Importing Backup...' : 'Import Full Backup (.json)'}
+              </button>
+              <input
+                ref={importInputRef}
+                id="dm-import-backup-input"
+                type="file"
+                accept=".json,application/json"
+                style={{ display: 'none' }}
+                onChange={handleImportBackupFile}
+              />
+            </div>
+            {backupNotice && (
+              <p className="small mt-xs" style={{ color: 'var(--cyan)' }}>
+                {backupNotice}
+              </p>
+            )}
           </div>
         </div>
 
