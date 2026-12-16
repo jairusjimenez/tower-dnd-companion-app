@@ -67,36 +67,31 @@ Built for **1 Dungeon Master + a full party of Adventurers** climbing `1F → 10
 
 ---
 
-## 📸 Screenshots
+## 📸 Screenshots (`v1.5.1`)
 
-| Mobile-First Player Dashboard | DM Sanctum — Story Beats Orchestrator |
+### Player Mobile Experience (`390×844`) — Status, 5-Tier Jobs, Pets & Combat HUD
+| Mobile Player Dashboard | 5-Tier Jobs & Skill Mastery | Bonded Pets & Evolution | Mobile Combat HUD (`100dvh`) |
+| :---: | :---: | :---: | :---: |
+| ![Player Dashboard](docs/images/player-dashboard.png) | ![5-Tier Jobs & Skill Mastery](docs/images/v15-player-jobs.png) | ![Bonded Pets & Evolution](docs/images/v15-player-pets.png) | ![Mobile Combat HUD](docs/images/v15-mobile-combat-hud.png) |
+
+### DM Sanctum — Story Beats, Job Forge & Tower Laws
+| DM Sanctum — Story Beats & Main Quests | DM Job Forge & AI Dream-Job Crafter |
 | :---: | :---: |
-| ![Player Dashboard](docs/images/player-dashboard.png) | ![DM Story Beats](docs/images/dm-story-beats.png) |
+| ![DM Story Beats](docs/images/dm-story-beats.png) | ![DM Job Forge](docs/images/v15-dm-job-forge.png) |
 
-### Biome Cities, Mobile DM Forges, Special Chests & Tower Laws
-| 2D Walkable Biome City District | Mobile Treasure Forge & Catalog |
+| Tactical Combat Arena (`20×20` Painted Grid & DM HUD) | Rules, Live Tower Laws & Constellations |
 | :---: | :---: |
-| ![Biome City District](docs/images/v10-city-district.jpg) | ![Treasure Forge & Catalog](docs/images/v10-treasure-forge.jpg) |
+| ![Tactical Combat Arena](docs/images/beat-map.png) | ![Rules & Tower Laws](docs/images/v15-dm-rules-laws.png) |
 
-| Special Dungeon Chests & Reveal Modal | Rules, Active Tower Laws & Constellations |
-| :---: | :---: |
-| ![Chest Reveal Modal](docs/images/v10-chest-reveal.jpg) | ![Rules & Tower Laws](docs/images/v10-rules-tower-laws.jpg) |
-
-### Painted Biome Arenas & City Districts
+### Painted Biome Arenas & Walkable 2D City Districts
 | Forest Arena | Volcanic Arena | Royal Court | Market Plaza |
 | :---: | :---: | :---: | :---: |
 | ![Forest Arena](client/public/assets/arenas/arena-forest.jpg) | ![Volcanic Arena](client/public/assets/arenas/arena-volcanic.jpg) | ![Royal Court](client/public/assets/district-royal-court.jpg) | ![Market Plaza](client/public/assets/district-market-plaza.jpg) |
 
-### Tactical Arena Map & Mobile Combat HUD
-![Story Beat Tactical Arena Map](docs/images/beat-map.png)
-
-| Mobile Combat HUD & Observe LoS | 3-Column Attack & Damage Roll Modal |
-| :---: | :---: |
-| ![Mobile Combat HUD & Observe LoS](docs/images/v07-mobile-hud-observe.jpg) | ![3-Column Attack Roll Modal](docs/images/v07-attack-roll.jpg) |
-
-| Streamlined Opposed Clash (3 Choices) | Clash Resolved (Player & Masked Monster HP) |
-| :---: | :---: |
-| ![Opposed Clash Choices](docs/images/v07-opposed-clash-choices.jpg) | ![Opposed Clash Resolved](docs/images/v07-opposed-clash-resolved.jpg) |
+### Special Chests, Opposed Clashes & 3-Column Dice Rolls
+| Special Dungeon Chest Reveal | 3-Column Attack & Damage Roll | Streamlined Opposed Clash | 2D Walkable City District |
+| :---: | :---: | :---: | :---: |
+| ![Chest Reveal Modal](docs/images/v10-chest-reveal.jpg) | ![3-Column Attack Roll Modal](docs/images/v07-attack-roll.jpg) | ![Opposed Clash Choices](docs/images/v07-opposed-clash-choices.jpg) | ![Biome City District](docs/images/v10-city-district.jpg) |
 
 ---
 
